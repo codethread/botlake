@@ -76,13 +76,13 @@ try {
 
   const active = await start("main");
   const readFirst = await send(active.identity);
-  await poll();
+  await runtime.drain();
   assert.equal(children(active.id).length, 0, "Mail cannot resume a live writer");
   await runtime.invoke("mail", { command: "ack", id: readFirst }, { identity: active.identity });
   await finish(active.id);
   const firstStop = runtime.graph.show(active.id).attributes[a.stoppedAt];
   assert.equal(firstStop, clock.now(), "Agents records settled stop time");
-  await poll();
+  await runtime.drain();
   assert.equal(runtime.graph.show(active.id).attributes[a.stoppedAt], firstStop);
   assert.equal(children(active.id).length, 0, "Acknowledged mail does not qualify");
   const first = await send(active.identity);
@@ -99,7 +99,7 @@ try {
   );
   await finish(continuation);
   await restart();
-  await poll();
+  await runtime.drain();
   assert.equal(children(continuation).length, 0, "Old unacknowledged mail never wakes twice");
   await send(active.identity);
   assert.equal(children(continuation).length, 1, "Each normal stop automatically renews grace");
@@ -108,12 +108,12 @@ try {
   const pending = await send(during.identity);
   await send(during.identity);
   await finish(during.id);
-  await restart();
-  assert.equal(children(during.id).length, 1, "Startup wakes for mail received before settlement");
+  await runtime.drain();
+  assert.equal(children(during.id).length, 1, "Settlement wakes for mail received before it");
   const duringChild = child(during.id);
   assert.equal(runtime.graph.show(pending).attributes[mailAttributes.wakeRun], duringChild);
   await finish(duringChild);
-  await poll();
+  await runtime.drain();
   assert.equal(children(duringChild).length, 0, "A whole pending batch is consumed by one wake");
 
   const notified = await start("notified");
@@ -124,7 +124,7 @@ try {
     { identity: notified.identity },
   );
   await finish(notified.id);
-  await poll();
+  await runtime.drain();
   assert.equal(children(notified.id).length, 0, "Already announced mail is not a new wake");
 
   const long = await start("long-running");
@@ -192,7 +192,7 @@ try {
   assert.equal((await read(rejected)).reason, "resume_rejected");
   assert.equal(children(closed.id).length, 0, "Agents still owns task admission");
   const revision = runtime.graph.show(rejected).revision;
-  await poll();
+  await runtime.drain();
   assert.equal(runtime.graph.show(rejected).revision, revision, "Delivery failures are terminal");
 
   const competing = await start("manual-resume");
@@ -205,7 +205,7 @@ try {
     "Mail follows an admitted continuation rather than duplicating it",
   );
   await finish(manual.id);
-  await poll();
+  await runtime.drain();
   assert.equal(children(manual.id).length, 1, "Unannounced mail can wake after a manual run stops");
 
   const external = await start("external-writer");
@@ -218,11 +218,19 @@ try {
   const externalMail = await send(external.identity);
   assert.equal((await read(externalMail)).status, "sent");
   await observeExternal("external-writer", "agent-end");
-  await poll();
+  await runtime.drain();
   assert.equal(children(external.id).length, 0, "Idle external turns retain session custody");
   await observeExternal("external-writer", "session-end");
-  await poll();
+  await runtime.drain();
   assert.equal(children(external.id).length, 1, "Only session end permits managed continuation");
+  // Without delivery selected nothing reconciles, as when a lake dies between send and settlement.
+  await restart(false);
+  const recovered = await start("recovered");
+  await send(recovered.identity);
+  await finish(recovered.id);
+  await restart();
+  assert.equal(children(recovered.id).length, 1, "Startup wakes for mail left unreconciled");
+  await restart(false);
   const missed = await start("missed-window");
   const missedMail = await send(missed.identity);
   await finish(missed.id);
@@ -257,6 +265,10 @@ try {
     "undeliverable",
     "Zero grace keeps live delivery only",
   );
+  assert.ok(
+    !runtime.scheduler.pending().some((wake) => wake.key === "mail/delivery"),
+    "Delivery holds no periodic wake",
+  );
   assert.deepEqual(runtime.errors, []);
   console.log(
     JSON.stringify({
@@ -268,6 +280,7 @@ try {
         "recorded stop time",
         "settlement before resume",
         "arrival/settlement order",
+        "startup recovery",
         "coalescing and restart",
         "no repeated wakes",
         "delivered/acknowledged exclusion",
@@ -302,21 +315,21 @@ function configuredAgents() {
     aliases: { worker: { parent: "codex" } },
   });
 }
-async function open() {
+async function open(delivery = true) {
   await runtime.start([
     configureFlags([[agentFlags.codex, true]]),
     identity(),
     binding,
     mailbox,
-    mailAgents({ agents: binding, mail: mailbox, graceSecs }),
+    ...(delivery ? [mailAgents({ agents: binding, mail: mailbox, graceSecs })] : []),
   ]);
 }
-async function restart() {
+async function restart(delivery = true) {
   await runtime.stop();
   binding = configuredAgents();
   mailbox = mail();
   runtime = new Runtime({ database: join(dir, "lake.sqlite"), workspace: dir, clock, processes });
-  await open();
+  await open(delivery);
 }
 async function start(name: string, target?: string) {
   const run = binding
@@ -344,10 +357,6 @@ async function finish(id: string, code = 0) {
   assert.ok(fact !== undefined);
   facts.set(handle, { ...fact, phase: "terminal", exit: { code, signal: null } });
   await binding.instance(runtime.context).reconcile();
-}
-async function poll() {
-  clock.advance(clock.now() + 1000);
-  await runtime.drain();
 }
 async function read(id: string) {
   return z

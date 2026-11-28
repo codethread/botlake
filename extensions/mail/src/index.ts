@@ -118,34 +118,36 @@ export class Mail {
 
   constructor(private readonly ctx: Context) {}
 
-  /** Install one configured delivery policy; ordinary mail has no process dependency. */
+  /**
+   * Install one configured delivery policy; ordinary mail has no process dependency. The policy's
+   * owner calls `deliver` whenever a recipient's reachability may have changed.
+   */
   deliverWith(route: (recipient: string) => MailRoute): void {
     if (this.route !== undefined) throw new Fault("mail", "Mail delivery is already configured");
     this.route = route;
-    const wake = "mail/delivery";
-    const scan = () => {
-      for (const recipient of new Set(this.pending().map((node) => mailData(node)[a.to])))
-        this.deliver(recipient);
-      this.ctx.scheduler.schedule(wake, this.ctx.clock.now() + 1000, wake);
-    };
-    this.ctx.scheduler.register(wake, scan);
+    // Lakes stopped uncleanly before delivery became event-driven still hold this wake.
+    this.ctx.scheduler.register("mail/delivery", () => {});
     this.ctx.resource({
-      start: scan,
-      stop: () => {
-        this.ctx.scheduler.cancel(wake);
+      start: () => {
+        this.deliver();
       },
+      stop: () => {},
     });
   }
 
-  /** Reconcile a recipient's unannounced mail, coalescing it into at most one continuation. */
-  deliver(recipient: string): void {
+  /**
+   * Reconcile unannounced mail for one recipient, or for everyone, coalescing each recipient's
+   * messages into at most one continuation.
+   */
+  deliver(recipient?: string): void {
     const route = this.route;
     if (route === undefined) return;
     this.ctx.graph.atomic(() => {
-      const messages = this.pending().filter((node) => mailData(node)[a.to] === recipient);
-      if (messages.length === 0) return;
-      const outcome = route(recipient);
-      for (const node of messages)
+      const outcomes = new Map<string, MailRoute>();
+      for (const node of this.pending(recipient)) {
+        const to = mailData(node)[a.to];
+        const outcome = outcomes.get(to) ?? route(to);
+        outcomes.set(to, outcome);
         match(outcome)
           .with({ kind: "live" }, () => {})
           .with({ kind: "resuming" }, ({ run }) =>
@@ -163,15 +165,17 @@ export class Mail {
             }),
           )
           .exhaustive();
+      }
     }, authority);
   }
 
-  private pending(): Node[] {
+  private pending(recipient?: string): Node[] {
     return this.ctx.graph.all({
       where: q.and(
         mailPredicate,
         q.eq(q.attr(a.delivery, "status"), "sent"),
         q.missing(q.attr(a.wakeRun)),
+        ...(recipient === undefined ? [] : [q.eq(q.attr(a.to), recipient)]),
       ),
     });
   }

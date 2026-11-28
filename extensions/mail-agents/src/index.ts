@@ -3,6 +3,7 @@ import {
   agentAttributes as a,
   agentLiveness,
   agentRelations,
+  agentsChanged,
   type Agents,
 } from "@botlake/extension-agents";
 import type { Mail, MailRoute } from "@botlake/extension-mail";
@@ -27,7 +28,8 @@ export function mailAgents(bindings: {
     requires: [bindings.mail.name, bindings.agents.name],
     activate(ctx) {
       const agents = bindings.agents.instance(ctx);
-      bindings.mail.instance(ctx).deliverWith((recipient): MailRoute => {
+      const mail = bindings.mail.instance(ctx);
+      mail.deliverWith((recipient): MailRoute => {
         const runs = agents.runs().filter((run) => run.attributes[a.identity] === recipient);
         if (
           runs.some((run) => {
@@ -74,6 +76,11 @@ export function mailAgents(bindings: {
           if (!isFault(error)) throw error;
           return { kind: "undeliverable", reason: "resume_rejected", detail: error.message };
         }
+      });
+      // A removed run no longer names its identity, so every recipient is checked again.
+      ctx.on(agentsChanged, ({ liveness }) => {
+        if (liveness === null) mail.deliver();
+        else if (liveness.identity !== null) mail.deliver(liveness.identity);
       });
     },
   };
