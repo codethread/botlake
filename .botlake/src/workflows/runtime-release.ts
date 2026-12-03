@@ -1,20 +1,25 @@
-import { userInfo } from "node:os";
-import { resolve } from "node:path";
-
-import { defineProbe, type GatePolicy } from "@botlake/extension-work";
-import { defineWorkflow, type GateEventData } from "@botlake/extension-workflow";
+import type { GatePolicy } from "@botlake/extension-work";
+import { defineWorkflow } from "@botlake/extension-workflow";
 import { assign, setup } from "xstate";
 import { z } from "zod";
+
+import {
+  cpuLock,
+  failureNote,
+  gateMeta as releaseGate,
+  gateText,
+  type GateEvent,
+  lastFailure,
+  minute,
+  scriptProbe,
+  user,
+  versionSchema,
+} from "./release-gates.ts";
 
 /**
  * Publish the public @botlake runtime set from one gated commit, then leave main on an unreleased version.
  * Probes delegate to scripts/release.ts in this repository, which owns the release mechanics.
  */
-const repository = resolve(import.meta.dirname, "../../..");
-const user = userInfo().username;
-const cpuLock = "/tmp/agent-cpu.lock";
-
-const versionSchema = z.string().regex(/^\d+\.\d+\.\d+$/u);
 const inputSchema = z.object({
   version: versionSchema,
   // Stated by whoever starts the run: granted publishes a sound candidate without a human step.
@@ -31,55 +36,22 @@ const commandSchemas = {
   landed: z.object({}),
 };
 
-const verdictSchema = z.object({
-  ok: z.boolean(),
-  message: z.string().min(1),
-  evidence: z.record(z.string(), z.json()).optional(),
-});
-
 function releaseProbe(
   name: string,
   description: string,
   policy: GatePolicy,
   argv: (version: string) => string[],
 ) {
-  return defineProbe({
+  return scriptProbe({
+    script: "scripts/release.ts",
     name,
     description,
-    params: z.strictObject({ version: versionSchema }),
     policy,
-    async run({ version }, { signal }) {
-      const child = Bun.spawn([process.execPath, "scripts/release.ts", ...argv(version)], {
-        cwd: repository,
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      const kill = () => {
-        child.kill();
-      };
-      signal.addEventListener("abort", kill);
-      try {
-        const [code, stdout, stderr] = await Promise.all([
-          child.exited,
-          new Response(child.stdout).text(),
-          new Response(child.stderr).text(),
-        ]);
-        if (code !== 0 && code !== 1)
-          throw new Error(`release.ts exited ${code}: ${stderr.slice(-2000)}`);
-        const verdict = verdictSchema.parse(JSON.parse(stdout));
-        return {
-          outcome: verdict.ok ? "passed" : "failed",
-          message: verdict.message,
-          evidence: verdict.evidence,
-        };
-      } finally {
-        signal.removeEventListener("abort", kill);
-      }
-    },
+    params: z.strictObject({ version: versionSchema }),
+    argv: ({ version }) => argv(version),
   });
 }
 
-const minute = 60_000;
 const probes = [
   releaseProbe(
     "npm-access",
@@ -122,8 +94,6 @@ interface Context {
   failure: string | null;
 }
 
-type GateEvent<T extends string> = { type: T; data: GateEventData };
-
 // XState's setup interface uses empty runtime values to carry compile-time machine types.
 // oxlint-disable-next-line typescript/no-unsafe-type-assertion
 const types = {} as {
@@ -136,31 +106,8 @@ const types = {} as {
     | { type: "NOT_APPROVED"; data: { reason: string } };
 };
 
-type Event = (typeof types)["events"];
-
-/** A string fact from a cleared gate's probe evidence. */
-function gateText(event: Event, key: string): string | null {
-  if (event.type !== "CLEARED" || event.data.status.status !== "cleared") return null;
-  const value = event.data.status.evidence?.[key];
-  return typeof value === "string" ? value : null;
-}
-
-function lastFailure(event: Event): string | null {
-  if (event.type !== "EXHAUSTED") return null;
-  const { status } = event.data;
-  return status.status === "exhausted" ? status.last.message : null;
-}
-
 function gateMeta(title: string, probe: string) {
-  return {
-    title,
-    gate: ({ context }: { context: Context }) => ({ probe, params: { version: context.version } }),
-    on: { cleared: "CLEARED", exhausted: "EXHAUSTED" },
-  };
-}
-
-function failureNote(context: Context): string {
-  return context.failure === null ? "" : `\nThe previous attempt failed: ${context.failure}`;
+  return releaseGate(title, probe, (context: Context) => ({ version: context.version }));
 }
 
 const machine = setup({
@@ -232,7 +179,7 @@ The previous release is the latest npm-v* tag.
 Run \`bun scripts/release.ts bump ${context.version}\` and \`bun install\` if main carries another version.
 Replace the changelog's Unreleased heading with \`## ${context.version} — <title>\` and describe the changes since that tag.
 Run the repository checks, commit, then run \`bun scripts/release.ts pack ${context.version}\` from that worktree.
-Submit prepared with the packed commit.${failureNote(context)}`,
+Submit prepared with the packed commit.${failureNote(context.failure)}`,
           acceptanceCriteria: ["The packed commit is the release branch head and its checks pass."],
         }),
       },

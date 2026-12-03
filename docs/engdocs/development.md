@@ -16,7 +16,7 @@ The private `.botlake` workspace dogfoods local Core and extension packages thro
 
 Git discovery shares the main checkout's configuration and ignored `.botlake/world.db` across subdirectories and linked worktrees. Installing dependencies does not build UI or launch agents; Cron has no jobs until configured. Work Agents remains an explicit optional configuration.
 
-Install the [native identity](../../plugins/identity/README.md) and [mail](../../plugins/mail/README.md) plugins from `mise run plugins` before launching native sessions. It is private harness integration, not an npm runtime package. Managed runs are headless. For configured seats and delegation, use the [Agents guide](../../extensions/agents/README.md#catalog-and-routing); flags and database overrides are described by [Flags](../../extensions/flags/README.md).
+Install the [native identity](../../plugins/identity/README.md) and [mail](../../plugins/mail/README.md) plugins before launching native sessions. They are private harness integration, not npm runtime packages, and share one lockstep version in every manifest (`bun scripts/plugin-release.ts bump X.Y.Z`). Hosts install a released `plugins-vX.Y.Z` tag from the `dist-plugins` branch, which holds only `bun scripts/plugins.ts --release` output: a Claude Code and Codex marketplace root plus the root `package.json` Pi loads. The `plugin-release` workflow cuts annotated tags. The tag and dist commit messages both carry `Source-Commit: <main SHA>` and `Mail-Minimum: X.Y.Z` trailers; `released` verifies them against the source. To test unreleased changes, `mise run plugins` builds `out/plugins`, whose versions carry a content digest so harness caches refresh on every rebuild. Managed runs are headless. For configured seats and delegation, use the [Agents guide](../../extensions/agents/README.md#catalog-and-routing); flags and database overrides are described by [Flags](../../extensions/flags/README.md).
 
 ## CLI changelog
 
@@ -42,6 +42,7 @@ bun scripts/cli-smoke.ts # Fresh lake + read-only snapshot clone of this checkou
 bun scripts/work-smoke.ts
 bun scripts/workflow-smoke.ts
 bun scripts/runtime-release-smoke.ts # runtime-release workflow in a disposable lake; reads npm, needs NPM_TOKEN
+bun scripts/plugin-release-smoke.ts # plugin-release workflow in a disposable lake and bare origin; reads npm
 bun scripts/work-agent-smoke.ts
 bun scripts/runtime-extension-smoke.ts # Typed composition, lifecycle and restart over disposable SQLite
 ```

@@ -1,3 +1,5 @@
+import { record } from "./shell.ts";
+
 /** The public npm runtime set; scripts/verify-release.ts asserts each entry's manifest and archive. */
 export const registry = "https://registry.npmjs.org";
 
@@ -26,4 +28,11 @@ export const publicPackages = [
 
 export function archiveName(name: string, version: string): string {
   return `${name.replace(/^@/u, "").replaceAll("/", "-")}-${version}.tgz`;
+}
+
+export async function packumentOf(name: string): Promise<Record<string, unknown> | null> {
+  const response = await fetch(`${registry}/${encodeURIComponent(name)}`);
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`Registry lookup for ${name} failed: ${response.status}`);
+  return record(await response.json());
 }

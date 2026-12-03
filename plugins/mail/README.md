@@ -2,6 +2,21 @@
 
 Announces new [identity mail](../../extensions/mail/README.md) after tool calls in Claude Code, Codex and Pi. Claude Code and Codex also announce waiting mail at startup. Install once globally; managed and direct sessions share the plugin.
 
+To install a release, use the same published tag in each harness (replace `X.Y.Z`):
+
+```sh
+tag=plugins-vX.Y.Z
+claude plugin marketplace add "https://github.com/codethread/botlake.git#$tag"
+claude plugin install botlake-mail@botlake
+codex plugin marketplace add codethread/botlake --ref "$tag"
+codex plugin add botlake-mail@botlake
+pi install "git:github.com/codethread/botlake@$tag"
+```
+
+Pi's root package loads both Mail and Identity. In Claude Code and Codex, install `botlake-identity@botlake` separately. To upgrade, re-add Claude's marketplace at the new tag and run `claude plugin update` for each installed plugin. Change Codex's `marketplaces.botlake.ref` and run `codex plugin marketplace upgrade botlake`. Change Pi's package ref and run `pi update --extensions`.
+
+For local development, use the built directories instead of the release:
+
 ```sh
 mise run plugins   # builds out/plugins; rerun after updating Botlake
 claude plugin marketplace add "$PWD/out/plugins" && claude plugin install botlake-mail@botlake

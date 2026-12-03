@@ -4,7 +4,22 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 
-import { archiveName, publicPackages, registry } from "./release/packages.ts";
+import { archiveName, packumentOf, publicPackages, registry } from "./release/packages.ts";
+import {
+  bun,
+  environment,
+  exists,
+  fail,
+  git,
+  install,
+  materialize,
+  record,
+  report,
+  run,
+  succeeds,
+  tail,
+  type Verdict,
+} from "./release/shell.ts";
 
 const usage = `Usage: bun scripts/release.ts COMMAND VERSION [options]
 
@@ -26,12 +41,6 @@ Options: --digest D, --credential F, --ref REF, --lock PATH (queue heavy verific
 Evidence lives in <canonical root>/.worktrees/.release-artifacts/VERSION. The npm credential
 is only the NPM_TOKEN environment variable; ~/.npmrc is ignored.`;
 
-interface Verdict {
-  ok: boolean;
-  message: string;
-  evidence?: Record<string, unknown>;
-}
-
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
@@ -50,8 +59,6 @@ if (values.help || command === undefined) {
 if (command !== "access" && !/^\d+\.\d+\.\d+$/u.test(version ?? ""))
   fail(`${command} requires a semantic VERSION`);
 
-const bun = process.execPath;
-const trees = join(tmpdir(), "botlake-release");
 const repo = git(["rev-parse", "--show-toplevel"], process.cwd()).trim();
 const canonical = dirname(
   git(["rev-parse", "--path-format=absolute", "--git-common-dir"], repo).trim(),
@@ -80,8 +87,7 @@ const verdict = await (async (): Promise<Verdict> => {
       return fail(`Unknown command ${command}`);
   }
 })();
-console.log(JSON.stringify(verdict, null, 2));
-process.exit(verdict.ok ? 0 : 1);
+report(verdict);
 
 /** Prove NPM_TOKEN authenticates and may publish each public package without a one-time password. */
 async function access(): Promise<Verdict> {
@@ -192,7 +198,7 @@ async function pack(target: string): Promise<Verdict> {
       message: `${evidence} already has npm acceptances; never repack a published version`,
     };
   const commit = git(["rev-parse", "HEAD"], repo).trim();
-  const tree = await materialize(commit);
+  const tree = await materialize(repo, commit);
   if (!(await manifestVersions(tree)).every((item) => item === target))
     return {
       ok: false,
@@ -218,9 +224,9 @@ async function candidate(target: string): Promise<Verdict> {
   if (await exists(join(evidence, "accepted.txt")))
     return { ok: false, message: `${evidence} already has npm acceptances` };
   git(["fetch", "--quiet", "origin"], repo);
-  if (!succeeds(["merge-base", "--is-ancestor", "origin/main", commit]))
+  if (!succeeds(["merge-base", "--is-ancestor", "origin/main", commit], repo))
     return { ok: false, message: `${commit} does not contain origin/main` };
-  const tree = await materialize(commit);
+  const tree = await materialize(repo, commit);
   const versions = await manifestVersions(tree);
   if (!versions.every((item) => item === target))
     return {
@@ -339,7 +345,7 @@ async function published(target: string): Promise<Verdict> {
       ok: false,
       message: `npm lists ${names.length - missing.length}/${names.length} at ${target}; waiting for ${missing.join(", ")}`,
     };
-  const tree = await materialize(commit);
+  const tree = await materialize(repo, commit);
   await install(tree);
   const verified = heavy([bun, "scripts/verify-release.ts", "--archives", evidence], tree);
   if (!verified.ok)
@@ -361,9 +367,9 @@ async function opened(released: string, ref: string): Promise<Verdict> {
   const tagged = /^([0-9a-f]{40})\t/u.exec(remote)?.[1];
   if (tagged === undefined) return { ok: false, message: `origin has no annotated ${tag} tag` };
   git(["fetch", "--quiet", "origin", `refs/tags/${tag}`], repo);
-  if (!succeeds(["merge-base", "--is-ancestor", tagged, sha]))
+  if (!succeeds(["merge-base", "--is-ancestor", tagged, sha], repo))
     return { ok: false, message: `${tag} (${tagged.slice(0, 7)}) is not on ${ref}` };
-  const mismatch = await evidenceMismatch(await materialize(tagged), tagged);
+  const mismatch = await evidenceMismatch(await materialize(repo, tagged), tagged);
   if (mismatch !== null)
     return { ok: false, message: `${tag} does not match the published archives: ${mismatch}` };
   const changelog = git(["show", `${sha}:CHANGELOG.md`], repo);
@@ -444,26 +450,6 @@ function firstHeading(changelog: string): { version: string; title: string } | n
     : { version: match[1], title: match[2] };
 }
 
-/** Extract a commit once per machine; packing needs no install, verification does. */
-async function materialize(commit: string): Promise<string> {
-  const tree = join(trees, commit);
-  if (await exists(join(tree, ".extracted"))) return tree;
-  await rm(tree, { recursive: true, force: true });
-  await mkdir(tree, { recursive: true });
-  const archive = Bun.spawn(["git", "archive", commit], { cwd: repo, stdout: "pipe" });
-  const extract = Bun.spawn(["tar", "-x", "-C", tree], { stdin: archive.stdout });
-  if ((await archive.exited) !== 0 || (await extract.exited) !== 0)
-    throw new Error(`Could not extract ${commit}`);
-  await writeFile(join(tree, ".extracted"), "");
-  return tree;
-}
-
-async function install(tree: string): Promise<void> {
-  if (await exists(join(tree, ".installed"))) return;
-  run([bun, "install", "--frozen-lockfile", "--ignore-scripts"], tree);
-  await writeFile(join(tree, ".installed"), "");
-}
-
 async function packTree(tree: string, destination: string): Promise<void> {
   for (const { directory } of publicPackages)
     run(
@@ -486,13 +472,6 @@ async function integrity(path: string): Promise<string> {
     .digest("base64")}`;
 }
 
-async function packumentOf(name: string): Promise<Record<string, unknown> | null> {
-  const response = await fetch(`${registry}/${encodeURIComponent(name)}`);
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`Registry lookup for ${name} failed: ${response.status}`);
-  return record(await response.json());
-}
-
 async function registryJson(url: string, headers: Record<string, string>): Promise<unknown> {
   const response = await fetch(url, { headers });
   if (!response.ok) throw new Error(`${url} returned ${response.status}`);
@@ -512,49 +491,7 @@ function heavy(argv: string[], cwd: string): { ok: boolean; output: string } {
   };
 }
 
-function run(argv: string[], cwd: string): string {
-  const child = Bun.spawnSync(argv, { cwd, env: environment(), stdout: "pipe", stderr: "pipe" });
-  if (child.exitCode !== 0)
-    throw new Error(`${argv.join(" ")} failed in ${cwd}: ${tail(child.stderr.toString())}`);
-  return child.stdout.toString();
-}
-
-// Extracted trees carry the repository's mise.toml; trust them without recording trust globally.
-function environment(): Record<string, string | undefined> {
-  return { ...process.env, MISE_TRUSTED_CONFIG_PATHS: trees };
-}
-
-function git(args: string[], cwd: string): string {
-  return run(["git", ...args], cwd);
-}
-
-function succeeds(args: string[]): boolean {
-  return (
-    Bun.spawnSync(["git", ...args], { cwd: repo, stdout: "ignore", stderr: "ignore" }).exitCode ===
-    0
-  );
-}
-
-async function exists(path: string): Promise<boolean> {
-  return Bun.file(path).exists();
-}
-
-function tail(text: string): string {
-  return text.trim().split("\n").slice(-12).join("\n");
-}
-
-function record(value: unknown): Record<string, unknown> {
-  if (value === null || typeof value !== "object" || Array.isArray(value))
-    throw new Error("Expected a JSON object");
-  return Object.fromEntries(Object.entries(value));
-}
-
 function required(value: string | undefined): string {
   if (value === undefined) fail(`${command} is missing a required argument; see --help`);
   return value;
-}
-
-function fail(message: string): never {
-  console.error(message);
-  process.exit(2);
 }
