@@ -1,11 +1,13 @@
 import type { GatePolicy } from "@botlake/extension-work";
 import { defineWorkflow } from "@botlake/extension-workflow";
-import { assign, setup } from "xstate";
+import { and, assign, setup } from "xstate";
 import { z } from "zod";
 
 import {
+  clearedByActor,
   cpuLock,
   failureNote,
+  gateFlag,
   gateMeta as releaseGate,
   gateText,
   type GateEvent,
@@ -32,24 +34,33 @@ const commandSchemas = {
   "not-approved": z.object({ reason: z.string().min(1) }),
   published: z.object({}),
   regate: z.object({}),
+  access: z.object({}),
   opened: z.object({}),
   landed: z.object({}),
 };
+
+const versionParams = z.strictObject({ version: versionSchema });
 
 function releaseProbe(
   name: string,
   description: string,
   policy: GatePolicy,
-  argv: (version: string) => string[],
+  argv: (version: string, gate: string) => string[],
 ) {
   return scriptProbe({
     script: "scripts/release.ts",
     name,
     description,
     policy,
-    params: z.strictObject({ version: versionSchema }),
-    argv: ({ version }) => argv(version),
+    params: versionParams,
+    argv: ({ version }, gate) => argv(version, gate),
   });
+}
+
+/** The patch after VERSION, fixed when the run starts so the task and the final gate agree. */
+function nextPatch(version: string): string {
+  const [major, minor, patch] = version.split(".");
+  return `${major}.${minor}.${Number(patch) + 1}`;
 }
 
 const probes = [
@@ -65,28 +76,34 @@ const probes = [
     { everyMs: 30_000, maxAttempts: 3, timeoutMs: minute },
     (version) => ["unpublished", version],
   ),
+  // Polled: each attempt reports the detached verifier's phase until a verdict clears the gate.
+  // The budget covers a 30-minute lock wait plus packed verification.
   releaseProbe(
     "candidate",
-    "The evidence archives are byte-identical to packing their recorded commit, which carries the version and passes packed verification",
-    { everyMs: 30_000, maxAttempts: 2, timeoutMs: 45 * minute },
-    (version) => ["candidate", version, "--lock", cpuLock],
+    "A verdict exists on whether the evidence archives are byte-identical to packing their recorded commit, which carries the version and passes packed verification",
+    { everyMs: 30_000, maxAttempts: 150, timeoutMs: 5 * minute },
+    (version, gate) => ["candidate", version, "--gate", gate, "--lock", cpuLock],
   ),
   releaseProbe(
     "published",
-    "npm serves the full set with matching integrity and the published verifier passes",
-    { everyMs: minute, maxAttempts: 30, timeoutMs: 45 * minute },
-    (version) => ["published", version, "--lock", cpuLock],
+    "A verdict exists on whether npm serves the full set with matching integrity and the published verifier passes",
+    { everyMs: minute, maxAttempts: 90, timeoutMs: 5 * minute },
+    (version, gate) => ["published", version, "--gate", gate, "--lock", cpuLock],
   ),
-  releaseProbe(
-    "main-open",
-    "origin has an annotated npm-vVERSION tag matching the archives, and origin/main records VERSION on a newer unpublished version",
-    { everyMs: minute, maxAttempts: 5, timeoutMs: 2 * minute },
-    (version) => ["opened", version],
-  ),
+  scriptProbe({
+    script: "scripts/release.ts",
+    name: "main-open",
+    description:
+      "origin has an annotated npm-vVERSION tag matching the archives, and origin/main records VERSION and carries exactly NEXT unpublished",
+    policy: { everyMs: minute, maxAttempts: 5, timeoutMs: 2 * minute },
+    params: z.strictObject({ version: versionSchema, next: versionSchema }),
+    argv: ({ version, next }) => ["opened", version, "--next", next],
+  }),
 ];
 
 interface Context {
   version: string;
+  next: string;
   approval: "granted" | "ask";
   credential: string | null;
   commit: string | null;
@@ -101,7 +118,7 @@ const types = {} as {
   context: Context;
   events:
     | GateEvent<"CLEARED" | "EXHAUSTED">
-    | { type: "RETRY" | "APPROVED" | "PUBLISHED" | "REGATE" | "OPENED" | "LANDED" }
+    | { type: "RETRY" | "APPROVED" | "PUBLISHED" | "REGATE" | "ACCESS" | "OPENED" | "LANDED" }
     | { type: "PREPARED"; data: { commit: string } }
     | { type: "NOT_APPROVED"; data: { reason: string } };
 };
@@ -115,11 +132,16 @@ const machine = setup({
   actions: { recordFailure: assign({ failure: ({ event }) => lastFailure(event) }) },
   guards: {
     gatedCommitMatches: ({ context, event }) => gateText(event, "commit") === context.commit,
+    sound: ({ event }) => gateFlag(event, "sound") === true,
+    served: ({ event }) => clearedByActor(event) || gateFlag(event, "served") === true,
+    // Only a publish task re-proves access after the candidate is gated.
+    publishing: ({ context }) => context.digest !== null,
     preApproved: ({ context }) => context.approval === "granted",
   },
 }).createMachine({
   context: ({ input }) => ({
     ...input,
+    next: nextPatch(input.version),
     credential: null,
     commit: null,
     digest: null,
@@ -130,10 +152,17 @@ const machine = setup({
     access: {
       meta: gateMeta("npm publish access for @botlake", "npm-access"),
       on: {
-        CLEARED: {
-          target: "unpublished",
-          actions: assign({ credential: ({ event }) => gateText(event, "credential") }),
-        },
+        CLEARED: [
+          {
+            guard: "publishing",
+            target: "publish",
+            actions: assign({ credential: ({ event }) => gateText(event, "credential") }),
+          },
+          {
+            target: "unpublished",
+            actions: assign({ credential: ({ event }) => gateText(event, "credential") }),
+          },
+        ],
         EXHAUSTED: { target: "fixAccess", actions: "recordFailure" },
       },
     },
@@ -178,7 +207,10 @@ If npm has the version, abandon this run with \`bl work abandon\` on this task a
 The previous release is the latest npm-v* tag.
 Run \`bun scripts/release.ts bump ${context.version}\` and \`bun install\` if main carries another version.
 Replace the changelog's Unreleased heading with \`## ${context.version} — <title>\` and describe the changes since that tag.
-Run the repository checks, commit, then run \`bun scripts/release.ts pack ${context.version}\` from that worktree.
+Commit, then run the repository checks from that worktree through the shared CPU lock:
+\`qlock exec --lock ${cpuLock} -w 1800 -- bun run check\` and \`qlock exec --lock ${cpuLock} -w 1800 -- bun run test\`.
+On exit 75 the queue wait timed out: rerun the same command with the \`--ticket\` it reports before \`--\`.
+Fix and commit any failure, then run \`bun scripts/release.ts pack ${context.version}\` from that worktree.
 Submit prepared with the packed commit.${failureNote(context.failure)}`,
           acceptanceCriteria: ["The packed commit is the release branch head and its checks pass."],
         }),
@@ -190,24 +222,36 @@ Submit prepared with the packed commit.${failureNote(context.failure)}`,
         },
       },
     },
+    // While pending, the gate's last attempt message shows the verifier's phase and elapsed time.
     candidate: {
-      meta: gateMeta("Candidate is sound for its exact commit", "candidate"),
+      meta: gateMeta("Candidate verdict for its exact commit", "candidate"),
       on: {
         CLEARED: [
           {
-            guard: "gatedCommitMatches",
+            guard: and(["sound", "gatedCommitMatches"]),
             target: "routeApproval",
             actions: assign({ digest: ({ event }) => gateText(event, "digest") }),
           },
           {
+            guard: "sound",
             target: "prepare",
             actions: assign({
               failure: ({ context, event }) =>
                 `The evidence records ${gateText(event, "commit") ?? "no commit"}, not the submitted ${context.commit ?? "commit"}; pack the submitted commit.`,
             }),
           },
+          {
+            target: "prepare",
+            actions: assign({ failure: ({ event }) => gateText(event, "reason") }),
+          },
         ],
-        EXHAUSTED: { target: "prepare", actions: "recordFailure" },
+        EXHAUSTED: {
+          target: "prepare",
+          actions: assign({
+            failure: ({ event }) =>
+              `Candidate verification did not finish within the gate's budget: ${lastFailure(event) ?? "unknown"}`,
+          }),
+        },
       },
     },
     routeApproval: {
@@ -236,20 +280,31 @@ Publishing to npm is irreversible. Submit approved, or not-approved with the rea
     publish: {
       meta: {
         title: "Publish the gated archives",
-        commands: { published: "PUBLISHED", regate: "REGATE" },
+        commands: { published: "PUBLISHED", regate: "REGATE", access: "ACCESS" },
         task: ({ context }: { context: Context }) => ({
           instructions: `Publish runtime ${context.version}, ${context.approval === "granted" ? "pre-approved by the run input" : "approved by the user"}.
 Run \`bun scripts/release.ts publish ${context.version} --digest ${context.digest ?? "?"} --credential ${context.credential ?? "?"}\` from the release worktree with NPM_TOKEN set.
-It publishes only archives npm lacks and records each acceptance; rerun it after any failure.
-Submit published when it reports ok. If it reports that the evidence changed, submit regate.`,
+It publishes only archives npm lacks and records each acceptance, so reruns never publish twice.
+Submit published when it reports ok. Otherwise act on its evidence.failure:
+- retryable (or a crash without a JSON verdict): rerun after a minute; after three consecutive failures, raise a HITL task for the user with the last message and leave this task open.
+- evidence-changed: the archives differ from the gated candidate; submit regate without rerunning.
+- credential: NPM_TOKEN is missing, rejected or not the one the access gate proved; do not rerun. Submit access: the run re-proves NPM_TOKEN and reissues this task with the new credential.
+- conflict: npm already serves different bytes for this version, which this run cannot fix; raise a HITL task for the user and leave this task open.`,
         }),
       },
-      on: { PUBLISHED: "published", REGATE: "candidate" },
+      on: { PUBLISHED: "published", REGATE: "candidate", ACCESS: "access" },
     },
+    // Propagation and verifier progress are failed attempts with labelled messages; a verdict clears.
     published: {
       meta: gateMeta("npm serves the full release", "published"),
       on: {
-        CLEARED: "land",
+        CLEARED: [
+          { guard: "served", target: "land" },
+          {
+            target: "distribution",
+            actions: assign({ failure: ({ event }) => gateText(event, "reason") }),
+          },
+        ],
         EXHAUSTED: { target: "distribution", actions: "recordFailure" },
       },
     },
@@ -259,8 +314,9 @@ Submit published when it reports ok. If it reports that the evidence changed, su
         commands: { retry: "RETRY" },
         task: ({ context }: { context: Context }) => ({
           instructions: `Published verification for ${context.version} is not passing: ${context.failure ?? "unknown"}.
-Accepted versions can take minutes to appear; never publish an accepted version again.
-Fix the cause, or rerun the publish command for versions npm never accepted, then submit retry.
+The gate already waited out npm propagation and reran a failed verifier once, so this is not a routine delay.
+If npm still lists only part of the set, rerun the publish command for versions npm never accepted; it never republishes an accepted one.
+Otherwise fix the cause of the verifier failure, then submit retry; a fresh gate verifies again.
 An integrity mismatch cannot be fixed by this run; raise a HITL task for the user.`,
         }),
       },
@@ -271,10 +327,11 @@ An integrity mismatch cannot be fixed by this run; raise a HITL task for the use
         title: "Land the release and tag it",
         commands: { landed: "LANDED" },
         task: ({ context }: { context: Context }) => ({
-          instructions: `Land release/runtime-${context.version} on main using the repository's worktree finish policy.
-Use the title \`chore(release): release runtime ${context.version}\`.
-Create an annotated \`npm-v${context.version}\` tag on the landed main commit and push it; create no GitHub release.
-Submit landed once origin has both.`,
+          instructions: `From the release/runtime-${context.version} worktree, land it on main with \`wktree finish --title "chore(release): release runtime ${context.version}"\`.
+The squash policy pushes main, then removes the worktree and its branch; its JSON does not report the landed commit.
+From the canonical root (\`wktree root\`), run \`bun scripts/release.ts tag ${context.version}\`.
+It finds the commit titled above on origin/main, checks it packs to the published archives, and pushes an annotated \`npm-v${context.version}\` tag on it; rerunning is safe.
+Create no GitHub release. Submit landed once it reports ok.`,
         }),
       },
       on: { LANDED: "openNext" },
@@ -284,15 +341,22 @@ Submit landed once origin has both.`,
         title: "Open the next version on main",
         commands: { opened: "OPENED" },
         task: ({ context }: { context: Context }) => ({
-          instructions: `Main now carries published ${context.version}; open the next patch version straight away.
-Run \`bun scripts/release.ts bump NEXT\` and \`bun install\`, add \`## NEXT — Unreleased\` above the ${context.version} entry.
-Commit and land it on main per repository policy, then submit opened.`,
+          instructions: `Main now carries published ${context.version}; open ${context.next} straight away. The final gate requires exactly ${context.next}.
+In a worktree from origin/main, run \`bun scripts/release.ts bump ${context.next}\` and \`bun install\`, and add \`## ${context.next} — Unreleased\` above the ${context.version} entry.
+Land it with \`wktree finish --title "chore(release): open runtime ${context.next}"\`, then submit opened.`,
         }),
       },
       on: { OPENED: "mainOpen" },
     },
     mainOpen: {
-      meta: gateMeta("Release is tagged and main is unreleased", "main-open"),
+      meta: releaseGate(
+        "Release is tagged and main is unreleased",
+        "main-open",
+        (context: Context) => ({
+          version: context.version,
+          next: context.next,
+        }),
+      ),
       on: { CLEARED: "done", EXHAUSTED: { target: "fixMain", actions: "recordFailure" } },
     },
     fixMain: {
@@ -319,7 +383,7 @@ function runBrief({ version, approval }: z.infer<typeof inputSchema>) {
 
 export const runtimeRelease = defineWorkflow({
   name: "runtime-release",
-  version: "1.0.0",
+  version: "1.1.0",
   description:
     "Publish the npm runtime set from one gated commit and leave main on an unreleased version",
   inputSchema,

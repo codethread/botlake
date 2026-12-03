@@ -66,9 +66,9 @@ try {
   await writeFile(
     join(repo, ".botlake/lake.ts"),
     `import { createLake } from "@botlake/core";
+import { work } from "@botlake/extension-ct-config";
 import { packageExtensions } from "./src/package-extensions.ts";
 import references from "./src/references.ts";
-import work from "./src/work.ts";
 import workflow from "./src/workflow.ts";
 export const lake = createLake({
   name: "plugin-release-smoke",
@@ -160,7 +160,9 @@ export const lake = createLake({
   await rm(hook);
   assert.ok(release(command).ok);
   assert.equal(localState(), before);
-  assert.match(release(command).message, /already has/u);
+  const repeat = release(command);
+  assert.match(repeat.message, /already has/u);
+  assert.equal(repeat.evidence?.["failure"], "released");
   const root = sh(["git", "rev-list", "--parents", "-n1", "refs/heads/dist-plugins"], origin);
   assert.equal(root.trim().split(" ").length, 1, "the first release is the branch's root commit");
   await cli(["workflow", "complete", publish, "published"]);

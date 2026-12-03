@@ -26,15 +26,16 @@ export function scriptProbe<Params extends z.ZodObject>(options: {
   description: string;
   policy: GatePolicy;
   params: Params;
-  argv: (params: z.infer<Params>) => string[];
+  /** The gate ID lets a polled script tell its own earlier attempts from another gate's. */
+  argv: (params: z.infer<Params>, gate: string) => string[];
 }) {
   return defineProbe({
     name: options.name,
     description: options.description,
     params: options.params,
     policy: options.policy,
-    async run(params, { signal }) {
-      const child = Bun.spawn([process.execPath, options.script, ...options.argv(params)], {
+    async run(params, { signal, gate }) {
+      const child = Bun.spawn([process.execPath, options.script, ...options.argv(params, gate)], {
         cwd: repository,
         stdout: "pipe",
         stderr: "pipe",
@@ -82,6 +83,22 @@ export function lastFailure(event: { type: string }): string | null {
   if (!isGateEvent(event)) return null;
   const { status } = event.data;
   return status.status === "exhausted" ? status.last.message : null;
+}
+
+/** A boolean fact from a cleared gate's probe evidence. */
+export function gateFlag(event: { type: string }, key: string): boolean | null {
+  if (!isGateEvent(event) || event.data.status.status !== "cleared") return null;
+  const value = event.data.status.evidence?.[key];
+  return typeof value === "boolean" ? value : null;
+}
+
+/** An actor cleared the gate by hand, overriding its probe. */
+export function clearedByActor(event: { type: string }): boolean {
+  return (
+    isGateEvent(event) &&
+    event.data.status.status === "cleared" &&
+    event.data.status.via === "actor"
+  );
 }
 
 export function gateMeta<Context>(

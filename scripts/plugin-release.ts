@@ -30,6 +30,7 @@ Mechanical steps of the plugin-release workflow. Each command prints one JSON ve
   mail VERSION        the MIN_MAIL_VERSION declared at --ref (default origin/main) is published on npm
   publish VERSION     build --commit (on origin/main) with \`scripts/plugins.ts --release\` and push
                       that output as a commit on dist-plugins with an annotated plugins-vVERSION tag
+                      (failures may carry evidence.failure: released, superseded or unconfirmed)
   released VERSION    origin's plugins-vVERSION tag is annotated, on dist-plugins, and its tree equals
                       a release build of the source commit it names
 
@@ -101,12 +102,14 @@ function unreleased(target: string): Verdict {
     .split("\n")
     .map((line) => /refs\/tags\/plugins-v(\d+\.\d+\.\d+)$/u.exec(line)?.[1])
     .filter((item) => item !== undefined);
-  if (tagged.includes(target)) return { ok: false, message: `origin already has ${tag}` };
+  if (tagged.includes(target))
+    return { ok: false, message: `origin already has ${tag}`, evidence: { failure: "released" } };
   const newer = tagged.filter((item) => Bun.semver.order(item, target) >= 0);
   return newer.length > 0
     ? {
         ok: false,
         message: `origin has newer plugin tags: ${newer.map((v) => `plugins-v${v}`).join(", ")}`,
+        evidence: { failure: "superseded" },
       }
     : { ok: true, message: `${tag} is unreleased and newer than every plugins-v tag on origin` };
 }
@@ -197,6 +200,7 @@ async function publish(target: string, commit: string): Promise<Verdict> {
     return {
       ok: false,
       message: `Could not confirm the atomic push of ${tag}; check released before retrying: ${tail(pushed.stderr.toString())}`,
+      evidence: { failure: "unconfirmed" },
     };
   return {
     ok: true,

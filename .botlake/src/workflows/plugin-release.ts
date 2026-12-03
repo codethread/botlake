@@ -201,8 +201,12 @@ The plugins-v${context.version} tag is permanent. Submit approved, or not-approv
         task: ({ context }: { context: Context }) => ({
           instructions: `Release plugins ${context.version}, ${context.approval === "granted" ? "pre-approved by the run input" : "approved by the user"}.
 Run \`bun scripts/plugin-release.ts publish ${context.version} --commit ${context.commit ?? "?"}\` from any checkout of this repository.
-It builds that commit onto dist-plugins and pushes the branch and the plugins-v${context.version} tag together. Retry after a transient failure. If another run released a newer version first, abandon this task and start a run with a newer version.
-Submit published when it reports ok or that origin already has the tag.${failureNote(context.failure)}`,
+It builds that commit onto dist-plugins and pushes the branch and the plugins-v${context.version} tag together, so a failed run leaves nothing behind.
+Submit published when it reports ok. Otherwise act on its evidence.failure:
+- released: origin already has the tag; submit published and the released gate checks it.
+- unconfirmed: the push may have landed; run \`bun scripts/plugin-release.ts released ${context.version}\` and submit published if it passes, otherwise rerun publish.
+- superseded: another run released a newer version first; abandon this task and start a run with a newer version.
+- none (or a crash without a JSON verdict): rerun after a minute; after three consecutive failures, raise a HITL task for the user with the last message and leave this task open.${failureNote(context.failure)}`,
         }),
       },
       on: { PUBLISHED: { target: "released", actions: assign({ failure: null }) } },
@@ -248,7 +252,7 @@ function runBrief({ version, approval }: z.infer<typeof inputSchema>) {
 
 export const pluginRelease = defineWorkflow({
   name: "plugin-release",
-  version: "1.0.1",
+  version: "1.1.0",
   description: "Release the harness plugins from one gated main commit as a plugins-vX.Y.Z tag",
   inputSchema,
   commandSchemas,
