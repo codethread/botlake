@@ -1,0 +1,12 @@
+{
+  "name": "botlake-plugins",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./botlake-identity/pi.ts",
+      "./botlake-mail/pi.ts"
+    ]
+  }
+}

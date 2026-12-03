@@ -1,0 +1,10 @@
+{
+  "name": "botlake-mail",
+  "private": true,
+  "type": "module",
+  "pi": {
+    "extensions": [
+      "./pi.ts"
+    ]
+  }
+}
