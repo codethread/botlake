@@ -1,2 +1,6 @@
+# Dogfood Identity from this checkout; disable the released copy so Codex loads one.
 [plugins."botlake-identity@botlake-local"]
 enabled = true
+
+[plugins."botlake-identity@botlake"]
+enabled = false
