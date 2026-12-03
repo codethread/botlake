@@ -1,8 +1,7 @@
-import { configureWork } from "@botlake/extension-ct-config";
 import { defineProbe } from "@botlake/extension-work";
 import { z } from "zod";
 
-const delay = defineProbe({
+export const delayProbe = defineProbe({
   name: "delay",
   description: "Wait for a duration such as 2m or 10s (at most 5 minutes).",
   params: z
@@ -25,8 +24,6 @@ const delay = defineProbe({
       : { outcome: "failed", message: `Waiting until ${readyAt}` };
   },
 });
-
-export default configureWork({ probes: [delay] });
 
 function durationMs(value: string): number {
   return Number(value.slice(0, -1)) * (value.endsWith("m") ? 60_000 : 1_000);

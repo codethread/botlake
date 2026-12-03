@@ -19,9 +19,12 @@ import {
   type WorkOptions,
 } from "@botlake/extension-work";
 import { workAgents as createWorkAgents } from "@botlake/extension-work-agents";
+import { workAutoBot as createWorkAutoBot } from "@botlake/extension-work-auto-bot";
 
+import { delayProbe } from "./delay-probe.ts";
 import { agentPrimer, roster, rosterFlags } from "./roster.ts";
 
+export { delayProbe } from "./delay-probe.ts";
 export { agentPrimer, roster, rosterFlags } from "./roster.ts";
 
 export const flags = configureFlags([
@@ -56,9 +59,11 @@ export const priming = createPriming({
   agent: agentPrimer,
 });
 
-export const work = configureWork();
+export const work = configureWork({ probes: [delayProbe] });
 
 export const workAgents = createWorkAgents({ checkIntervalMs: 60_000 });
+
+export const workAutoBot = createWorkAutoBot({ agents, work });
 
 export const ui = createUi();
 

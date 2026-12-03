@@ -54,7 +54,6 @@
         "@botlake/extension-references": "workspace:*",
         "@botlake/extension-work": "workspace:*",
         "@botlake/extension-work-agents": "workspace:*",
-        "@botlake/extension-work-auto-bot": "workspace:*",
         "@botlake/extension-workflow": "workspace:*",
         "@botlake/native-session": "workspace:*",
         "xstate": "5.33.3",
@@ -104,6 +103,8 @@
       "version": "0.7.6",
       "dependencies": {
         "@botlake/extension-ui": "^0.1.3",
+        "@botlake/extension-work-auto-bot": "workspace:^",
+        "zod": "^4.6.7",
       },
       "peerDependencies": {
         "@botlake/core": "workspace:^",

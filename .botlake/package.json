@@ -24,7 +24,6 @@
     "@botlake/extension-references": "workspace:*",
     "@botlake/extension-work": "workspace:*",
     "@botlake/extension-work-agents": "workspace:*",
-    "@botlake/extension-work-auto-bot": "workspace:*",
     "@botlake/extension-workflow": "workspace:*",
     "@botlake/native-session": "workspace:*",
     "xstate": "5.33.3",

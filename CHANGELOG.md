@@ -4,6 +4,14 @@ This history covers the npm runtime packages. The [Go CLI changelog](cli/CHANGEL
 
 ## 0.7.6 — Unreleased
 
+`@botlake/extension-ct-config` now exports a configured `workAutoBot` descriptor and supplies `@botlake/extension-work-auto-bot` as a dependency. Importing the preset still activates nothing. To adopt auto-run, update the matching runtime packages and make one explicit selection:
+
+- **Already select Work Auto Bot with the preset's `agents` and `work`:** replace the local selection with `workAutoBot` from `@botlake/extension-ct-config` in the lake's extension array. Remove the old factory call or wrapper; selecting both is an error. Drop the direct `@botlake/extension-work-auto-bot` dependency if nothing still imports it, and refresh the lockfile.
+- **Do not select Work Auto Bot yet:** add the preset's `workAutoBot` alongside its exact `agents` and `work` descriptors if you want auto-run; no separate package install is needed. Otherwise leave it unselected. Only AFK tasks explicitly opted in with a seat are eligible.
+- **Use custom Agents or Work bindings** (for example, Hub or Botlake UI): keep the overrides. To use auto-run, select only a local `workAutoBot({ agents, work })` bound to the actual selected objects. Keep the direct dependency for that factory or any other direct imports, such as `workAutoBotAttributes`.
+
+The preset's `work` now includes the `delay` gate probe, previously configured only in the Botlake lake. Custom `configureWork({ probes })` calls keep their own probe list and can include the exported `delayProbe` explicitly.
+
 ## 0.7.5 — Extension versions in lake info
 
 `botlake lake info` reports a `version` for each selected extension, read from its `package.json` (`null` when none is found). Lakes on 0.7.4 and earlier omit the field. The [mail plugin](plugins/mail/README.md) reads it to check, once per session, that the lake's Mail extension is new enough, and stays off with one explanatory line instead of retrying when it is not.
