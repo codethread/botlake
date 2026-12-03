@@ -1,6 +1,6 @@
 {
   "name": "@botlake/extension-work-auto-bot",
-  "version": "0.7.5",
+  "version": "0.7.6",
   "description": "Opted-in Work admission, bounded continuation recovery and one-shot Oracle diagnosis.",
   "license": "MIT",
   "files": [
