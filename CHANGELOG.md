@@ -2,6 +2,12 @@
 
 This history covers the npm runtime packages. The [Go CLI changelog](cli/CHANGELOG.md) is separate.
 
+## 0.7.4 — Idle wake windows
+
+The Mail extension adds `mail idle-window PROVIDER`, which reports how long after a completed turn new mail may wake an idle session. The default is 300 seconds; set [`idleWake`](extensions/mail/README.md#idle-wake-windows) on the `mail()` binding to change it per native provider, or to `0` to disable idle wakes. The `ct-config` preset allows 12 hours for Codex and 1 hour for Claude.
+
+**Upgrade every lake before or with the [mail plugin](plugins/mail/README.md).** The current plugin asks each lake for its window, and a lake on 0.7.3 or earlier rejects the request with `Invalid discriminator value`, so idle sessions there are never woken. Move all `@botlake/*` runtime pins together: Mail–Agents now delivers when an agent's state changes instead of scanning every second, which needs the matching Agents and Mail versions.
+
 ## 0.7.3 — Event-driven idle mail
 
 The Mail extension adds `mail wait`, which holds a request until new mail is ready or the wait times out. Rebuild and reinstall the [mail plugin](plugins/mail/README.md) to let idle Claude Code and Pi sessions use it instead of polling every five seconds. The updated plugin reports an outage only after repeated failures.
