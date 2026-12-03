@@ -22,7 +22,7 @@ bl workflow start runtime-release --input '{"version":"X.Y.Z","approval":"grante
 
 ct asking for a release is the approval grant. Use `"approval":"ask"` only when ct asks to confirm the candidate before publishing.
 
-Start a plugin release with the next version after the latest `plugins-v*` tag unless ct names one; the same approval rule applies:
+Test the plugins before releasing them; the `plugin-testing` skill covers each harness, from a local build or a `plugins-v*` tag. Start a plugin release with the next version after the latest `plugins-v*` tag unless ct names one; the same approval rule applies:
 
 ```sh
 bl workflow start plugin-release --input '{"version":"X.Y.Z","approval":"granted"}'

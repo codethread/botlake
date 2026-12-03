@@ -126,7 +126,7 @@ If origin has this or a newer plugins-v tag, abandon this run with \`bl work aba
         task: ({ context }: { context: Context }) => ({
           instructions: `Make origin/main carry plugins ${context.version}; submit prepared straight away if it already does.
 Otherwise run \`bun scripts/plugin-release.ts bump ${context.version}\` and \`bun install\` in a worktree from origin/main,
-check that \`mise run plugins\` builds, commit \`chore(plugins): release plugins ${context.version}\`,
+check that \`mise run plugins\` builds and test the build in each harness with the plugin-testing skill, commit \`chore(plugins): release plugins ${context.version}\`,
 land it on main per repository policy, then submit prepared.${failureNote(context.failure)}`,
         }),
       },
@@ -248,7 +248,7 @@ function runBrief({ version, approval }: z.infer<typeof inputSchema>) {
 
 export const pluginRelease = defineWorkflow({
   name: "plugin-release",
-  version: "1.0.0",
+  version: "1.0.1",
   description: "Release the harness plugins from one gated main commit as a plugins-vX.Y.Z tag",
   inputSchema,
   commandSchemas,

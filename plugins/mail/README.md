@@ -13,7 +13,7 @@ codex plugin add botlake-mail@botlake
 pi install "git:github.com/codethread/botlake@$tag"
 ```
 
-Pi's root package loads both Mail and Identity. In Claude Code and Codex, install `botlake-identity@botlake` separately. To upgrade, re-add Claude's marketplace at the new tag and run `claude plugin update` for each installed plugin. Change Codex's `marketplaces.botlake.ref` and run `codex plugin marketplace upgrade botlake`. Change Pi's package ref and run `pi update --extensions`.
+Pi's root package loads both Mail and Identity. In Claude Code and Codex, install `botlake-identity@botlake` separately. To upgrade Claude Code, set `extraKnownMarketplaces.botlake.source.ref` in `settings.json` to the new tag, re-add the marketplace at that tag, then run `claude plugin update` for each installed plugin. Change Codex's `marketplaces.botlake.ref` and run `codex plugin marketplace upgrade botlake`. Change Pi's package ref and run `pi update --extensions`.
 
 For local development, use the built directories instead of the release:
 

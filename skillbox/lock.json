@@ -82,13 +82,19 @@
           "path": "skillbox/botlake/botlake-ops"
         },
         {
+          "name": "plugin-testing",
+          "directory": "plugin-testing",
+          "source": ".",
+          "path": "skillbox/botlake/plugin-testing"
+        },
+        {
           "name": "release",
           "directory": "release",
           "source": ".",
           "path": "skillbox/botlake/release"
         }
       ],
-      "sourceHash": "04f3b97e66dd6c8f70ee50781e41f589a1ab0dfee4050ac3bd599fddb0296d15"
+      "sourceHash": "f7162306a9289e28eb3273ec8de10628bbe45f1f29629305aa3c801b3f3d2704"
     },
     "development": {
       "members": [
@@ -249,10 +255,15 @@
       "directory": "botlake-ops",
       "hash": "4be88cc9d5307d26e1285fac2d834e3a3e241c6293b6283dd6a19f9af968d948"
     },
+    "plugin-testing": {
+      "bundle": "botlake",
+      "directory": "plugin-testing",
+      "hash": "211deddefa46f00120bfa8182ba07cbcf587e3c71c68fca14942013c95830ae3"
+    },
     "release": {
       "bundle": "botlake",
       "directory": "release",
-      "hash": "a286c5971e58fc255a6a5e09dd4f41e2affd76519fb8f6fce5e1fb528e74d9a7"
+      "hash": "f8bc97470c1b74fda06d64b36b14e02151dd4f5411d2ea38cc746a3c2bf20d1a"
     },
     "agent-browser": {
       "bundle": "development",
