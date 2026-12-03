@@ -27,7 +27,9 @@ const configSchema = z.compile(
   }),
 );
 
-const packageMetadataSchema = z.compile(z.object({ description: z.string().optional() }));
+const packageMetadataSchema = z.compile(
+  z.object({ description: z.string().optional(), version: z.string().optional() }),
+);
 
 export const workspaceSchema = z.compile(z.looseObject({ botlake: configSchema }));
 
@@ -39,6 +41,7 @@ export const extensionInfoSchema = z.compile(
     module: z.string().nullable(),
     source: z.string().nullable(),
     packageJson: z.string().nullable(),
+    version: z.string().nullable(),
     readme: z.string().nullable(),
   }),
 );
@@ -101,11 +104,9 @@ export function configJsonSchema(): unknown {
   return z.toJSONSchema(workspaceSchema, { io: "input" });
 }
 
-// -- Private helpers --
-
-async function sourcePackage(
+export async function sourcePackage(
   source: string,
-): Promise<Pick<ExtensionInfo, "packageJson" | "readme" | "description">> {
+): Promise<Pick<ExtensionInfo, "packageJson" | "version" | "readme" | "description">> {
   let directory = dirname(source);
   while (true) {
     const packageJson = join(directory, "package.json");
@@ -114,12 +115,14 @@ async function sourcePackage(
       const readme = join(directory, "README.md");
       return {
         packageJson,
+        version: metadata.version ?? null,
         readme: (await Bun.file(readme).exists()) ? readme : null,
         description: metadata.description ?? null,
       };
     }
     const parent = dirname(directory);
-    if (parent === directory) return { packageJson: null, readme: null, description: null };
+    if (parent === directory)
+      return { packageJson: null, version: null, readme: null, description: null };
     directory = parent;
   }
 }

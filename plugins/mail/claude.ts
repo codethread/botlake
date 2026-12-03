@@ -134,11 +134,13 @@ async function deadlineFor(
   session: { session_id: string; cwd: string },
   turnEndedAt: number,
 ): Promise<number | null> {
-  const { inactive, expiresAt } = await hook($, {
+  const { inactive, expiresAt, notice } = await hook($, {
     hook_event_name: "IdleMailDeadline",
     ...session,
     turnEndedAt,
   });
+  // The hook sets notice once per session, when it finds the lake's Mail too old.
+  if (typeof notice === "string" && notice !== "") $.ui.log(notice);
   if (inactive === true) return null;
   if (typeof expiresAt !== "number") throw new Error("Missing idle wake deadline");
   return expiresAt;

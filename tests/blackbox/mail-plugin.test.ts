@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chmod, mkdir } from "node:fs/promises";
+import { chmod, mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 
 import { sessionIdentity } from "@botlake/native-session";
@@ -185,7 +185,7 @@ test("built mail plugin notifies Claude, Codex and Pi root sessions", async () =
     expect(await status(idleMail)).toBe("delivered");
     // Without Mail the module stops.
     for (const cwd of [outside, plain])
-      expect(await idleHook(deadline, cwd)).toEqual({ inactive: true });
+      expect(await idleHook(deadline, cwd)).toEqual({ inactive: true, notice: "" });
 
     const piSession = "pi-root";
     const piIdentity = sessionIdentity({ provider: "pi", nativeSessionId: piSession });
@@ -305,6 +305,184 @@ try {
     expect(handoff.message.content).toContain("Wake the terminal");
     expect(handoff.message.content).not.toContain("Body stays");
     expect(await status(waiting)).toBe("delivered");
+  } finally {
+    await host.close();
+  }
+}, 60000);
+
+test("built mail plugin stays off for the session in lakes whose Mail is too old", async () => {
+  const host = await system();
+  try {
+    const marketplace = join(host.dir, "plugins");
+    await run(["bun", join(source, "scripts/plugins.ts"), marketplace], host.env);
+    const hook = join(marketplace, "botlake-mail/hook.ts");
+    const piAdapter = join(marketplace, "botlake-mail/pi.ts");
+    const minimum = "0.7.4";
+    const { version: current } = z
+      .object({ version: z.string() })
+      .parse(await Bun.file(join(source, "extensions/mail/package.json")).json());
+
+    // A Mail package from before idle-window, identified only by its package version.
+    async function lakeWithMail(name: string, version: string): Promise<string> {
+      const path = await host.workspace(name, ["./old-mail/index.ts"]);
+      await Bun.write(
+        join(path, "old-mail/package.json"),
+        JSON.stringify({ name: "old-mail", version, type: "module" }),
+      );
+      await Bun.write(
+        join(path, "old-mail/index.ts"),
+        `export default {name: "mail", source: import.meta.url, activate() {}};`,
+      );
+      return path;
+    }
+    const old = await lakeWithMail("old", "0.7.0");
+    const legacy = await lakeWithMail("legacy", "0.7.3");
+    const supported = await host.workspace("supported", [
+      "@botlake/extension-batteries",
+      "@botlake/extension-mail",
+    ]);
+    for (const workspace of [old, legacy, supported]) {
+      await run(["git", "init", "-q", workspace], host.env);
+      await host.botlake(["lake", "start", "--workspace", workspace]);
+    }
+
+    // Lake info reports each extension's package version.
+    const info = z
+      .object({ extensions: z.array(z.object({ name: z.string(), version: z.string() })) })
+      .parse(await host.botlake(["lake", "info", "--workspace", supported]));
+    expect(info.extensions.find((extension) => extension.name === "mail")?.version).toBe(current);
+
+    // Count lake info and bl calls. `legacy-info` hides extension versions, as lakes published
+    // before them (0.7.4 and earlier) do; they still report Mail's package.json.
+    const shims = join(host.dir, "shims");
+    const legacyShims = join(host.dir, "legacy-shims");
+    await mkdir(shims);
+    await mkdir(legacyShims);
+    const calls = join(host.dir, "calls");
+    const strip = `bun -e 'const i = await Bun.stdin.json(); for (const e of i.extensions) delete e.version; console.log(JSON.stringify(i))'`;
+    for (const [dir, filter] of [
+      [shims, ""],
+      [legacyShims, ` | ${strip}`],
+    ] as const) {
+      await Bun.write(
+        join(dir, "botlake"),
+        `#!/bin/sh\necho botlake >> ${JSON.stringify(calls)}\n${JSON.stringify(host.botlakeBin)} "$@"${filter}\n`,
+      );
+      await chmod(join(dir, "botlake"), 0o755);
+    }
+    await Bun.write(
+      join(shims, "bl"),
+      `#!/bin/sh\necho "bl $*" >> ${JSON.stringify(calls)}\nexec ${JSON.stringify(host.blBin)} "$@"\n`,
+    );
+    await chmod(join(shims, "bl"), 0o755);
+    const counted = (dir: string) => ({
+      ...host.env,
+      BL_WORKSPACE: undefined,
+      BL_BIN: join(shims, "bl"),
+      PATH: `${dir}:${host.env["PATH"] ?? ""}`,
+    });
+    async function drain(): Promise<string[]> {
+      const file = Bun.file(calls);
+      if (!(await file.exists())) return [];
+      const lines = (await file.text()).trim().split("\n");
+      await file.delete();
+      return lines;
+    }
+    async function fire(
+      provider: string,
+      session: string,
+      cwd: string,
+      event: Record<string, unknown>,
+      env: Record<string, string | undefined>,
+    ): Promise<unknown> {
+      const input = { session_id: session, cwd, ...event };
+      return JSON.parse(await run(["bun", hook, provider], env, JSON.stringify(input)));
+    }
+    const notice = (lake: string, version: string) =>
+      `Botlake mail is off for this session: lake ${lake.split("/").at(-1)} runs Mail ${version}, this plugin needs ${minimum} or later. Upgrade the lake's @botlake packages, then run: botlake lake restart --workspace ${lake}`;
+
+    for (const [lake, version, dir] of [
+      [old, "0.7.0", shims],
+      [legacy, "0.7.3", legacyShims],
+    ] as const) {
+      const path = await realpath(lake);
+      for (const provider of ["claude", "codex"]) {
+        const session = `${provider}-${version}`;
+        const env = counted(dir);
+        // One line at startup, then silence: no further lake calls, no retries.
+        expect(
+          await fire(provider, session, lake, { hook_event_name: "SessionStart" }, env),
+        ).toEqual({ systemMessage: notice(path, version) });
+        for (const hook_event_name of ["PostToolUse", "PostToolUseFailure"])
+          expect(await fire(provider, session, lake, { hook_event_name }, env)).toEqual({});
+        const deadline = { hook_event_name: "IdleMailDeadline", turnEndedAt: Date.now() };
+        expect(await fire(provider, session, lake, deadline, env)).toEqual({
+          inactive: true,
+          notice: "",
+        });
+        expect(await drain()).toEqual(["botlake"]);
+      }
+      // A session first seen after startup (for example after a plugin update) checks once and
+      // hands the line to the Claude idle module to show.
+      const late = { hook_event_name: "IdleMailDeadline", turnEndedAt: Date.now() };
+      expect(await fire("claude", `late-${version}`, lake, late, counted(dir))).toEqual({
+        inactive: true,
+        notice: notice(path, version),
+      });
+      expect(await fire("claude", `late-${version}`, lake, late, counted(dir))).toEqual({
+        inactive: true,
+        notice: "",
+      });
+      expect(await drain()).toEqual(["botlake"]);
+
+      // Pi notifies once and never registers the mailbox.
+      const runner = join(host.dir, "pi-old.ts");
+      await Bun.write(
+        runner,
+        `import adapter from ${JSON.stringify(piAdapter)};
+const handlers: Record<string, Function> = {};
+const notices: string[] = [];
+adapter({on(event: string, handler: Function) { handlers[event] = handler; }} as never);
+const ctx = {mode: "tui", cwd: ${JSON.stringify(lake)}, isIdle: () => true,
+  ui: {notify: (text: string) => notices.push(text)}, sessionManager: {getSessionId: () => "pi-old"}};
+await handlers.session_start({}, ctx);
+handlers.agent_end({messages: [{role: "assistant", stopReason: "stop"}]}, ctx);
+const sections: Record<string, string> = {};
+await handlers.before_agent_start({systemPrompt: "base", systemPromptOptions: {sections}}, ctx);
+const tool = await handlers.tool_result({content: []}, ctx);
+await Bun.sleep(500);
+handlers.session_shutdown({}, ctx);
+console.log(JSON.stringify({notices, sections, tool: tool ?? null}));`,
+      );
+      expect(JSON.parse(await run(["bun", runner], counted(dir)))).toEqual({
+        notices: [notice(path, version)],
+        sections: {},
+        tool: null,
+      });
+      expect(await drain()).toEqual(["botlake"]);
+    }
+
+    // A supported lake, with or without reported extension versions, keeps Mail active.
+    for (const dir of [shims, legacyShims]) {
+      const session = `supported-${dir === shims ? "current" : "legacy"}`;
+      const startup = await fire(
+        "claude",
+        session,
+        supported,
+        { hook_event_name: "SessionStart" },
+        counted(dir),
+      );
+      expect(hookOutput.parse(startup).hookSpecificOutput?.additionalContext).toContain(
+        "mail identity",
+      );
+      const deadline = { hook_event_name: "IdleMailDeadline", turnEndedAt: Date.now() };
+      z.object({ expiresAt: z.number() }).parse(
+        await fire("claude", session, supported, deadline, counted(dir)),
+      );
+      const lines = await drain();
+      expect(lines.filter((line) => line === "botlake")).toHaveLength(1);
+      expect(lines.some((line) => line.includes('"command":"idle-window"'))).toBe(true);
+    }
   } finally {
     await host.close();
   }

@@ -40,7 +40,12 @@ test("standalone lake publishes only after readiness and reports packed provenan
     const info = z
       .object({
         extensions: z.array(
-          z.object({ name: z.string(), source: z.string(), packageJson: z.string() }),
+          z.object({
+            name: z.string(),
+            source: z.string(),
+            packageJson: z.string(),
+            version: z.string(),
+          }),
         ),
       })
       .loose()
@@ -57,6 +62,9 @@ test("standalone lake publishes only after readiness and reports packed provenan
     expect(extension.name).toBe("batteries");
     expect(extension.source).toContain("@botlake/extension-batteries/src/index.ts");
     expect(extension.packageJson).toContain("@botlake/extension-batteries/package.json");
+    expect(extension.version).toBe(
+      z.object({ version: z.string() }).parse(await Bun.file(extension.packageJson).json()).version,
+    );
   } finally {
     await host.close();
   }

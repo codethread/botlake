@@ -1,6 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 
 import {
+  checkLake,
   idleWakeDeadline,
   mailInstruction,
   MailTimeout,
@@ -74,6 +75,8 @@ interface Session {
   idle?: AbortController;
   // If recording delivery failed, retry the receipt without starting another paid turn.
   handedOff: string[];
+  // False until the lake's Mail version is known; idle waits arm only after it passes.
+  checked: boolean;
 }
 
 export default function mailExtension(pi: PiApi): void {
@@ -98,8 +101,16 @@ export default function mailExtension(pi: PiApi): void {
       ctx.cwd,
       process.env,
     );
-    if (box === null || !(await selectsMail(box)) || signal.aborted) return;
-    session = { sessionId, box, queue: Promise.resolve(), handedOff: [] };
+    if (box === null) return;
+    const supported = await admit(box, ctx);
+    if (supported === false || signal.aborted) return;
+    session = {
+      sessionId,
+      box,
+      queue: Promise.resolve(),
+      handedOff: [],
+      checked: supported === true,
+    };
     await traceMail(box, { event: "session-start", provider: "pi", sessionId });
   });
   pi.on("agent_start", (_, ctx) => currentSession(session, ctx)?.idle?.abort());
@@ -110,8 +121,18 @@ export default function mailExtension(pi: PiApi): void {
     const response = event.messages.findLast((message) => message.role === "assistant");
     if (response?.stopReason !== "stop" && response?.stopReason !== "length") return;
     current.idle?.abort();
-    current.idle = new AbortController();
-    void watchIdleMail(pi, ctx, current, current.idle.signal, Date.now());
+    const idle = new AbortController();
+    current.idle = idle;
+    const turnEndedAt = Date.now();
+    void (async () => {
+      if (!current.checked) {
+        const supported = await admit(current.box, ctx);
+        if (supported === false && session === current) session = undefined;
+        if (supported !== true) return;
+        current.checked = true;
+      }
+      await watchIdleMail(pi, ctx, current, idle.signal, turnEndedAt);
+    })();
   });
 
   pi.on("before_agent_start", (event, ctx) => {
@@ -203,12 +224,15 @@ function serialize<T>(session: Session, operation: () => Promise<T>): Promise<T>
   return result;
 }
 
-// Probe without reporting delivery. Keep an unavailable mailbox so later checks can recover.
-async function selectsMail(box: Mailbox): Promise<boolean> {
+// Whether the lake's Mail supports this client, notifying once when it is too old. Undefined when
+// the lake could not be checked: tool results keep polling and the next idle arm checks again.
+async function admit(box: Mailbox, ctx: PiContext): Promise<boolean | undefined> {
   try {
-    return (await pollMail(box)) !== null;
+    const { active, notice } = await checkLake(box);
+    if (notice !== "") ctx.ui.notify(notice, "warning");
+    return active;
   } catch {
-    return true;
+    return undefined;
   }
 }
 

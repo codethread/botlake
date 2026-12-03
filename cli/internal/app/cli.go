@@ -200,10 +200,11 @@ Report whether the selected lake is ready, its coreVersion and lakeWireVersion.
   botlake lake info [--workspace PATH|NAME]
 
 Show the running lake's startup snapshot as JSON:
-{path,name,packageJson,coreVersion,lakeWireVersion,extensions:[{name,description,specifier,module,source,packageJson,readme}]}.
+{path,name,packageJson,coreVersion,lakeWireVersion,extensions:[{name,description,specifier,module,source,packageJson,version,readme}]}.
 
 Extensions follow selection order. Their name is the runtime extension name,
-not the package name. description comes from package.json, or null when absent.
+not the package name. description and version come from package.json, or null
+when absent; lakes on runtime 0.7.4 and earlier omit version.
 Paths are absolute; packageJson and readme
 are null when absent. module is the selected entry; source is its defining
 module, preserved by configured factories. Configuration edits appear after

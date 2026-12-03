@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { appendFile } from "node:fs/promises";
+import { appendFile, readFile } from "node:fs/promises";
 
 import { nativeWorkspace, sessionIdentity, type NativeSession } from "@botlake/native-session";
 import { z } from "zod";
@@ -21,6 +21,33 @@ const inboxSchema = z.compile(
   }),
 );
 const receiptSchema = z.compile(z.object({ ids: z.array(z.string()), recorded: z.literal(true) }));
+const lakeInfoSchema = z.compile(
+  z.object({
+    name: z.string(),
+    extensions: z.array(
+      z.object({
+        name: z.string(),
+        packageJson: z.string().nullable(),
+        // Absent before lake info reported extension versions.
+        version: z.string().nullable().optional(),
+      }),
+    ),
+  }),
+);
+const packageSchema = z.compile(z.object({ version: z.string() }));
+
+/**
+ * The oldest Mail extension this client works with: 0.7.4 is the first published Mail with every
+ * command sent here (idle-window and wait). Raise it by hand when the client adopts a newer Mail
+ * command, not on every release.
+ */
+export const MIN_MAIL_VERSION = "0.7.4";
+
+/** Whether a session may use its lake's Mail. `notice` explains an outdated lake. */
+export interface LakeSupport {
+  active: boolean;
+  notice: string;
+}
 
 /** A native session's mailbox in the lake it reports to. */
 export interface Mailbox {
@@ -58,6 +85,36 @@ export async function openMailbox(
 ): Promise<Mailbox | null> {
   const workspace = await nativeWorkspace(cwd, env);
   return workspace === null ? null : { workspace, identity: sessionIdentity(session), env };
+}
+
+/**
+ * Check once per session that the lake selects a Mail this client supports. The supervisor answers
+ * `botlake lake info` from the lake's startup snapshot, without a round trip into the lake. Lakes
+ * from before extension versions were reported (0.7.4 and earlier) still name Mail's package.json.
+ */
+export async function checkLake(box: Mailbox): Promise<LakeSupport> {
+  const info = lakeInfoSchema.parse(
+    JSON.parse(
+      await execute(
+        "botlake lake info",
+        box.env,
+        "botlake",
+        ["lake", "info", "--workspace", box.workspace],
+        PROMPT_MS,
+      ),
+    ),
+  );
+  const mail = info.extensions.find((extension) => extension.name === "mail");
+  if (mail === undefined) return { active: false, notice: "" };
+  let version = mail.version ?? null;
+  if (version === null && mail.packageJson !== null)
+    version = packageSchema.parse(JSON.parse(await readFile(mail.packageJson, "utf8"))).version;
+  if (version === null) throw new Error(`lake ${info.name} reports no Mail version`);
+  if (!olderThan(version, MIN_MAIL_VERSION)) return { active: true, notice: "" };
+  return {
+    active: false,
+    notice: `Botlake mail is off for this session: lake ${info.name} runs Mail ${version}, this plugin needs ${MIN_MAIL_VERSION} or later. Upgrade the lake's @botlake packages, then run: botlake lake restart --workspace ${box.workspace}`,
+  };
 }
 
 export function mailInstruction(box: Mailbox): string {
@@ -136,15 +193,18 @@ function summarize(box: Mailbox, response: unknown): MailPoll | null {
 }
 
 /** Null when the lake does not select Mail. */
-function invokeMail(
+async function invokeMail(
   box: Mailbox,
   request: MailRequest,
   timeoutMs: number,
   flags: string[] = [],
   signal?: AbortSignal,
 ): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    execFile(
+  let stdout: string;
+  try {
+    stdout = await execute(
+      `bl mail ${request.command}`,
+      box.env,
       box.env["BL_BIN"] ?? "bl",
       [
         "--workspace",
@@ -156,32 +216,62 @@ function invokeMail(
         JSON.stringify(request),
         "mail",
       ],
-      { env: box.env, timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, signal },
+      timeoutMs,
+      signal,
+    );
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("Unknown op: mail")) return null;
+    throw error;
+  }
+  try {
+    return JSON.parse(stdout);
+  } catch (parseError) {
+    throw new Error("Invalid mailbox response", { cause: parseError });
+  }
+}
+
+function execute(
+  label: string,
+  env: NodeJS.ProcessEnv,
+  binary: string,
+  args: string[],
+  timeoutMs: number,
+  signal?: AbortSignal,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      binary,
+      args,
+      { env, timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024, signal },
       (error, stdout, stderr) => {
-        if (error !== null) {
-          if (stderr.includes("Unknown op: mail")) resolve(null);
-          // Node reports its own timeout kill as a bare "Command failed" with no output.
-          else if (error.killed === true)
-            reject(
-              new MailTimeout(
-                `bl mail ${request.command} gave no answer within ${timeoutMs / 1000}s`,
-                { cause: error },
-              ),
-            );
-          else
-            reject(
-              new Error(stderr.trim() === "" ? error.message : stderr.trim(), { cause: error }),
-            );
-          return;
-        }
-        try {
-          resolve(JSON.parse(stdout));
-        } catch (parseError) {
-          reject(new Error("Invalid mailbox response", { cause: parseError }));
-        }
+        if (error === null) resolve(stdout);
+        // Node reports its own timeout kill as a bare "Command failed" with no output.
+        else if (error.killed === true)
+          reject(
+            new MailTimeout(`${label} gave no answer within ${timeoutMs / 1000}s`, {
+              cause: error,
+            }),
+          );
+        else
+          reject(new Error(stderr.trim() === "" ? error.message : stderr.trim(), { cause: error }));
       },
     );
   });
+}
+
+// Semver precedence for release versions; a prerelease sorts before its release.
+function olderThan(version: string, minimum: string): boolean {
+  const parse = (value: string) => {
+    const match = /^(\d+)\.(\d+)\.(\d+)(-[^+]+)?/u.exec(value);
+    if (match === null) throw new Error(`Invalid Mail version: ${value}`);
+    return { release: match.slice(1, 4).map(Number), prerelease: match[4] !== undefined };
+  };
+  const [lake, floor] = [parse(version), parse(minimum)];
+  for (const [index, part] of lake.release.entries()) {
+    const other = floor.release[index] ?? 0;
+    if (part !== other) return part < other;
+  }
+  return lake.prerelease && !floor.prerelease;
 }
 
 // Managed runs inherit BL_WORKSPACE and may work in another lake's checkout; direct sessions

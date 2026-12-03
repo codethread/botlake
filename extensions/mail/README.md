@@ -85,4 +85,4 @@ bl --identity trinity --timeout 130s mail wait --timeout-secs 120
 
 Every committed send or delivery change also emits the after-commit `mail.changed` event with the message `id`, `from` and `to`. Follow it with `bl events stream --event mail.changed` and read the message again; the stream is live only.
 
-[Harness adapters](../../plugins/mail/README.md) supply summary notifications. [Measurements and reproduction](../../docs/engdocs/mail-graph.md) cover disposable databases, cross-harness waiting and the UI consumer.
+[Harness adapters](../../plugins/mail/README.md) supply summary notifications. They read this package's version from `botlake lake info` and stay off in lakes older than [their minimum](../../plugins/mail/README.md#lake-requirements). [Measurements and reproduction](../../docs/engdocs/mail-graph.md) cover disposable databases, cross-harness waiting and the UI consumer.

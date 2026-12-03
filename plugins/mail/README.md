@@ -13,13 +13,23 @@ codex plugin marketplace add "$PWD/out/plugins" && codex plugin add botlake-mail
 { "packages": [{ "source": "/path/to/botlake/out/plugins/botlake-mail" }] }
 ```
 
-Needs Bun and `bl` on `PATH` (`BL_BIN` overrides). Codex asks to trust the hooks via `/hooks`. Don't also load the adapter per run (`pi -e`, `codex --config hooks.*`): it would run twice. Sessions outside a lake that selects Mail stay silent.
+Needs Bun, `botlake` and `bl` on `PATH` (`BL_BIN` overrides `bl`). Codex asks to trust the hooks via `/hooks`. Don't also load the adapter per run (`pi -e`, `codex --config hooks.*`): it would run twice. Sessions outside a lake that selects Mail stay silent.
+
+## Lake requirements
+
+The plugin needs Mail 0.7.4 or later (`MIN_MAIL_VERSION` in `client.ts`). Once per session it reads the lake's Mail version with `botlake lake info`, or from Mail's `package.json` on lakes that predate the `version` field. In a lake whose Mail is older, the plugin stays off for the rest of the session and shows one line, for example:
+
+```text
+Botlake mail is off for this session: lake dots runs Mail 0.7.0, this plugin needs 0.7.4 or later. Upgrade the lake's @botlake packages, then run: botlake lake restart --workspace /path/to/dots
+```
+
+Claude Code and Codex show it at startup, Pi as a warning and Paseo Mail in its plugin log. Upgrade the lake, restart it, then start a new session. If the lake can't be checked, for example because it isn't running, the plugin checks again later and reports an outage as usual. Maintainers raise the minimum by hand only when the plugin starts sending a Mail command that older lakes lack; release versions alone don't change it.
 
 ## Mail at an idle prompt
 
 Leave the Claude Code or Pi terminal open after a completed turn. While idle and within the [lake’s wake window](../../extensions/mail/README.md#idle-wake-windows), the plugin holds one `mail wait` request open; the lake answers it when mail for the session is sent. A nonempty batch starts one turn in the same session, with sender and subject summaries and the inbox command. Waiting does not call the model. Delivery records the handoff to the session; it does not acknowledge the mail.
 
-The adapter asks the lake for its native provider’s window. Held waits last up to two minutes without resetting the window. Use a Mail extension with `mail idle-window` support before updating your adapters. A busy machine or a restarting lake only delays the next wait: the plugin retries with a growing pause of up to a minute, and prints `Mail unavailable` once after three failures in a row. Mail sent meanwhile stays eligible.
+The adapter asks the lake for its native provider’s window. Held waits last up to two minutes without resetting the window. A busy machine or a restarting lake only delays the next wait: the plugin retries with a growing pause of up to a minute, and prints `Mail unavailable` once after three failures in a row. Mail sent meanwhile stays eligible.
 
 Claude Code shows the turn as a prompt from the botlake-mail plugin. Claude runs the idle check from the plugin’s hooks module (`claude.ts`), an early-access Claude Code API verified on 2.1.331.
 

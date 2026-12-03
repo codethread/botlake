@@ -1,4 +1,11 @@
-import { idleWakeDeadline, pollMail, reportDelivery, waitMail } from "@botlake/mail/client";
+import {
+  checkLake,
+  idleWakeDeadline,
+  pollMail,
+  reportDelivery,
+  waitMail,
+  type LakeSupport,
+} from "@botlake/mail/client";
 import { nativeWorkspace } from "@botlake/native-session";
 import { registeredIdentity } from "@botlake/paseo-identity/server/identity";
 import type { PaseoAgentHandle } from "@getpaseo/client";
@@ -6,6 +13,8 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 
 export default function contribute(server: PluginServerContext) {
   const watchers = new Map<string, AbortController>();
+  // Each native session's lake check, kept for the daemon's lifetime: one small entry per session.
+  const support = new Map<string, LakeSupport>();
   function stop(id: string) {
     watchers.get(id)?.abort();
     watchers.delete(id);
@@ -16,7 +25,7 @@ export default function contribute(server: PluginServerContext) {
       if (outcome.kind !== "completed" || agent.background || agent.parentAgentId !== null) return;
       const controller = new AbortController();
       watchers.set(agent.id, controller);
-      void watch(paseo.agents.ref(agent.id), Date.now(), controller.signal)
+      void watch(paseo.agents.ref(agent.id), Date.now(), controller.signal, support)
         .catch((error: unknown) => {
           console.error("Idle mail watcher stopped", agent.id, error);
         })
@@ -40,7 +49,12 @@ export default function contribute(server: PluginServerContext) {
   };
 }
 
-async function watch(agent: PaseoAgentHandle, turnEndedAt: number, signal: AbortSignal) {
+async function watch(
+  agent: PaseoAgentHandle,
+  turnEndedAt: number,
+  signal: AbortSignal,
+  support: Map<string, LakeSupport>,
+) {
   const first = (await agent.refresh())?.agent;
   if (first?.persistence?.sessionId === undefined) return;
   const { provider, sessionId } = first.persistence;
@@ -51,6 +65,14 @@ async function watch(agent: PaseoAgentHandle, turnEndedAt: number, signal: Abort
   const identity = await registeredIdentity(workspace, provider, sessionId);
   if (identity === undefined) return;
   const box = { identity, workspace, env };
+  const key = `${workspace}\0${provider}\0${sessionId}`;
+  let lake = support.get(key);
+  if (lake === undefined) {
+    lake = await checkLake(box);
+    support.set(key, lake);
+    if (lake.notice !== "") console.warn(lake.notice);
+  }
+  if (!lake.active) return;
   const expiresAt = await idleWakeDeadline(box, provider, turnEndedAt);
   if (expiresAt === null) return;
   while (!signal.aborted && Date.now() < expiresAt) {

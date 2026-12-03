@@ -1,9 +1,9 @@
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { z } from "zod";
 
-import type { WorkspaceInfo } from "./config.ts";
+import { sourcePackage, type WorkspaceInfo } from "./config.ts";
 import type { Extension } from "./context.ts";
 import { coreVersion, lakeWireVersion } from "./version.ts";
 
@@ -68,12 +68,12 @@ export async function loadLakeConfig(workspace: string): Promise<{
     const source = extension.source === undefined ? null : fileURLToPath(extension.source);
     info.extensions.push({
       name: extension.name,
-      description: source === null ? null : (await sourcePackage(source)).description,
       specifier: null,
       module: null,
       source,
-      packageJson: source === null ? null : (await sourcePackage(source)).packageJson,
-      readme: source === null ? null : (await sourcePackage(source)).readme,
+      ...(source === null
+        ? { packageJson: null, version: null, readme: null, description: null }
+        : await sourcePackage(source)),
     });
   }
 
@@ -84,29 +84,4 @@ export async function loadLakeConfig(workspace: string): Promise<{
     },
     info,
   };
-}
-
-async function sourcePackage(source: string): Promise<{
-  packageJson: string | null;
-  readme: string | null;
-  description: string | null;
-}> {
-  let directory = dirname(source);
-  while (true) {
-    const packageJson = join(directory, "package.json");
-    if (await Bun.file(packageJson).exists()) {
-      const metadata = z
-        .object({ description: z.string().optional() })
-        .parse(await Bun.file(packageJson).json());
-      const readme = join(directory, "README.md");
-      return {
-        packageJson,
-        readme: (await Bun.file(readme).exists()) ? readme : null,
-        description: metadata.description ?? null,
-      };
-    }
-    const parent = dirname(directory);
-    if (parent === directory) return { packageJson: null, readme: null, description: null };
-    directory = parent;
-  }
 }

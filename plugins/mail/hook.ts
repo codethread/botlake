@@ -1,6 +1,12 @@
+import { createHash } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { z } from "zod";
 
 import {
+  checkLake,
   idleWakeDeadline,
   mailInstruction,
   MailTimeout,
@@ -9,6 +15,7 @@ import {
   reportDelivery,
   traceMail,
   waitMail,
+  type LakeSupport,
   type Mailbox,
 } from "./client.ts";
 
@@ -40,20 +47,32 @@ const hookInput = z.discriminatedUnion("hook_event_name", [
   }),
 ]);
 
+const supportSchema = z.object({ active: z.boolean(), notice: z.string() });
+
 let written = false;
 let event: string | undefined;
 try {
   const input = hookInput.parse(await Bun.stdin.json());
   event = input.hook_event_name;
   // Native subagents share the caller's session; only the root session owns the mailbox.
-  const box =
+  const opened =
     "agent_id" in input && input.agent_id !== undefined
       ? null
       : await openMailbox({ provider, nativeSessionId: input.session_id }, input.cwd, process.env);
-  if (input.hook_event_name === "IdleMailDeadline") {
+  const support =
+    opened === null
+      ? null
+      : await sessionSupport(opened, input.session_id, event === "SessionStart");
+  const box = support?.active === true ? opened : null;
+  // Announce an outdated lake once, from whichever event checked it.
+  const notice = support?.checked === true ? support.notice : "";
+  if (notice !== "" && !event.startsWith("IdleMail")) {
+    await output({ systemMessage: notice });
+    written = true;
+  } else if (input.hook_event_name === "IdleMailDeadline") {
     const expiresAt =
       box === null ? null : await idleWakeDeadline(box, provider, input.turnEndedAt);
-    await output(expiresAt === null ? { inactive: true } : { expiresAt });
+    await output(expiresAt === null ? { inactive: true, notice } : { expiresAt });
   } else if (input.hook_event_name === "IdleMail") await idleMail(box, input.expiresAt);
   else if (input.hook_event_name === "IdleMailDelivered") {
     if (box !== null) {
@@ -106,7 +125,27 @@ function busy(error: unknown): object | undefined {
   return event?.startsWith("IdleMail") === true ? { busy: true } : {};
 }
 
-// `inactive` tells the mod to stop: no lake, or a lake that does not select Mail.
+// Hook processes are short-lived, so the session's verdict is kept in a temp file. SessionStart
+// checks afresh; other events check only when no verdict exists, as after a plugin update.
+async function sessionSupport(
+  box: Mailbox,
+  sessionId: string,
+  fresh: boolean,
+): Promise<LakeSupport & { checked: boolean }> {
+  const key = createHash("sha256").update(`${provider}\0${sessionId}\0${box.workspace}`);
+  const directory = join(tmpdir(), "botlake-mail");
+  const file = join(directory, `${key.digest("hex").slice(0, 32)}.json`);
+  if (!fresh) {
+    const saved = await readFile(file, "utf8").catch(() => null);
+    if (saved !== null) return { ...supportSchema.parse(JSON.parse(saved)), checked: false };
+  }
+  const support = await checkLake(box);
+  await mkdir(directory, { recursive: true });
+  await writeFile(file, JSON.stringify(support));
+  return { ...support, checked: true };
+}
+
+// `inactive` tells the mod to stop: no lake, or a lake without a supported Mail.
 async function idleMail(box: Mailbox | null, expiresAt: number): Promise<void> {
   const started = performance.now();
   const poll = box === null ? null : await waitMail(box, undefined, expiresAt);
