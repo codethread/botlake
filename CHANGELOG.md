@@ -2,7 +2,9 @@
 
 This history covers the npm runtime packages. The [Go CLI changelog](cli/CHANGELOG.md) is separate.
 
-## 0.7.5 — Unreleased
+## 0.7.5 — Extension versions in lake info
+
+`botlake lake info` reports a `version` for each selected extension, read from its `package.json` (`null` when none is found). Lakes on 0.7.4 and earlier omit the field. The [mail plugin](plugins/mail/README.md) reads it to check, once per session, that the lake's Mail extension is new enough, and stays off with one explanatory line instead of retrying when it is not.
 
 ## 0.7.4 — Idle wake windows
 
