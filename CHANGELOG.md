@@ -2,6 +2,8 @@
 
 This history covers the npm runtime packages. The [Go CLI changelog](cli/CHANGELOG.md) is separate.
 
+## 0.7.5 — Unreleased
+
 ## 0.7.4 — Idle wake windows
 
 The Mail extension adds `mail idle-window PROVIDER`, which reports how long after a completed turn new mail may wake an idle session. The default is 300 seconds; set [`idleWake`](extensions/mail/README.md#idle-wake-windows) on the `mail()` binding to change it per native provider, or to `0` to disable idle wakes. The `ct-config` preset allows 12 hours for Codex and 1 hour for Claude.

@@ -41,6 +41,7 @@ bun scripts/benchmark.ts 24
 bun scripts/cli-smoke.ts # Fresh lake + read-only snapshot clone of this checkout
 bun scripts/work-smoke.ts
 bun scripts/workflow-smoke.ts
+bun scripts/runtime-release-smoke.ts # runtime-release workflow in a disposable lake; reads npm, needs NPM_TOKEN
 bun scripts/work-agent-smoke.ts
 bun scripts/runtime-extension-smoke.ts # Typed composition, lifecycle and restart over disposable SQLite
 ```

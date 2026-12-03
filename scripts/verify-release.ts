@@ -5,30 +5,9 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 
-const registry = "https://registry.npmjs.org";
+import { archiveName, publicPackages, registry } from "./release/packages.ts";
+
 const root = resolve(import.meta.dirname, "..");
-const publicPackages = [
-  { directory: "packages/core", assets: ["src", "README.md", "LICENSE", "NOTICE"] },
-  { directory: "packages/native-session", assets: ["src", "README.md", "LICENSE"] },
-  { directory: "extensions/agents", assets: ["src", "README.md", "LICENSE"] },
-  { directory: "extensions/batteries", assets: ["src", "README.md", "LICENSE"] },
-  { directory: "extensions/cron", assets: ["src", "README.md", "LICENSE"] },
-  { directory: "extensions/ct-config", assets: ["src", "README.md", "LICENSE"] },
-  { directory: "extensions/diary", assets: ["src", "README.md", "LICENSE"] },
-  { directory: "extensions/flags", assets: ["src", "README.md", "LICENSE"] },
-  { directory: "extensions/identity", assets: ["src", "README.md", "LICENSE"] },
-  { directory: "extensions/mail", assets: ["src", "README.md", "LICENSE"] },
-  { directory: "extensions/mail-agents", assets: ["src", "README.md", "LICENSE"] },
-  { directory: "extensions/mail-identity", assets: ["src", "README.md", "LICENSE"] },
-  { directory: "extensions/references", assets: ["src", "README.md", "LICENSE"] },
-  { directory: "extensions/work", assets: ["src", "README.md", "LICENSE"] },
-  { directory: "extensions/work-agents", assets: ["src", "README.md", "LICENSE"] },
-  { directory: "extensions/work-auto-bot", assets: ["src", "README.md", "LICENSE"] },
-  {
-    directory: "extensions/workflow",
-    assets: ["src", "examples", "README.md", "LICENSE"],
-  },
-] as const;
 const excludedPackages = [
   { directory: ".", name: "botlake", reason: "private workspace root" },
   { directory: ".botlake", name: "@botlake/dogfood", reason: "private dogfood lake" },
@@ -600,10 +579,6 @@ function assertRecord(value: unknown, label: string): asserts value is Record<st
 
 function assertNonEmptyString(value: unknown, label: string): asserts value is string {
   assert.ok(typeof value === "string" && value.length > 0, `${label} must be a non-empty string`);
-}
-
-function archiveName(name: string, version: string): string {
-  return `${name.replace(/^@/u, "").replaceAll("/", "-")}-${version}.tgz`;
 }
 
 function listArchive(archive: string): string[] {
