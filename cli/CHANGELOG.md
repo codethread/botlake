@@ -2,6 +2,16 @@
 
 All notable changes to Botlake CLI are documented in this file.
 
+## 0.3.4 - 2026-12-04
+
+### Changed
+
+- Reduce bl startup time with a native Rust client (faa9f9a)
+
+  The Rust bl client keeps the existing flags, workspace routing, terminal help and JSON/NDJSON output. The Go supervisor and its wire protocol are unchanged. On an Apple M4, median end-to-end latency for bl node list --limit 1 fell from 4.74 ms to 3.02 ms across twelve running lakes.
+
+  - **Adoption (optional):** Upgrade with brew upgrade codethread/botlake/botlake. The next bl invocation uses the new client; no supervisor restart or lake dependency change is required to use it. Rust is a build-only dependency.
+
 ## 0.3.3 - 2026-11-19
 
 ### Added
