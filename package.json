@@ -21,9 +21,10 @@
     "changelog:check": "bun scripts/changelog.ts check",
     "lint-staged": "lint-staged",
     "prepare": "husky",
-    "build:cli": "mkdir -p out && cd cli && go build -o ../out/botlake ./cmd/botlake && go build -o ../out/bl ./cmd/bl",
+    "build:cli": "bun scripts/build-cli.ts",
     "test": "bun test tests/blackbox --parallel --randomize",
-    "check:go": "cd cli && go vet ./..."
+    "check:go": "cd cli && go vet ./...",
+    "check:rust": "cd cli/bl && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings"
   },
   "devDependencies": {
     "@botlake/core": "workspace:*",

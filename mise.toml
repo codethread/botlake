@@ -1,10 +1,11 @@
 [tools]
 bun = "1.4.2"
 go = "1.26.8"
+rust = "1.100.1"
 
 # Repository bootstrap must not install unrelated global tools.
 [settings]
-enable_tools = ["bun", "go"]
+enable_tools = ["bun", "go", "rust"]
 
 [tasks.bootstrap]
 alias = "default"
@@ -18,7 +19,11 @@ bun run build:cli
 [tasks.install]
 description = "Prepare the checkout and install the Botlake CLIs into GOBIN or ~/.local/bin"
 depends = ["bootstrap"]
-run = 'GOBIN="${GOBIN:-$HOME/.local/bin}" go -C cli install ./cmd/botlake ./cmd/bl'
+run = '''
+bin="${GOBIN:-$HOME/.local/bin}"
+install -d "$bin"
+install -m 755 out/botlake out/bl "$bin"
+'''
 
 [tasks.setup]
 description = "Prepare the checkout and start its lake (requires a running supervisor)"

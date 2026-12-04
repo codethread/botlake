@@ -2,7 +2,9 @@
 
 ## Setup
 
-Requires mise. Trust the repository's `mise.toml` if prompted, then run `mise run` (or `mise run bootstrap`) from the checkout root. This prepares pinned Bun and Go toolchains, agent skills, the root Bun workspace and both Go CLIs in `out/`, without starting services or installing global commands. The explicit `mise run install` additionally installs the CLIs into `GOBIN` or `~/.local/bin`, preserving the dots host-bootstrap handoff. Use a temporary `GOBIN` to verify installation without replacing the host's commands.
+Requires mise. Trust the repository's `mise.toml` if prompted, then run `mise run` (or `mise run bootstrap`) from the checkout root. This prepares pinned Bun, Go and Rust toolchains, agent skills, the root Bun workspace and the Go `botlake` and Rust `bl` executables in `out/`, without starting services or installing global commands. The explicit `mise run install` additionally installs the CLIs into `GOBIN` or `~/.local/bin`, preserving the dots host-bootstrap handoff. Use a temporary `GOBIN` to verify installation without replacing the host's commands.
+
+`bun run build:cli` rebuilds just the binaries, without syncing skills or installing packages. It builds `bl` in release mode with `cli/bl/Cargo.lock`; Cargo keeps artifacts in `cli/bl/target/` unless you configure a different target directory.
 
 The root workspace and `bun.lock` include the private [dogfood manifest](../../.botlake/package.json). Its `workspace:*` dependencies use Core and extensions directly from this checkout. Install from the repository root to refresh the shared lockfile.
 
@@ -20,11 +22,11 @@ Install the [native identity](../../plugins/identity/README.md) and [mail](../..
 
 ## CLI changelog
 
-`botlake` and `bl` share one Go CLI version, so their release history belongs to `cli/`, separate from the independently versioned published Bun packages. Curate verified release facts in [`cli/changelog.json`](../../cli/changelog.json), starting with the first tagged CLI release. Follow the [CLI release procedure](cli-release.md) to publish the Go binaries through Homebrew. Generate `cli/CHANGELOG.md` with `bun run changelog:generate`, validate generated-file sync with `bun run changelog:check`, and query recorded releases with `bun run changelog -- --since VERSION` or `--release VERSION`. Queries use `out/botlake --version`; `--version VERSION` selects another installed-version cutoff. `bun run check` includes the sync validation.
+`botlake` and `bl` share one CLI version, set in [`cli/internal/app/VERSION`](../../cli/internal/app/VERSION), so their release history belongs to `cli/`, separate from the independently versioned published Bun packages. Curate verified release facts in [`cli/changelog.json`](../../cli/changelog.json), starting with the first tagged CLI release. Follow the [CLI release procedure](cli-release.md) to publish the binaries through Homebrew. Generate `cli/CHANGELOG.md` with `bun run changelog:generate`, validate generated-file sync with `bun run changelog:check`, and query recorded releases with `bun run changelog -- --since VERSION` or `--release VERSION`. Queries use `out/botlake --version`; `--version VERSION` selects another installed-version cutoff. `bun run check` includes the sync validation.
 
 ## Rebuild and reload
 
-- Go changes: rebuild local binaries with `mise run bootstrap`; explicitly install them with `mise run install` when deploying. Restart the supervisor through its process manager, or stop/start it manually, only with authorization. Supervisor replacement ends process custody and clears published lake routes; start the required lakes again.
+- CLI changes: rebuild local binaries with `bun run build:cli`; explicitly install them with `mise run install` when deploying. Changes to `bl` take effect at the next invocation. To replace the `botlake` supervisor, restart it through its process manager, or stop/start it manually, only with authorization. Supervisor replacement ends process custody and clears published lake routes; start the required lakes again.
 - Lake-local configuration changes: `botlake lake restart`.
 - Local Core, extension or shared configuration changes: `botlake lake restart` loads the updated workspace source. Published consumers still need a release and dependency update before restarting.
 
@@ -35,7 +37,9 @@ Core stays extension-independent. Cross-package imports use declared dependencie
 ```sh
 bun run check
 bun run check:go
-bun test tests/blackbox
+bun run check:rust
+cargo test --manifest-path cli/bl/Cargo.toml --locked
+bun run test
 bun scripts/schema.ts workspace
 bun scripts/benchmark.ts 24
 bun scripts/cli-smoke.ts # Fresh lake + read-only snapshot clone of this checkout
@@ -47,4 +51,4 @@ bun scripts/work-agent-smoke.ts
 bun scripts/runtime-extension-smoke.ts # Typed composition, lifecycle and restart over disposable SQLite
 ```
 
-Blackbox tests pack and install packages outside the checkout, then exercise real Go/Bun processes and disposable databases. Schema export also accepts `job`, `agents` or `flags`; each schema is owned by its package. See [Workflow verification](../../extensions/workflow/README.md#persistence), [runtime limits and native smoke verification](LIMITS.md) and [pool measurements](pool-benchmark.json).
+Blackbox fixtures build `botlake` with `-trimpath` and `bl` with `--locked` in Cargo's dev profile, reusing Cargo's target cache. They pack and install packages outside the checkout, then exercise real Go, Rust and Bun processes against disposable databases. Run a single test file with `bun test tests/blackbox/NAME.test.ts`. Schema export also accepts `job`, `agents` or `flags`; each schema is owned by its package. See [Workflow verification](../../extensions/workflow/README.md#persistence), [runtime limits and native smoke verification](LIMITS.md) and [pool measurements](pool-benchmark.json).

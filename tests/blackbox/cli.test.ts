@@ -173,7 +173,10 @@ export default {name:"commands",activate(ctx){
     );
     await host.botlake(["lake", "start", "--workspace", workspace]);
     await Bun.write(join(host.dir, "message.txt"), "from caller");
-    await Bun.write(join(host.dir, "payload.json"), '{"value":"from payload"}');
+    await Bun.write(
+      join(host.dir, "payload.json"),
+      JSON.stringify({ value: "from payload" }, null, 2),
+    );
     expect(await host.cli(["--workspace=cli", "echo", "--value=@message.txt"])).toBe("from caller");
     expect(await host.cli(["--workspace", "cli", "--input=@payload.json", "echo"])).toBe(
       "from payload",
@@ -556,6 +559,20 @@ export default {name:"payloads",activate(ctx){
       identity: "fixture",
       actor: "fixture",
       terminal: { isTTY: false, columns: null },
+    });
+    // Linked checkouts route to the main lake but retain their own caller coordinates.
+    const common = join(workspace, ".git");
+    const metadata = join(common, "worktrees", "topic");
+    const linked = join(host.dir, "topic");
+    await mkdir(metadata, { recursive: true });
+    await mkdir(linked);
+    await Bun.write(join(metadata, "HEAD"), "ref: refs/heads/topic\n");
+    await Bun.write(join(metadata, "commondir"), "../..\n");
+    await Bun.write(join(linked, ".git"), `gitdir: ${metadata}\n`);
+    expect(await host.cli(["--cwd", linked, "context"])).toMatchObject({
+      cwd: await realpath(linked),
+      root: await realpath(linked),
+      common: await realpath(common),
     });
     expect(await runCli(host, [...prefix, "context"], "", { BL_ACTOR: "  " })).toMatchObject({
       code: 0,

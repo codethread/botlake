@@ -1,0 +1,52 @@
+Usage:
+  bl [flags] <operation> [arguments...]
+
+Global flags (before the operation):
+  --workspace PATH|NAME    Select a workspace or published name
+  --cwd DIR               Set invocation context and workspace discovery directory
+  --worktree-root DIR     Override the Git worktree context
+  --git-common-dir DIR    Override the Git common-directory context
+  --stdin                 Attach stdin as text; refer to it with :stdin
+  --payload NAME=PATH     Attach a named text file (repeatable); use :payload/NAME
+  --input JSON|@FILE|-     Supply the entire JSON operation input; - reads stdin
+  --timeout DURATION      Override the operation deadline (normally 30s; e.g. 5s)
+  --identity NAME         Set caller identity, overriding nonblank BL_ACTOR
+  --json                  Force JSON output, including help and errors
+  --dry-run               Print the request without invoking it
+  --version               Print this CLI's build/protocol versions (offline)
+  -h, --help              Show this dispatcher help without a running workspace
+
+Workspace selection: --workspace overrides BL_WORKSPACE; otherwise Git's common
+directory selects the main checkout's lake. Linked worktrees share its data.
+Outside Git, set BL_WORKSPACE or pass --workspace. Cwd and Git context remain
+independent of an explicitly selected lake; changing directory does not override
+BL_WORKSPACE.
+
+Workspace operations:
+  bl help                        List selected operations
+  bl help OP [SUBCOMMAND...]      Discover flags, positionals and subcommands
+  bl OP [SUBCOMMAND...] --help    Discover the same command
+  bl about OP                    Read its conceptual explanation
+  bl prime OP                    Read its execution runbook
+  bl schema OP                   Print declared JSON input/output schemas (or null)
+  bl --json help OP              Force machine-readable help without schemas
+
+Examples (with Batteries selected):
+  printf 'notes' | bl --stdin node note NODE_ID :stdin
+  bl --payload attrs=attrs.json node add "Title" --attributes :payload/attrs
+  printf '{"command":"add","title":"Title"}' | bl --input - node
+
+Shared conventions:
+  Help shows one level at a time; schema is a separate, machine-readable expansion.
+  Lists summarize; show/plan/name expands one item. Read leaf help for exceptions.
+  Paged results expose nextOffset or nextCursor; null means exhausted.
+  Pages are not snapshots. Read each command's default filters and limits.
+  Boolean flags enable with --flag; use --flag=false to disable. Repeat only
+  repeatable flags. JSON arguments accept inline JSON, @FILE or attached payloads.
+  -- ends operation flag parsing; global flags, including --identity, must precede
+  the operation. Operation-owned flags after it retain their declared meaning.
+
+Help is formatted for a terminal; redirected help and data remain JSON/NDJSON.
+--json forces JSON, including errors on stderr; failures exit nonzero.
+Text-rendering operations declare exceptions in their help. NO_COLOR disables
+color. BL_ERROR_FORMAT selects plain|pretty|json errors.

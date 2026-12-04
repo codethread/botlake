@@ -220,5 +220,5 @@ func evalCLI(args []string) int {
 		return fail(runErr)
 	}
 
-	return renderResult(frame.Result, presentation{json: true})
+	return renderResult(frame.Result, "", true)
 }

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 
+import { buildCli } from "./build-cli.ts";
 import { archiveName, publicPackages, registry } from "./release/packages.ts";
 
 const root = resolve(import.meta.dirname, "..");
@@ -307,8 +308,13 @@ export const workAutoBot = createWorkAutoBot({agents, work});
     }),
   );
   run(join(root, "node_modules/.bin/tsc"), ["--project", join(config, "tsconfig.json")], config);
-  run("go", ["build", "-o", join(bin, "botlake"), "./cmd/botlake"], join(root, "cli"));
-  run("go", ["build", "-o", join(bin, "bl"), "./cmd/bl"], join(root, "cli"));
+  await buildCli(bin);
+  const cliVersion = (await readFile(join(root, "cli/internal/app/VERSION"), "utf8")).trim();
+  for (const command of ["botlake", "bl"]) {
+    const version: unknown = JSON.parse(run(join(bin, command), ["--version"], workspace));
+    assertRecord(version, `${command} version`);
+    assert.equal(version["cli_version"], cliVersion);
+  }
 
   const core = join(installedRoot, "@botlake/core");
   const env = {
