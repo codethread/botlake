@@ -1,18 +1,19 @@
 class Botlake < Formula
   desc "Programmable lakes of connected nodes with structured CLI operations"
   homepage "https://github.com/codethread/botlake"
-  url "https://github.com/codethread/botlake/archive/refs/tags/v0.3.3.tar.gz"
-  sha256 "07a1d0104cdc3008739bfda31172f0aca481353b5ec1f3df846fa50e8389b351"
+  url "https://github.com/codethread/botlake/archive/refs/tags/v0.3.4.tar.gz"
+  sha256 "32df8dc610e886147d6de30ab6ba15d63015383b87f9d87eb180aa5d340763e6"
   license "MIT"
 
   depends_on "go" => :build
+  depends_on "rust" => :build
   depends_on "oven-sh/bun/bun"
 
   def install
     cd "cli" do
       system "go", "build", *std_go_args(output: bin/"botlake"), "./cmd/botlake"
-      system "go", "build", *std_go_args(output: bin/"bl"), "./cmd/bl"
     end
+    system "cargo", "install", *std_cargo_args(path: "cli/bl"), "--bin", "bl", "--no-track"
   end
 
   service do
