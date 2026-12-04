@@ -352,3 +352,12 @@ func Botlake(args []string) int {
 		return fail(fmt.Errorf("unknown Botlake command: %s", args[0]))
 	}
 }
+
+func environment() map[string]string {
+	env := map[string]string{}
+	for _, entry := range os.Environ() {
+		key, value, _ := strings.Cut(entry, "=")
+		env[key] = value
+	}
+	return env
+}

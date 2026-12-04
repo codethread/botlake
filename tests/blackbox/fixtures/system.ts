@@ -3,6 +3,8 @@ import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { buildCli } from "../../../scripts/build-cli.ts";
+
 export const source = resolve(import.meta.dir, "../../..");
 
 interface System {
@@ -47,9 +49,9 @@ export async function system(): Promise<System> {
   const dir = await mkdtemp(join(tmpdir(), "botlake-system-"));
   const home = join(dir, "botlake");
   const bin = join(dir, "bin");
-  await mkdir(bin);
   const botlakeBin = join(bin, "botlake");
   const blBin = join(bin, "bl");
+  await buildCli(bin, "dev");
 
   async function pack(path: string, name: string): Promise<string> {
     const tarball = join(dir, `${name}.tgz`);
@@ -98,21 +100,6 @@ export async function system(): Promise<System> {
     BL_BIN: blBin,
     PATH: `${bin}:${process.env["PATH"] ?? ""}`,
   };
-  for (const [name, binary] of [
-    ["botlake", botlakeBin],
-    ["bl", blBin],
-  ]) {
-    const child = Bun.spawn(
-      ["go", "build", "-trimpath", "-o", binary ?? "", `./cmd/${name ?? ""}`],
-      {
-        cwd: join(source, "cli"),
-        env: { ...process.env, GOPROXY: "off" },
-        stderr: "pipe",
-      },
-    );
-    const [code, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
-    if (code !== 0) throw new Error(stderr);
-  }
 
   const daemon = Bun.spawn([botlakeBin, "start"], { env, stdout: "pipe", stderr: "pipe" });
   const stderr = new Response(daemon.stderr).text();

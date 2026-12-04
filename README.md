@@ -16,7 +16,7 @@ brew tap codethread/botlake https://github.com/codethread/botlake
 brew install codethread/botlake/botlake
 ```
 
-The formula builds and installs both `botlake` and `bl`. Go is needed only for the build; Bun remains a runtime dependency. Core and extensions stay in each lake's dependency installation, not in Homebrew.
+The formula builds and installs the released `botlake` and `bl` from a source archive. Compilers are build-only; Bun remains a runtime dependency. Core and extensions stay in each lake's dependency installation, not in Homebrew.
 
 Start the supervisor, then initialize and start a lake:
 
@@ -33,7 +33,7 @@ Upgrade with `brew upgrade codethread/botlake/botlake`. A running supervisor kee
 
 ## Development setup
 
-Install mise, trust this repository's `mise.toml` if prompted, and run `mise run` (or `mise run bootstrap`) from the checkout root. It prepares pinned Bun and Go toolchains, workspace dependencies, agent skills and local CLI binaries without starting services or installing global commands. With a supervisor already running, `mise run setup` also starts the development lake. The explicit `mise run install` installs the CLIs into `GOBIN` or `~/.local/bin`; dots uses that task during authorized host bootstrap.
+Install mise, trust this repository's `mise.toml` if prompted, and run `mise run` (or `mise run bootstrap`) from the checkout root. It prepares pinned Bun, Go and Rust toolchains, workspace dependencies, agent skills, and local CLI binaries (`botlake` in Go and `bl` in Rust) without starting services or installing global commands. With a supervisor already running, `mise run setup` also starts the development lake. The explicit `mise run install` installs the CLIs into `GOBIN` or `~/.local/bin`; dots uses that task during authorized host bootstrap.
 
 ## License
 

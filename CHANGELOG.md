@@ -1,6 +1,6 @@
 # Botlake runtime changelog
 
-This history covers the npm runtime packages. The [Go CLI changelog](cli/CHANGELOG.md) is separate.
+This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.md) is separate.
 
 ## 0.7.6 — Unreleased
 

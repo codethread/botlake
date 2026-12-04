@@ -11,6 +11,7 @@ node_modules
 out
 dist
 *.tgz
+/cli/bl/target/
 
 # code coverage
 coverage
