@@ -4,7 +4,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
 
-import { stderrLogging } from "../src/adapters/stderr-logging.ts";
+import { stderrLogging, WriteFailure } from "../src/adapters/stderr-logging.ts";
 import { jsonLines, withLogContext } from "../src/application/logging.ts";
 
 class Refused extends Data.TaggedError("Refused")<{ readonly message: string }> {}
@@ -152,16 +152,17 @@ test("a partial write loses only the cut line; whole lines behind it keep their 
     writes.push(bytes.toString());
     if (writes.length === 1) return held.promise;
     // The second write accepts "b1\nb2" ("b2" cut mid-line), then the descriptor is full.
-    if (writes.length === 2) throw Object.assign(new Error("EAGAIN"), { written: 5 });
+    if (writes.length === 2) throw new WriteFailure(5, new Error("EAGAIN"));
   });
   sink.enqueue("a\n");
   for (const line of ["b1\n", "b2\n", "b3\n", "b4\n"]) sink.enqueue(line);
   held.resolve();
   await sink.flush();
-  // b1 delivered, b2 lost, b3+b4 retried as the next batch, then the drop is reported.
+  // b1 delivered, b2 lost; b3 and b4 are retried one at a time, the drop reported in between.
   expect(writes[1]).toBe("b1\nb2\nb3\nb4\n");
-  expect(writes[2]).toBe("b3\nb4\n");
+  expect(writes[2]).toBe("b3\n");
   expect(writes[3]).toContain('"droppedLines":1');
+  expect(writes[4]).toBe("b4\n");
   expect(sink.inspect()).toEqual({
     bufferedBytes: 0,
     droppedLines: 1,
@@ -183,4 +184,21 @@ test("a failure with no accepted prefix loses exactly one line per attempt, neve
   expect(sink.inspect()).toMatchObject({ droppedLines: 1, lastWriteError: "Error: EPIPE" });
   // a, [b c] fails, c, notice
   expect(calls).toBe(4);
+});
+
+test("a persistently broken sink is written once per line after the first failed batch", async () => {
+  const held = Promise.withResolvers<void>();
+  const sizes: number[] = [];
+  const sink = stderrLogging(async (bytes) => {
+    sizes.push(bytes.length);
+    if (sizes.length === 1) return held.promise;
+    throw new Error("EPIPE");
+  });
+  const line = `${"x".repeat(99)}\n`;
+  for (let i = 0; i < 100; i++) sink.enqueue(line);
+  held.resolve();
+  await sink.flush();
+  expect(sizes.slice(1).filter((size) => size > line.length)).toHaveLength(1);
+  expect(sizes.reduce((sum, size) => sum + size, 0)).toBeLessThanOrEqual(2 * 100 * line.length);
+  expect(sink.inspect()).toMatchObject({ bufferedBytes: 0, droppedLines: 99 });
 });

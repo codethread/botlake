@@ -22,10 +22,17 @@ function writePart(bytes: Buffer, offset: number): Promise<number> {
   });
 }
 
-/**
- * A writer takes one buffer of whole lines. If it fails after the OS accepted a prefix, it
- * rejects with an error carrying `written` (bytes accepted); any other rejection means none.
- */
+/** A writer rejects with this when the OS accepted `written` bytes before failing. Any other rejection means none. */
+export class WriteFailure extends Error {
+  constructor(
+    readonly written: number,
+    cause: unknown,
+  ) {
+    super("stderr write failed after a partial write", { cause });
+  }
+}
+
+/** A writer takes one buffer of whole lines and resolves once all of it is accepted. */
 function stderrWriter() {
   let partial = false;
   return async (bytes: Buffer) => {
@@ -39,19 +46,11 @@ function stderrWriter() {
     try {
       while (offset < bytes.length) offset += await writePart(bytes, offset);
     } catch (error) {
-      if (offset > 0) {
-        partial = bytes[offset - 1] !== newlineByte;
-        if (error instanceof Error) Object.assign(error, { written: offset });
-      }
-      throw error;
+      if (offset === 0) throw error;
+      partial = bytes[offset - 1] !== newlineByte;
+      throw new WriteFailure(offset, error);
     }
   };
-}
-
-function acceptedBytes(error: unknown): number {
-  return error instanceof Error && "written" in error && typeof error.written === "number"
-    ? error.written
-    : 0;
 }
 
 interface Entry {
@@ -89,13 +88,18 @@ export function stderrLogging(
     }
   }
 
+  // After a failure the next write carries one line, so a persistently broken descriptor
+  // costs one line's bytes per attempt rather than a whole batch's. Success resumes batching.
+  let solo = false;
+
   /** The queued lines that fit one write: as many as fit the cap, and always at least one. */
   function nextBatch() {
+    const cap = solo ? 0 : maxBatchBytes;
     let end = head;
     let bytes = 0;
     for (
       let entry = queue[end];
-      entry !== undefined && (end === head || bytes + entry.size <= maxBatchBytes);
+      entry !== undefined && (end === head || bytes + entry.size <= cap);
       entry = queue[++end]
     ) {
       bytes += entry.size;
@@ -111,10 +115,11 @@ export function stderrLogging(
       try {
         await writeBatch(Buffer.from(batch.map((entry) => entry.text).join("")));
       } catch (error) {
-        lastWriteError = String(error);
-        accepted = Math.min(acceptedBytes(error), batchBytes);
+        lastWriteError = String(error instanceof WriteFailure ? error.cause : error);
+        accepted = error instanceof WriteFailure ? Math.min(error.written, batchBytes) : 0;
         failed = true;
       }
+      solo = failed;
 
       // Lines wholly inside the accepted prefix were delivered. The line the failure cut (or
       // that never started) is lost; lines behind it keep their own single attempt.
