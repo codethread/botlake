@@ -756,12 +756,42 @@ fn an_observer_failure_keeps_the_child_cancellable_and_polls_for_its_exit() {
     );
     assert_eq!(h.fake.signals(), vec![(1, TERM)]);
     assert_eq!(h.fake.reaps(), vec![0, 1]);
+
+    // While the cleanup holds the anchor the poll leaves it alone; it peeks
+    // again once KILL emptied the group and the leader came back.
+    let forced = h.launch("forced");
+    h.fake.child(2, |c| c.ignores_term = true);
+    h.fake.notify(2, Err(io::Error::other("kqueue failed")));
+    h.settle();
+    let mut pending = h.cancel_later(&forced);
+    h.advance(UNOBSERVED_POLL);
+    assert_eq!(h.get(&forced).unwrap()["phase"], "running");
+    h.advance(GRACE);
+    assert!(resolved(&mut pending).is_none());
+    h.advance(UNOBSERVED_POLL);
+    let record = resolved(&mut pending).unwrap().unwrap();
+    assert_eq!(record["cancellation"]["stop"], "forced");
+    assert_eq!(h.fake.reaps(), vec![0, 1, 2]);
 }
 
 #[test]
 fn an_interrupted_cleanup_hands_the_leader_back() {
     // The executor refuses the cleanup and the reply: the unreaped leader
-    // returns to the ledger and its later exit is still reaped.
+    // returns to the ledger, so the next cancel escalates for real.
+    let mut h = Harness::new();
+    let retried = h.launch("retried");
+    h.queue.1.store(true, Ordering::Relaxed);
+    let mut pending = h.cancel_later(&retried);
+    h.queue.1.store(false, Ordering::Relaxed);
+    let error = resolved(&mut pending).unwrap().unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Faulted);
+    let mut pending = h.cancel_later(&retried);
+    let record = resolved(&mut pending).unwrap().unwrap();
+    assert_eq!(record["cancellation"]["reason"], "cancelled by owner");
+    assert_eq!(record["cancellation"]["stop"], "graceful");
+    assert_eq!(h.fake.signals(), vec![(0, TERM)]);
+
+    // Without a retry, the leader's own exit is still reaped.
     let mut h = Harness::new();
     let handle = h.launch("k");
     h.queue.1.store(true, Ordering::Relaxed);
