@@ -8,7 +8,6 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   renameSync,
   statSync,
   symlinkSync,
@@ -311,7 +310,9 @@ async function execReport(home: string, workspace: string, runner: string) {
         assert.ok(report.includes(`${signal} default`), report.join("\n"));
       }
       assert.ok(report.includes("blocked"), report.join("\n"));
-      assert.ok(report.includes(`runner ${realpathSync(runner)}`), report.join("\n"));
+      // The runner is found under the workspace as given, as Go's lakeRuntimeScript does: the
+      // supervisor hands the host a canonical path, and this contract's /tmp one is a link on macOS.
+      assert.ok(report.includes(`runner ${runner}`), report.join("\n"));
       assert.ok(report.includes("inherited supervisor-value"), report.join("\n"));
       const launchLine = report.find((line) => line.startsWith("launch "));
       assert.ok(launchLine !== undefined);

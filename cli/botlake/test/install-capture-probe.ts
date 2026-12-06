@@ -36,9 +36,23 @@ assert.deepEqual(await Effect.runPromise(run("late")), {
   exit: Result.succeed({ code: 0, killed: false }),
   output: "leader\nlate\n",
 });
-const fdCount = () =>
+const openFds = () =>
   readdirSync(process.platform === "linux" ? "/proc/self/fd" : "/dev/fd").length;
-const baseline = fdCount();
+/**
+ * The count once it has stopped moving. A descriptor of the case before may close a moment later;
+ * a baseline taken first then reads one too high and the final comparison fails with no leak.
+ */
+async function fdCount(): Promise<number> {
+  let count = openFds();
+  for (let steady = 0; steady < 5;) {
+    await Bun.sleep(20);
+    const now = openFds();
+    steady = now === count ? steady + 1 : 0;
+    count = now;
+  }
+  return count;
+}
+const baseline = await fdCount();
 
 const flood = join(cwd, "flood.txt");
 const exact = "X".repeat(limit - "prefix\nlast diagnostic\n".length);
@@ -118,4 +132,4 @@ async function assertGone() {
 const missing = await Effect.runPromise(run("order", 1000, "0", join(cwd, "missing")));
 assert.ok(Result.isFailure(missing.exit));
 assert.equal(missing.output, "");
-assert.equal(fdCount(), baseline);
+assert.equal(await fdCount(), baseline);
