@@ -95,7 +95,7 @@ function members(
 }
 
 /** Go compares strings by their UTF-8 bytes; UTF-16 order differs above U+FFFF. */
-function compareBytes(a: string, b: string): number {
+export function compareBytes(a: string, b: string): number {
   return Buffer.compare(encoder.encode(a), encoder.encode(b));
 }
 

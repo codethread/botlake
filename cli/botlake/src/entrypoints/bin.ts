@@ -4,7 +4,7 @@ import { getSystemErrorMessage } from "node:util";
 
 import { lookPath } from "../adapters/go-path.ts";
 import { goSignalText } from "../domain/go-signal.ts";
-import { encodeLine } from "../domain/wire/encode.ts";
+import { compareBytes, encodeLine } from "../domain/wire/encode.ts";
 import { call } from "./client.ts";
 import { parseFlags } from "./flags.ts";
 import { helpPath } from "./help.ts";
@@ -232,9 +232,7 @@ function environment(overlay: Readonly<Record<string, string>>): Record<string, 
   for (const [key, value] of Object.entries(process.env))
     if (value !== undefined) values.set(key, value);
   for (const [key, value] of Object.entries(overlay)) values.set(key, value);
-  return Object.fromEntries(
-    [...values].toSorted(([a], [b]) => Buffer.compare(Buffer.from(a), Buffer.from(b))),
-  );
+  return Object.fromEntries([...values].toSorted(([a], [b]) => compareBytes(a, b)));
 }
 
 /** A failed system call as Go's `syscall.Errno` prints it. */

@@ -10,7 +10,7 @@ import * as Result from "effect/Result";
 
 import type { CustodySnapshot } from "../custody-status.ts";
 import { protocolVersion } from "../wire/client.ts";
-import { type GoJson, Struct } from "../wire/encode.ts";
+import { compareBytes, type GoJson, Struct } from "../wire/encode.ts";
 import { goValue } from "../wire/go-value.ts";
 import {
   createMember,
@@ -226,11 +226,4 @@ function view(snapshot: MemberSnapshot): Member | undefined {
     pid: context.pid,
     info: context.info,
   };
-}
-
-const encoder = new TextEncoder();
-
-/** Go orders strings by their UTF-8 bytes. */
-function compareBytes(a: string, b: string): number {
-  return Buffer.compare(encoder.encode(a), encoder.encode(b));
 }

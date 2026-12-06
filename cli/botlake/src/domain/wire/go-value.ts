@@ -2,7 +2,7 @@
  * JSON values as Go sees them after decoding into `any`: numbers become float64, objects become
  * maps. Used where Go re-encodes or prints a value the supervisor did not write itself.
  */
-import { quote } from "./encode.ts";
+import { compareBytes, quote } from "./encode.ts";
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
@@ -144,7 +144,3 @@ function hex(code: number, width: number): string {
 }
 
 const encoder = new TextEncoder();
-
-function compareBytes(a: string, b: string): number {
-  return Buffer.compare(encoder.encode(a), encoder.encode(b));
-}
