@@ -103,6 +103,8 @@ try {
     drained.custodyProcesses !== 0 ||
     drained.inFlight !== 0 ||
     drained.upstreamOpen !== 0 ||
+    drained.listenerQueuedBytes + drained.upstreamQueuedBytes + drained.invocationQueuedBytes !==
+      0 ||
     drained.droppedLines !== 0 ||
     drained.lastWriteError !== null ||
     drained.custodyFaults !== 0
@@ -187,13 +189,9 @@ async function drive(
       await child.churn(!failedRecovery);
       const underPressure = await sibling.pressure(() => sample(h, start));
       await write({ held: underPressure });
-      if (
-        underPressure.listenerQueuedBytes +
-          underPressure.upstreamQueuedBytes +
-          underPressure.invocationQueuedBytes ===
-        0
-      )
-        throw new Error("Paused reader never backed up the supervisor");
+      // The concurrent ping can queue a few bytes, but only this reply exceeds a MiB.
+      if (underPressure.invocationQueuedBytes < 1024 * 1024)
+        throw new Error("Paused 2 MiB reply not observed in the invocation queue");
       held.push(underPressure);
       failedRecovery = true;
       churnAt += intervals.churnMs;
