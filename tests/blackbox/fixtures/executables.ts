@@ -34,13 +34,11 @@ function implementation(variable: "BOTLAKE_SUPERVISOR" | "BOTLAKE_ADMIN"): Imple
 const builds = join(tmpdir(), "botlake-cli-builds");
 
 /**
- * Builds the CLIs once per test run. `bun test --parallel` runs files in worker processes of one
- * coordinator, so the run is the coordinator; otherwise it is this process. The first process to
- * create the owner file builds; the others wait for its result.
+ * Builds the CLIs once per test run, shared by its workers and the scripts its tests spawn. The
+ * first process to claim the owner file builds; the others wait for its result.
  */
 export async function builtCli(): Promise<string> {
-  const run = process.env["BUN_TEST_WORKER_ID"] === undefined ? process.pid : process.ppid;
-  const dir = join(builds, runKey(run));
+  const dir = join(builds, runKey(testRun()));
   const bin = join(dir, "bin");
   const result = join(dir, "result");
   await mkdir(dir, { recursive: true });
@@ -81,6 +79,25 @@ async function awaitBuild(dir: string, result: string, bin: string): Promise<str
     if (!ownerAlive) throw new Error(`CLI build owner ${owner} exited without a result`);
     await Bun.sleep(100);
   }
+}
+
+/**
+ * The nearest `bun test` process at or above this one; a `--parallel` worker belongs to its
+ * coordinator. Outside a test run, this process.
+ */
+function testRun(): number {
+  for (let pid = process.pid; pid > 1;) {
+    const [parent = "", ...command] = spawnSync("ps", ["-o", "ppid=,command=", "-p", String(pid)], {
+      encoding: "utf8",
+    })
+      .stdout.trim()
+      .split(/\s+/u);
+    const argv = command.join(" ");
+    if (/(?:^|\/)bun test(?: |$)/u.test(argv))
+      return argv.includes(" --test-worker") ? Number(parent) : pid;
+    pid = Number(parent);
+  }
+  return process.pid;
 }
 
 /** PID plus start time, so a reused PID never adopts an older run's binaries. */
