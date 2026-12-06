@@ -4,7 +4,7 @@
 
 Requires mise. Trust the repository's `mise.toml` if prompted, then run `mise run` (or `mise run bootstrap`) from the checkout root. This prepares pinned Bun, Go and Rust toolchains, agent skills, the root Bun workspace, the [Bun supervisor package](../../cli/botlake/package.json) and the Go `botlake`, Rust `bl` and compiled Bun `botlake-bun` executables in `out/`, without starting services or installing global commands. The explicit `mise run install` additionally installs the CLIs into `GOBIN` or `~/.local/bin`, preserving the dots host-bootstrap handoff. Use a temporary `GOBIN` to verify installation without replacing the host's commands.
 
-`bun run build:cli` rebuilds just the binaries, without syncing skills or installing packages. It builds `bl` in release mode with `cli/bl/Cargo.lock`; Cargo keeps artifacts in `cli/bl/target/` unless you configure a different target directory. `botlake-bun` is the in-progress [Bun port](prd/bun-daemon.md) and reports the Go build's `cli_build_id`. `cli/botlake` sits outside the root workspace with its own `bun.lock`, so install it with `bun install --frozen-lockfile` inside that directory. Run its unit tests with `bun run test:botlake`.
+`bun run build:cli` rebuilds just the binaries, without syncing skills or installing packages. It builds `bl` and the embedded `botlake_node` addon in release mode with `cli/Cargo.lock`; Cargo keeps artifacts in `cli/target/` unless you configure a different target directory. `botlake-bun` is the in-progress [Bun port](prd/bun-daemon.md) and reports the Go build's `cli_build_id`. `cli/botlake` sits outside the root workspace with its own `bun.lock`, so install it with `bun install --frozen-lockfile` inside that directory. Run its unit tests with `bun run test:botlake`.
 
 The root workspace and `bun.lock` include the private [dogfood manifest](../../.botlake/package.json). Its `workspace:*` dependencies use Core and extensions directly from this checkout. Install from the repository root to refresh the shared lockfile.
 
@@ -38,7 +38,7 @@ Core stays extension-independent. Cross-package imports use declared dependencie
 bun run check
 bun run check:go
 bun run check:rust
-cargo test --manifest-path cli/bl/Cargo.toml --locked
+cargo test --manifest-path cli/Cargo.toml --workspace --locked
 bun run test
 bun scripts/schema.ts workspace
 bun scripts/benchmark.ts 24

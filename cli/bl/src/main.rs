@@ -1,9 +1,9 @@
 mod args;
-mod context;
 mod output;
 
 use anyhow::{Context as _, Result, bail, ensure};
 use args::Flags;
+use botlake_context as context;
 use output::View;
 use serde::Serialize;
 use serde_json::value::RawValue;

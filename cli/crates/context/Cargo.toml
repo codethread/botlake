@@ -1,0 +1,9 @@
+[package]
+name = "botlake-context"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Git and workspace discovery shared by bl and the Bun supervisor addon"
+
+[dependencies]
+anyhow = "1"

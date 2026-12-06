@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
@@ -34,18 +35,25 @@ export async function buildCli(destination: string, profile: "dev" | "release" =
       "cargo",
       "build",
       "--locked",
-      "--bin",
-      "bl",
+      "--workspace",
       "--message-format=json-render-diagnostics",
       profile === "release" ? "--release" : "--quiet",
     ],
-    join(root, "cli/bl"),
+    join(root, "cli"),
   );
-  await run(["install", "-m", "755", executable(messages), join(output, "bl")], root);
-  await buildBunSupervisor(output);
+  const { bl, addon } = artifacts(messages);
+  await run(["install", "-m", "755", bl, join(output, "bl")], root);
+  // A private module search path lets concurrent builds embed their own Cargo artifact.
+  const stage = await mkdtemp(join(tmpdir(), "botlake-addon-"));
+  try {
+    await copyFile(addon, join(stage, "botlake-native.node"));
+    await buildBunSupervisor(output, stage);
+  } finally {
+    await rm(stage, { recursive: true, force: true });
+  }
 }
 
-async function buildBunSupervisor(output: string): Promise<void> {
+async function buildBunSupervisor(output: string, stage: string): Promise<void> {
   const cwd = join(root, "cli/botlake");
   if (!existsSync(join(cwd, "node_modules")))
     throw new Error(`${cwd} has no dependencies; run bun install --frozen-lockfile there`);
@@ -70,25 +78,37 @@ async function buildBunSupervisor(output: string): Promise<void> {
       "src/entrypoints/main.ts",
     ],
     cwd,
+    { ...process.env, NODE_PATH: stage },
   );
 }
 
-function executable(messages: string): string {
-  // Cargo reports the actual output path, including configured target dirs and triples.
-  for (const line of messages.split("\n")) {
-    if (!line.startsWith("{")) continue;
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function artifacts(messages: string): { bl: string; addon: string } {
+  let bl: string | undefined;
+  let addon: string | undefined;
+  for (const line of messages.trimEnd().split("\n")) {
     const message: unknown = JSON.parse(line);
-    if (
-      typeof message === "object" &&
-      message !== null &&
-      "reason" in message &&
-      message.reason === "compiler-artifact" &&
-      "executable" in message &&
-      typeof message.executable === "string"
-    )
-      return message.executable;
+    if (!record(message) || message["reason"] !== "compiler-artifact") continue;
+    const { target, executable, filenames } = message;
+    if (!record(target)) continue;
+    const { name, crate_types: types } = target;
+    if (!Array.isArray(types)) continue;
+    if (name === "bl" && types.includes("bin") && typeof executable === "string") bl = executable;
+    if (name === "botlake_node" && types.includes("cdylib") && Array.isArray(filenames)) {
+      const libraries = filenames.filter(
+        (f): f is string => typeof f === "string" && /\.(dylib|so)$/u.test(f),
+      );
+      if (libraries.length !== 1)
+        throw new Error("Cargo did not report exactly one botlake_node dynamic library");
+      addon = libraries[0];
+    }
   }
-  throw new Error("Cargo did not report an executable for bl");
+  if (bl === undefined || addon === undefined)
+    throw new Error("Cargo did not report both the bl executable and the botlake_node cdylib");
+  return { bl, addon };
 }
 
 async function run(argv: string[], cwd: string, env = process.env): Promise<string> {

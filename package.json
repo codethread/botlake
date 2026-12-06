@@ -25,7 +25,7 @@
     "test": "bun test tests/blackbox --parallel --randomize",
     "test:botlake": "cd cli/botlake && bun test",
     "check:go": "cd cli && go vet ./...",
-    "check:rust": "cd cli/bl && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings"
+    "check:rust": "cd cli && cargo fmt --all --check && cargo clippy --workspace --locked --all-targets -- -D warnings"
   },
   "devDependencies": {
     "@botlake/core": "workspace:*",

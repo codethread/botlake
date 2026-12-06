@@ -10,7 +10,7 @@ The Go `botlake` and Rust `bl` binaries share the version in [`cli/internal/app/
    bun run check
    bun run check:go
    bun run check:rust
-   cargo test --manifest-path cli/bl/Cargo.toml --locked
+   cargo test --manifest-path cli/Cargo.toml --workspace --locked
    bun run test
    ```
 

@@ -1,0 +1,3 @@
+[workspace]
+resolver = "3"
+members = ["bl", "crates/context", "crates/node"]
