@@ -1,5 +1,6 @@
 import * as Result from "effect/Result";
 
+import { decodeObject } from "../domain/wire/decode.ts";
 import { encodeValue } from "../domain/wire/encode.ts";
 import { decodeString, isNull, isString, scan, slice } from "../domain/wire/json.ts";
 
@@ -55,13 +56,22 @@ export function printFailure(error: unknown): void {
   }
 }
 
-/** Reads the complete unary response (not a line) and writes its diagnostics and result. */
-export function printReply(bytes: Uint8Array): void {
+/** A unary reply read as Go's `json.Unmarshal` reads it: names match case-insensitively. */
+export interface Reply {
+  readonly ok: boolean;
+  readonly result: Uint8Array | undefined;
+  /** Empty when absent. */
+  readonly error: Uint8Array;
+  readonly contentType: string;
+  readonly diagnostics: string;
+}
+
+export function readReply(bytes: Uint8Array): Reply {
   const { members, value } = Result.getOrThrow(scan(bytes));
   if (members === undefined && !isNull(bytes, value)) throw new Error("json: expected an object");
   let ok = false;
   let result: Uint8Array | undefined;
-  let failure: Uint8Array = new Uint8Array(0);
+  let error: Uint8Array = new Uint8Array(0);
   let contentType = "";
   let diagnostics = "";
   for (const member of members ?? []) {
@@ -72,7 +82,7 @@ export function printReply(bytes: Uint8Array): void {
         result = slice(bytes, span);
         break;
       case "ERROR":
-        failure = slice(bytes, span);
+        error = slice(bytes, span);
         break;
       case "OK": {
         if (isNull(bytes, span)) break;
@@ -94,9 +104,46 @@ export function printReply(bytes: Uint8Array): void {
       }
     }
   }
+  return { ok, result, error, contentType, diagnostics };
+}
 
+/**
+ * Go's strict `decode` of a `{ok, result, error}` frame: exactly one object with no other members.
+ * Names match exactly and may not repeat (a recorded divergence).
+ */
+export function readStrictReply(bytes: Uint8Array): Pick<Reply, "ok" | "result" | "error"> {
+  const frame = Result.getOrThrow(
+    decodeObject(bytes, { ok: "boolean", result: "raw", error: "raw" }),
+  );
+  return { ok: frame.ok, result: frame.result, error: frame.error ?? new Uint8Array(0) };
+}
+
+/** The error a failed reply carries, printed as the supervisor sent it. */
+export function replyFailure(error: Uint8Array): Failure {
+  return new Failure(error, readErrorFields(error));
+}
+
+/**
+ * Go's `cliFailure(err, true)` and `renderError(raw, true)`: whatever `BL_ERROR_FORMAT` says, the
+ * error is printed as its raw JSON, which is what `printFailure` does for unparsed fields.
+ */
+export function jsonFailure(error: unknown): Failure {
+  const { raw } = asFailure(error);
+  return new Failure(raw, undefined, error);
+}
+
+/** Go's `renderResult(raw, "", true)`: the result's own bytes, whatever the terminal. */
+export function printJsonResult(raw: Uint8Array | undefined): void {
+  if (raw === undefined || Result.isFailure(scan(raw))) throw new Error("malformed result");
+  process.stdout.write(raw);
+  process.stdout.write("\n");
+}
+
+/** Reads the complete unary response (not a line) and writes its diagnostics and result. */
+export function printReply(bytes: Uint8Array): void {
+  const { ok, result, error, contentType, diagnostics } = readReply(bytes);
   if (diagnostics !== "") process.stderr.write(diagnostics);
-  if (!ok) throw new Failure(failure, readErrorFields(failure));
+  if (!ok) throw replyFailure(error);
   if (result === undefined) throw new Error("malformed result");
   printResult(result, contentType);
 }

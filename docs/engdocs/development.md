@@ -63,4 +63,4 @@ qlock exec --lock /tmp/agent-cpu.lock -w 180 -- bun run test
 qlock exec --lock /tmp/agent-cpu.lock -w 180 -- bun scripts/admin-benchmark.ts > /tmp/claude/admin-benchmark.json
 ```
 
-With Bun admin, only the CLI tape's explicitly listed `bin` and `lake eval` execution and usage cases are deferred; help is still compared. Blackbox deferrals are the declared-bin execution test, external `bin list`, the three admin eval calls in the graph CLI test, and the installed CLI evaluator invocation. No deferred command silently falls back to Go. Remove these deferrals in task 648 when the Bun implementations are ready. Go admin still replays every case.
+Bun admin replays every CLI case, including `bin` and `lake eval` execution, against the same Go evidence as Go admin.

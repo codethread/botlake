@@ -7,38 +7,9 @@ import type { Host, Trace } from "./trace.ts";
 type Run = ReturnType<typeof commands>;
 type RecordCommand = (name: string, ...args: Parameters<Run>) => Promise<void>;
 
-/** The 648 execution tranche; no help case (including bin and eval help) may be deferred. */
-export const deferredCliCases: ReadonlySet<string> = new Set([
-  "usage-bin-action",
-  "usage-bin-list-extra",
-  "usage-bin-build-missing-name",
-  "usage-bin-run-missing-name",
-  "usage-eval-missing-source",
-  "usage-eval-invalid-timeout",
-  "bin-list",
-  "bin-list-inactive",
-  "bin-build-no-recipe",
-  "bin-build-failure",
-  "bin-run-unbuilt",
-  "bin-run-unknown",
-  "bin-run-not-executable",
-  "bin-run-missing-command",
-  "bin-build-success",
-  "bin-run-propagates-exit",
-  "bin-run-terminal",
-  "bin-run-propagates-signal",
-  "eval-success",
-  "eval-file-with-cwd",
-  "eval-stdin",
-  "eval-terminal",
-  "eval-deadline",
-  "eval-interrupt",
-]);
-
-export async function capture(host: Host, trace: Trace, skip?: ReadonlySet<string>): Promise<void> {
+export async function capture(host: Host, trace: Trace): Promise<void> {
   const run = commands(host);
   const record: RecordCommand = async (name, ...args) => {
-    if (skip?.has(name) === true) return;
     const result = await run(...args);
     if (["status", "lake-status", "lake-status-after-host-restart", "admin-version"].includes(name))
       result.stdout = trace.control(result.stdout);

@@ -27,11 +27,6 @@ export function selectedPairing(): Pairing {
   };
 }
 
-/** The Bun admin checkpoint checks help but defers bin and eval execution to 648. */
-export function deferBinEvalExecution(): boolean {
-  return selectedPairing().admin === "bun";
-}
-
 /** The CLIs this test run built, with the supervisor and admin implementations selected independently. */
 export async function executables(pairing = selectedPairing()): Promise<Executables> {
   const bin = await builtCli();

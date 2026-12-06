@@ -10,6 +10,7 @@ export class DecodeError extends Data.TaggedError("DecodeError")<{ readonly mess
  * How one member decodes. Each mirrors the Go field type it replaces, including Go's treatment of
  * `null` and absence as the zero value.
  *
+ * - `boolean`: a `bool`; null or absent is false.
  * - `string`: a string; null or absent is `""`.
  * - `optionalString`: a `*string`; null or absent is undefined.
  * - `integer`: an `int`; an integer literal within 2^53, null or absent is 0.
@@ -17,17 +18,26 @@ export class DecodeError extends Data.TaggedError("DecodeError")<{ readonly mess
  * - `object`: a `map[string]any`, kept as bytes; null or absent is undefined.
  * - `raw`: a `json.RawMessage`, kept as bytes, null included; absent is undefined.
  */
-export type Field = "string" | "optionalString" | "integer" | "stringMap" | "object" | "raw";
+export type Field =
+  | "boolean"
+  | "string"
+  | "optionalString"
+  | "integer"
+  | "stringMap"
+  | "object"
+  | "raw";
 
-type Decoded<F extends Field> = F extends "string"
-  ? string
-  : F extends "optionalString"
-    ? string | undefined
-    : F extends "integer"
-      ? number
-      : F extends "stringMap"
-        ? Readonly<Record<string, string>> | undefined
-        : Uint8Array | undefined;
+type Decoded<F extends Field> = F extends "boolean"
+  ? boolean
+  : F extends "string"
+    ? string
+    : F extends "optionalString"
+      ? string | undefined
+      : F extends "integer"
+        ? number
+        : F extends "stringMap"
+          ? Readonly<Record<string, string>> | undefined
+          : Uint8Array | undefined;
 
 export type Schema = Readonly<Record<string, Field>>;
 export type DecodedObject<S extends Schema> = { readonly [K in keyof S]: Decoded<S[K]> };
@@ -79,6 +89,7 @@ function fail(message: string): Result.Result<never, DecodeError> {
 const invalid = Symbol("invalid");
 
 const describe: Readonly<Record<Field, string>> = {
+  boolean: "a boolean",
   string: "a string",
   optionalString: "a string",
   integer: "an integer",
@@ -88,6 +99,7 @@ const describe: Readonly<Record<Field, string>> = {
 };
 
 function zero(field: Field): unknown {
+  if (field === "boolean") return false;
   if (field === "string") return "";
   if (field === "integer") return 0;
   return undefined;
@@ -100,6 +112,10 @@ function decodeField(bytes: Uint8Array, span: Span, field: Field): unknown {
   if (field === "raw") return slice(bytes, span);
   if (isNull(bytes, span)) return zero(field);
   switch (field) {
+    case "boolean": {
+      const text = utf8.decode(slice(bytes, span));
+      return text === "true" ? true : text === "false" ? false : invalid;
+    }
     case "string":
     case "optionalString":
       return isString(bytes, span) ? decodeString(bytes, span) : invalid;

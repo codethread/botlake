@@ -3,9 +3,12 @@ import { Socket } from "node:net";
 import { join } from "node:path";
 import { getSystemErrorMessage } from "node:util";
 
+import * as Result from "effect/Result";
+
 import { encodeRequest } from "../domain/wire/client.ts";
+import { decodeObject } from "../domain/wire/decode.ts";
 import type { GoJson } from "../domain/wire/encode.ts";
-import { asFailure, printReply } from "./output.ts";
+import { asFailure, printReply, readStrictReply, replyFailure } from "./output.ts";
 import { callerCwd } from "./workspace.ts";
 
 const connectTimeout = 1_000;
@@ -20,18 +23,41 @@ export async function relay(
   payload: GoJson = null,
 ): Promise<void> {
   try {
-    const request = encodeRequest({
-      operation,
-      workspace,
-      cwd: callerCwd(),
-      requestId: Array.from(randomBytes(26), (byte) => base32.charAt(byte % 32)).join(""),
-      payload,
-    });
-    const timeout = requestTimeout + (operation === "lake-install-start" ? installTimeout : 0);
-    printReply(await exchange(socketPath(), request, timeout));
+    printReply(await call(operation, workspace, payload));
   } catch (error) {
     throw asFailure(error);
   }
+}
+
+/** Go's `Dial`: one request, then every byte of the response until the supervisor closes. */
+export async function call(
+  operation: string,
+  workspace = "",
+  payload: GoJson = null,
+  cwd = callerCwd(),
+): Promise<Uint8Array> {
+  const request = encodeRequest({
+    operation,
+    workspace,
+    cwd,
+    requestId: Array.from(randomBytes(26), (byte) => base32.charAt(byte % 32)).join(""),
+    payload,
+  });
+  const timeout = requestTimeout + (operation === "lake-install-start" ? installTimeout : 0);
+  return exchange(socketPath(), request, timeout);
+}
+
+/** The member path `lake-resolve` selects from `cwd`, decoded strictly as Go decodes `Member`. */
+export async function resolveLake(workspace: string, cwd: string): Promise<string> {
+  const reply = readStrictReply(await call("lake-resolve", workspace, null, cwd));
+  if (!reply.ok) throw replyFailure(reply.error);
+  const member = decodeObject(reply.result ?? new TextEncoder().encode("null"), {
+    path: "string",
+    name: "string",
+    coreVersion: "string",
+    lakeWireVersion: "integer",
+  });
+  return Result.getOrThrow(member).path;
 }
 
 /** The supervisor home: BL_HOME, else ~/.botlake. */
@@ -43,7 +69,7 @@ export function botlakeHome(): string {
   return join(userHome, ".botlake");
 }
 
-function socketPath(): string {
+export function socketPath(): string {
   return join(botlakeHome(), "botlake.sock");
 }
 

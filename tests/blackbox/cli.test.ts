@@ -4,7 +4,6 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
-import { deferBinEvalExecution } from "./fixtures/executables.ts";
 import { install, requestLine, system } from "./fixtures/system.ts";
 
 interface CliResult {
@@ -83,59 +82,56 @@ export default {name:"caller",activate(ctx){ctx.register(defineOp({name:"caller"
       { from_id: committed.refs.root, to_id: committed.refs.child, relation: "parent-of" },
     ]);
 
-    // The core checkpoint defers only these three botlake lake eval invocations.
-    if (!deferBinEvalExecution()) {
-      const evaluated = await runCli(
-        host,
-        [
-          "lake",
-          "eval",
-          "--workspace",
-          "nodes",
-          'console.log("diagnostic"); return await api.call("node", {command:"list",where:q.eq(q.attr("kind"),"root")});',
-        ],
-        "",
-        {},
-        host.adminBin,
-      );
-      expect(evaluated.code).toBe(0);
-      expect(evaluated.stderr).toContain("diagnostic");
-      expect(JSON.parse(evaluated.stdout)).toMatchObject({ nodes: [{ id: committed.refs.root }] });
-      const evalCaller = await runCli(
-        host,
-        [
-          "lake",
-          "eval",
-          "--workspace",
-          "nodes",
-          'return {forwarded:await api.call("caller",{}),explicit:await api.call("caller",{},{identity:"programmatic"})};',
-        ],
-        "",
-        { BL_ACTOR: "eval-environment" },
-        host.adminBin,
-      );
-      expect(JSON.parse(evalCaller.stdout)).toEqual({
-        forwarded: {
-          identity: "eval-environment",
-          actor: "eval-environment",
-          startupActor: "lake-startup",
-        },
-        explicit: {
-          identity: "programmatic",
-          actor: "eval-environment",
-          startupActor: "lake-startup",
-        },
-      });
-      const evalIdentityFlag = await runCli(
-        host,
-        ["lake", "eval", "--workspace", "nodes", "--identity", "invalid", "return null;"],
-        "",
-        {},
-        host.adminBin,
-      );
-      expect(evalIdentityFlag.code).toBe(1);
-      expect(evalIdentityFlag.stderr).toContain("flag provided but not defined: -identity");
-    }
+    const evaluated = await runCli(
+      host,
+      [
+        "lake",
+        "eval",
+        "--workspace",
+        "nodes",
+        'console.log("diagnostic"); return await api.call("node", {command:"list",where:q.eq(q.attr("kind"),"root")});',
+      ],
+      "",
+      {},
+      host.adminBin,
+    );
+    expect(evaluated.code).toBe(0);
+    expect(evaluated.stderr).toContain("diagnostic");
+    expect(JSON.parse(evaluated.stdout)).toMatchObject({ nodes: [{ id: committed.refs.root }] });
+    const evalCaller = await runCli(
+      host,
+      [
+        "lake",
+        "eval",
+        "--workspace",
+        "nodes",
+        'return {forwarded:await api.call("caller",{}),explicit:await api.call("caller",{},{identity:"programmatic"})};',
+      ],
+      "",
+      { BL_ACTOR: "eval-environment" },
+      host.adminBin,
+    );
+    expect(JSON.parse(evalCaller.stdout)).toEqual({
+      forwarded: {
+        identity: "eval-environment",
+        actor: "eval-environment",
+        startupActor: "lake-startup",
+      },
+      explicit: {
+        identity: "programmatic",
+        actor: "eval-environment",
+        startupActor: "lake-startup",
+      },
+    });
+    const evalIdentityFlag = await runCli(
+      host,
+      ["lake", "eval", "--workspace", "nodes", "--identity", "invalid", "return null;"],
+      "",
+      {},
+      host.adminBin,
+    );
+    expect(evalIdentityFlag.code).toBe(1);
+    expect(evalIdentityFlag.stderr).toContain("flag provided but not defined: -identity");
     const rejected = await runCli(host, ["--workspace", "nodes", "--json", "eval", "return 1;"]);
     expect(rejected.code).toBe(1);
     expect(rejected.stdout).toBe("");
@@ -275,7 +271,7 @@ export default priming({addition:"Addition guidance.",both:"  Addition guidance.
   }
 }, 60000);
 
-test.skipIf(deferBinEvalExecution())(
+test(
   "declared bins build and execute locally with caller I/O, cwd, environment, arguments and TTY",
   exerciseBins,
   60000,

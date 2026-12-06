@@ -263,10 +263,14 @@ in-flight invocations, connections, buffers and process custody.
 
 export const envSyntax = "usage: botlake env add NAME=VALUE | botlake env remove NAME";
 
-export function writeHelp(topic: string): void {
+export function helpText(topic: string): string {
   const text = topics[topic];
   if (typeof text !== "string") throw new Error(`unknown help topic: botlake ${topic}`);
-  process.stdout.write(text);
+  return text;
+}
+
+export function writeHelp(topic: string): void {
+  process.stdout.write(helpText(topic));
 }
 
 export function helpPath(path: string[]): void {

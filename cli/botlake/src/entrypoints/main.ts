@@ -27,13 +27,7 @@ async function lake(args: string[]): Promise<void> {
     helpPath(["lake", ...tail]);
     return;
   }
-  if (action === "eval") {
-    if (parseFlags(tail, { workspace: "string", cwd: "string", timeout: "string" }).help) {
-      writeHelp("lake eval");
-      return;
-    }
-    throw new Error("botlake lake eval is not implemented in the Bun build");
-  }
+  if (action === "eval") return (await import("./eval.ts")).evaluate(tail);
   if (action === "list") {
     if (tail.length === 1 && isHelp(tail[0])) {
       writeHelp("lake list");
@@ -142,28 +136,8 @@ async function run([command, ...args]: string[]): Promise<void> {
       return lake(args);
     case "env":
       return env(args);
-    case "bin": {
-      const {
-        help,
-        rest: [action, ...tail],
-      } = parseFlags(args, { workspace: "string" });
-      if (help || action === undefined) {
-        writeHelp("bin");
-        return;
-      }
-      if (action === "help") {
-        helpPath(["bin", ...tail]);
-        return;
-      }
-      if (["list", "build", "run"].includes(action)) {
-        const leaf = parseFlags(tail, { workspace: "string" });
-        if (leaf.help || (action === "list" && leaf.rest.length === 1 && leaf.rest[0] === "help")) {
-          writeHelp(`bin ${action}`);
-          return;
-        }
-      }
-      throw new Error("botlake bin is not implemented in the Bun build");
-    }
+    case "bin":
+      return (await import("./bin.ts")).bin(args);
     default:
       throw new Error(`unknown Botlake command: ${command}`);
   }
