@@ -42,7 +42,7 @@ botlake admin +                         |
 | Domain | Wire codecs for both protocols, the member lifecycle machine, the relay translator, the member registry | No I/O, timers or imports from adapters. |
 | Ports | `Listener`, `LakeHost`, `LakeTransport`, `Lease`, `Custody`, `Jobs`, `SupervisorEnv` | Each states who owns and who releases its resources. |
 | Application | Operation dispatch, the lifecycle lock, crash recovery, shutdown, inspection | Effect is the only runtime: scopes, deadlines, cancellation and logging. |
-| Adapters | `node:net` listener, `fetch` relay, lake child spawn, addon bindings | Runtime APIs do not leak past this layer. |
+| Adapters | `node:net` listener, `node:http` relay, lake child spawn, addon bindings | Runtime APIs do not leak past this layer. |
 | Entrypoints | `start`, admin commands | Admin commands import the supervisor only for `start`. |
 
 The supervisor never imports `@botlake/core`. Each lake installs its own Core, so the supervisor carries its own definition of lake wire version 1.
@@ -84,7 +84,7 @@ The request router and the member registry are a dispatch table and a keyed coll
 
 ### Relay
 
-The transport is a port. Candidates are `fetch` with the lake's Unix socket and `node:http` with `socketPath`. A saturation probe on the compiled artifact decides: hold more quiet streams than the runtime's limit, then invoke another lake. The chosen transport must give bounded progress or an explicit refusal before delivery. It must never queue silently, and it gets no idle timeout. Whatever the choice, the supervisor counts open upstream exchanges, refuses loudly at its own limit and reports the count in `inspect`.
+The transport is a port, and the adapter is `node:http` with `socketPath` and no agent. A saturation probe (`cli/botlake/test/contract/transport/saturation-probe.ts`) held 300 quiet exchanges against one lake, then invoked another, on Bun 1.4.2 from source and compiled. `fetch` delivered 256 and queued the rest silently, including the other lake's call; setting `BUN_CONFIG_MAX_HTTP_REQUESTS` inside the process had no effect, so raising it would need the variable at process start. `node:http` delivered 3,000 with the other lake answering in milliseconds and has no runtime queue to strip from children. The transport gets no idle timeout. The supervisor counts open upstream exchanges, refuses loudly at its own limit of 1,024 before anything is sent, and reports the count in `inspect`.
 
 Requests use no keep-alive, no timeout, no redirects and an abort signal owned by the invocation's scope from before the response headers.
 
