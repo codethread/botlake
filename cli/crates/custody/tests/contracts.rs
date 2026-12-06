@@ -4,19 +4,23 @@ use botlake_custody::job;
 use botlake_custody::platform::{Anchor, Exit, ExitNotice, Native, Platform, SpawnSpec};
 use futures_channel::oneshot;
 use futures_executor::block_on;
+use futures_timer::Delay;
+use futures_util::future::{Either, select};
 use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek};
 use std::mem;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
+const JOB_TIMEOUT: Duration = Duration::from_secs(10);
+const ISOLATED_TIMEOUT: Duration = Duration::from_secs(30);
 const READY: &[u8] = b"ready\n";
 
 struct Fixture {
@@ -65,8 +69,10 @@ impl Fixture {
         fs::read(self.root.join(name)).unwrap()
     }
 
-    fn ready(&self) {
-        until("child readiness on fd 3", || self.read("ready") == READY);
+    fn ready(&self, child: &FixtureChild) {
+        until(&format!("child {} readiness on fd 3", child.pid()), || {
+            self.read("ready") == READY
+        });
     }
 
     // The fixture stays alive until the test drops the writer, unless killed.
@@ -74,7 +80,7 @@ impl Fixture {
         &self,
         platform: &Native,
         spec: &SpawnSpec,
-    ) -> (Anchor, Receiver<io::Result<()>>, io::PipeWriter) {
+    ) -> (FixtureChild, Receiver<io::Result<()>>, io::PipeWriter) {
         let null = quiet();
         let ready = self.file("ready");
         let (control, hold) = io::pipe().unwrap();
@@ -90,16 +96,127 @@ impl Fixture {
             ],
         );
         assert!(start.elapsed() < TIMEOUT, "spawn waited for the child");
-        self.ready();
+        self.ready(&anchor);
         (anchor, rx, hold)
     }
 }
 
-fn until(what: &str, mut predicate: impl FnMut() -> bool) {
-    let deadline = Instant::now() + TIMEOUT;
-    while !predicate() {
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+fn poll_until<T>(deadline: Instant, mut check: impl FnMut() -> Option<T>) -> Option<T> {
+    loop {
+        if let Some(value) = check() {
+            return Some(value);
+        }
+        if Instant::now() >= deadline {
+            return None;
+        }
         thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn until(what: &str, mut predicate: impl FnMut() -> bool) {
+    poll_until(Instant::now() + TIMEOUT, || predicate().then_some(()))
+        .unwrap_or_else(|| panic!("timed out waiting for {what}"));
+}
+
+// Tests retain the real anchor even if an assertion fails before fixture main
+// installs its alarm. Cleanup waits for both OS exit and observer handoff; it
+// never tries to reap a running child or bypass the native wait fence.
+struct FixtureChild {
+    native: Native,
+    anchor: Option<Anchor>,
+    handoff: Receiver<()>,
+}
+
+impl FixtureChild {
+    fn spawn(
+        native: &Native,
+        spec: &SpawnSpec,
+        fds: &[(BorrowedFd<'_>, RawFd)],
+        notify: ExitNotice,
+    ) -> io::Result<Self> {
+        let (done, handoff) = mpsc::channel();
+        let anchor = native.spawn(
+            spec,
+            fds,
+            Box::new(move |result| {
+                let _ = done.send(());
+                notify(result);
+            }),
+        )?;
+        Ok(Self {
+            native: native.clone(),
+            anchor: Some(anchor),
+            handoff,
+        })
+    }
+
+    fn anchor(&self) -> &Anchor {
+        self.anchor.as_ref().unwrap()
+    }
+
+    fn pid(&self) -> libc::pid_t {
+        self.anchor().pid()
+    }
+
+    fn reap(mut self) -> io::Result<Exit> {
+        // Normal callers already received the exit notice. Never let an early
+        // return from a broken wait block in Native::reap or hide the failure.
+        self.reap_before(Instant::now())
+    }
+
+    fn reap_before(&mut self, deadline: Instant) -> io::Result<Exit> {
+        match self
+            .handoff
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            // If the observer dropped the closure, it no longer uses the PID.
+            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => (),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "fixture observer handoff",
+                ));
+            }
+        }
+        // An observer fault can report before the kill has taken effect.
+        poll_until(deadline, || match self.native.exited(self.anchor()) {
+            Ok(false) => None,
+            result => Some(result),
+        })
+        .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "fixture leader exit"))??;
+        self.native.reap(self.anchor.take().unwrap())
+    }
+
+    fn cleanup(&mut self) -> io::Result<()> {
+        // Keep the original group anchored until after signalling (even if
+        // its leader is a zombie). The move fixture can have left that group;
+        // never signal its new group, which belongs to the test runner.
+        match self.native.signal(self.anchor(), libc::SIGKILL) {
+            Ok(()) => (),
+            Err(error) if error.raw_os_error() == Some(libc::ESRCH) => (),
+            Err(error) => return Err(error),
+        }
+        if !self.native.exited(self.anchor())?
+            && unsafe { libc::kill(self.pid(), libc::SIGKILL) } == -1
+        {
+            let error = io::Error::last_os_error();
+            if error.raw_os_error() != Some(libc::ESRCH) {
+                return Err(error);
+            }
+        }
+        self.reap_before(Instant::now() + TIMEOUT)?;
+        Ok(())
+    }
+}
+
+impl Drop for FixtureChild {
+    fn drop(&mut self) {
+        if self.anchor.is_some() {
+            let pid = self.pid();
+            if let Err(error) = self.cleanup() {
+                eprintln!("cleanup of custody fixture {pid} failed: {error}");
+            }
+        }
     }
 }
 
@@ -107,18 +224,18 @@ fn spawn(
     platform: &Native,
     spec: &SpawnSpec,
     fds: &[(BorrowedFd<'_>, RawFd)],
-) -> (Anchor, Receiver<io::Result<()>>) {
+) -> (FixtureChild, Receiver<io::Result<()>>) {
     let (tx, rx) = mpsc::channel();
-    let anchor = platform
-        .spawn(
-            spec,
-            fds,
-            Box::new(move |result| {
-                let _ = tx.send(result);
-            }),
-        )
-        .expect("spawn custody contract child");
-    (anchor, rx)
+    let child = FixtureChild::spawn(
+        platform,
+        spec,
+        fds,
+        Box::new(move |result| {
+            let _ = tx.send(result);
+        }),
+    )
+    .expect("spawn custody contract child");
+    (child, rx)
 }
 
 fn waitable(pid: libc::pid_t) -> bool {
@@ -141,9 +258,9 @@ fn waitable(pid: libc::pid_t) -> bool {
     reported == pid
 }
 
-fn observed(anchor: &Anchor, rx: Receiver<io::Result<()>>) {
+fn observed(anchor: &FixtureChild, rx: Receiver<io::Result<()>>) {
     rx.recv_timeout(TIMEOUT)
-        .expect("receive exit notification")
+        .unwrap_or_else(|error| panic!("waiting for fixture {} exit notice: {error}", anchor.pid()))
         .expect("observe child exit");
     assert!(
         waitable(anchor.pid()),
@@ -159,19 +276,46 @@ fn quiet() -> File {
     File::options().write(true).open("/dev/null").unwrap()
 }
 
+fn wait_status(child: &mut Child, timeout: Duration) -> Option<ExitStatus> {
+    poll_until(Instant::now() + timeout, || {
+        child.try_wait().expect("check isolated test exit")
+    })
+}
+
 fn isolated(name: &str, marker: &str, mut command: Command) {
-    let output = command
+    // A stuck fixture may still hold its parent's stderr open. Use files so
+    // gathering the isolated harness's output does not wait for pipe EOF.
+    let mut stdout = tempfile::tempfile().unwrap();
+    let mut stderr = tempfile::tempfile().unwrap();
+    let mut child = command
         .arg(std::env::current_exe().unwrap())
         .args(["--exact", name, "--nocapture"])
         .env(marker, "1")
-        .output()
+        .stdout(stdout.try_clone().unwrap())
+        .stderr(stderr.try_clone().unwrap())
+        .spawn()
         .expect("run isolated contract test");
+    let status = wait_status(&mut child, ISOLATED_TIMEOUT);
+    if status.is_none() {
+        child.kill().expect("kill timed-out isolated contract test");
+        assert!(
+            wait_status(&mut child, TIMEOUT).is_some(),
+            "timed-out isolated test {name} (pid {}) did not exit after kill",
+            child.id()
+        );
+    }
+    let output = |file: &mut File| {
+        let mut text = String::new();
+        file.rewind().unwrap();
+        file.read_to_string(&mut text).unwrap();
+        text
+    };
+    let stdout = output(&mut stdout);
     assert!(
-        output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
-        "isolated test {name}: {}\nstdout:\n{}\nstderr:\n{}",
-        output.status,
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        status.is_some_and(|status| status.success()) && stdout.contains("1 passed"),
+        "isolated test {name}: {}\nstdout:\n{stdout}\nstderr:\n{}",
+        status.map_or_else(|| "timed out".to_owned(), |status| status.to_string()),
+        output(&mut stderr)
     );
 }
 
@@ -242,11 +386,11 @@ fn child_reports_clean_descriptors_dispositions_and_mask() {
     let pid = anchor.pid();
     observed(&anchor, rx);
     assert_eq!(
-        platform.members(&anchor).unwrap(),
+        platform.members(anchor.anchor()).unwrap(),
         0,
         "exclude the zombie leader"
     );
-    exit_is(platform.reap(anchor).unwrap(), 0, None);
+    exit_is(anchor.reap().unwrap(), 0, None);
     assert_eq!(
         String::from_utf8(fixture.read("stdout")).unwrap(),
         format!(
@@ -267,14 +411,14 @@ fn child_reports_clean_descriptors_dispositions_and_mask() {
     let fds = [(null.as_fd(), 1), (null.as_fd(), 2)];
     let cwd = std::env::current_dir().unwrap();
     std::env::set_current_dir(&fixture.root).unwrap();
-    let missing = platform.spawn(&path_spec, &fds, Box::new(|_| {}));
+    let missing = FixtureChild::spawn(&platform, &path_spec, &fds, Box::new(|_| {}));
     path_spec = fixture.spec(&["exit", "0"]);
     path_spec.argv[0] = fixture.child.file_name().unwrap().to_owned();
     path_spec.env.insert(
         "PATH".into(),
         format!(".:{}", fixture.root.display()).into(),
     );
-    let relative = platform.spawn(&path_spec, &fds, Box::new(|_| {}));
+    let relative = FixtureChild::spawn(&platform, &path_spec, &fds, Box::new(|_| {}));
     std::env::set_current_dir(cwd).unwrap();
     // Go's `exec.ErrNotFound` text: callers relay it to users as Go did.
     assert!(matches!(
@@ -303,7 +447,7 @@ fn immediate_children_notify_without_losing_exit_status() {
     for (anchor, rx, code) in children.into_iter().rev() {
         observed(&anchor, rx);
         let pid = anchor.pid();
-        exit_is(platform.reap(anchor).unwrap(), code, None);
+        exit_is(anchor.reap().unwrap(), code, None);
         assert_eq!(
             unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) },
             -1
@@ -322,15 +466,15 @@ fn exited_peeks_without_reaping() {
     // Without its readiness and control descriptors the fixture exits 90 by itself, and on
     // Linux that sometimes beat the signal below.
     let (anchor, rx, _hold) = fixture.controlled(&platform, &fixture.spec(&["hold"]));
-    assert!(!platform.exited(&anchor).unwrap());
-    platform.signal(&anchor, libc::SIGKILL).unwrap();
+    assert!(!platform.exited(anchor.anchor()).unwrap());
+    platform.signal(anchor.anchor(), libc::SIGKILL).unwrap();
     observed(&anchor, rx);
-    assert!(platform.exited(&anchor).unwrap());
+    assert!(platform.exited(anchor.anchor()).unwrap());
     assert!(
-        platform.exited(&anchor).unwrap(),
+        platform.exited(anchor.anchor()).unwrap(),
         "peeking left it waitable"
     );
-    exit_is(platform.reap(anchor).unwrap(), -1, Some("killed"));
+    exit_is(anchor.reap().unwrap(), -1, Some("killed"));
 }
 
 #[test]
@@ -340,15 +484,15 @@ fn ignores_term_then_force_kills_without_waiting_for_stdin_reader() {
     let mut spec = fixture.spec(&["resist"]);
     spec.stdin = vec![0xa5; 2 * 1024 * 1024];
     let (anchor, rx, _hold) = fixture.controlled(&platform, &spec);
-    assert_eq!(platform.members(&anchor).unwrap(), 1);
-    platform.signal(&anchor, libc::SIGTERM).unwrap();
+    assert_eq!(platform.members(anchor.anchor()).unwrap(), 1);
+    platform.signal(anchor.anchor(), libc::SIGTERM).unwrap();
     assert!(
         !waitable(anchor.pid()),
         "SIGTERM unexpectedly terminated the child"
     );
-    platform.signal(&anchor, libc::SIGKILL).unwrap();
+    platform.signal(anchor.anchor(), libc::SIGKILL).unwrap();
     observed(&anchor, rx);
-    exit_is(platform.reap(anchor).unwrap(), -1, Some("killed"));
+    exit_is(anchor.reap().unwrap(), -1, Some("killed"));
 }
 
 #[test]
@@ -357,11 +501,11 @@ fn group_scan_counts_descendant_zombie_while_leader_lives() {
     let platform = Native::new().unwrap();
     // The readiness marker is emitted after the leader's own waitid(WNOWAIT).
     let (anchor, rx, hold) = fixture.controlled(&platform, &fixture.spec(&["zombie"]));
-    assert_eq!(platform.members(&anchor).unwrap(), 2);
+    assert_eq!(platform.members(anchor.anchor()).unwrap(), 2);
     drop(hold);
     observed(&anchor, rx);
-    assert_eq!(platform.members(&anchor).unwrap(), 0);
-    exit_is(platform.reap(anchor).unwrap(), 0, None);
+    assert_eq!(platform.members(anchor.anchor()).unwrap(), 0);
+    exit_is(anchor.reap().unwrap(), 0, None);
 }
 
 #[test]
@@ -375,29 +519,34 @@ fn exited_leader_still_anchors_live_descendant() {
         &fixture.spec(&["orphan"]),
         &[(null.as_fd(), 1), (null.as_fd(), 2), (ready.as_fd(), 3)],
     );
-    fixture.ready();
+    fixture.ready(&anchor);
     observed(&anchor, rx);
-    assert_eq!(platform.members(&anchor).unwrap(), 1);
-    platform.signal(&anchor, libc::SIGKILL).unwrap();
+    assert_eq!(platform.members(anchor.anchor()).unwrap(), 1);
+    platform.signal(anchor.anchor(), libc::SIGKILL).unwrap();
     // The orphan's new parent must reap it; run in a container with --init.
     until("the adopted descendant to be reaped", || {
-        platform.members(&anchor).unwrap() == 0
+        platform.members(anchor.anchor()).unwrap() == 0
     });
     assert!(waitable(anchor.pid()));
-    exit_is(platform.reap(anchor).unwrap(), 37, None);
+    exit_is(anchor.reap().unwrap(), 37, None);
 }
 
 #[test]
 fn signal_preserves_permission_denied_on_own_group() {
     const MARKER: &str = "BOTLAKE_CUSTODY_TEST_RESTRICTED";
-    let fixture = Fixture::new();
     if std::env::var_os(MARKER).is_none() {
         #[cfg(target_os = "macos")]
         let command = {
             let mut command = Command::new("/usr/bin/sandbox-exec");
-            command.args(["-p", "(version 1) (allow default) (deny signal)"]);
+            // Deny only the signal under test, so failure cleanup can SIGKILL.
+            command.arg("-p").arg(format!(
+                "(version 1) (allow default) (deny signal (signal-number {}))",
+                libc::SIGTERM
+            ));
             command
         };
+        #[cfg(target_os = "linux")]
+        let fixture = Fixture::new();
         #[cfg(target_os = "linux")]
         let command = {
             let mut command = Command::new(&fixture.child);
@@ -412,13 +561,14 @@ fn signal_preserves_permission_denied_on_own_group() {
         return;
     }
 
+    let fixture = Fixture::new();
     let platform = Native::new().unwrap();
     let (anchor, rx, hold) = fixture.controlled(&platform, &fixture.spec(&["hold"]));
     assert_eq!(unsafe { libc::getpgid(anchor.pid()) }, anchor.pid());
-    let result = platform.signal(&anchor, libc::SIGTERM);
+    let result = platform.signal(anchor.anchor(), libc::SIGTERM);
     drop(hold);
     observed(&anchor, rx);
-    exit_is(platform.reap(anchor).unwrap(), 0, None);
+    exit_is(anchor.reap().unwrap(), 0, None);
     assert_eq!(
         result
             .expect_err("sandbox must deny the signal")
@@ -437,10 +587,10 @@ fn signal_preserves_no_such_group_while_child_is_owned() {
     // The leader is live and cannot be reused, but has left its original group.
     // Only the non-delivering signal 0 is used in this case.
     assert_eq!(unsafe { libc::getpgid(anchor.pid()) }, parent_group);
-    let result = platform.signal(&anchor, 0);
+    let result = platform.signal(anchor.anchor(), 0);
     drop(hold);
     observed(&anchor, rx);
-    exit_is(platform.reap(anchor).unwrap(), 0, None);
+    exit_is(anchor.reap().unwrap(), 0, None);
     assert_eq!(
         result.expect_err("original group is gone").raw_os_error(),
         Some(libc::ESRCH)
@@ -455,16 +605,17 @@ struct CheckedKill {
 }
 
 impl Platform for CheckedKill {
-    type Anchor = Anchor;
+    type Anchor = FixtureChild;
 
     fn spawn(
         &self,
         spec: &SpawnSpec,
         fds: &[(BorrowedFd<'_>, RawFd)],
         notify: ExitNotice,
-    ) -> io::Result<Anchor> {
+    ) -> io::Result<FixtureChild> {
         let exit = self.exited_before_wait.clone();
-        self.native.spawn(
+        FixtureChild::spawn(
+            &self.native,
             spec,
             fds,
             Box::new(move |result| {
@@ -476,18 +627,18 @@ impl Platform for CheckedKill {
         )
     }
 
-    fn leader_pid(&self, anchor: &Anchor) -> libc::pid_t {
-        self.native.leader_pid(anchor)
+    fn leader_pid(&self, anchor: &FixtureChild) -> libc::pid_t {
+        self.native.leader_pid(anchor.anchor())
     }
 
-    fn signal(&self, anchor: &Anchor, sig: i32) -> io::Result<()> {
+    fn signal(&self, anchor: &FixtureChild, sig: i32) -> io::Result<()> {
         assert_eq!(sig, libc::SIGKILL);
         assert_eq!(
             waitable(anchor.pid()),
             self.exited_before_wait.is_some(),
             "unexpected leader state at group kill"
         );
-        self.native.signal(anchor, sig)?;
+        self.native.signal(anchor.anchor(), sig)?;
         assert!(
             !self.killed.swap(true, Ordering::SeqCst),
             "duplicate job kill"
@@ -495,44 +646,83 @@ impl Platform for CheckedKill {
         Ok(())
     }
 
-    fn members(&self, anchor: &Anchor) -> io::Result<usize> {
-        self.native.members(anchor)
+    fn members(&self, anchor: &FixtureChild) -> io::Result<usize> {
+        self.native.members(anchor.anchor())
     }
 
-    fn exited(&self, anchor: &Anchor) -> io::Result<bool> {
-        self.native.exited(anchor)
+    fn exited(&self, anchor: &FixtureChild) -> io::Result<bool> {
+        self.native.exited(anchor.anchor())
     }
 
-    fn reap(&self, anchor: Anchor) -> io::Result<Exit> {
+    fn reap(&self, anchor: FixtureChild) -> io::Result<Exit> {
         assert!(
             self.killed.load(Ordering::SeqCst),
             "job reaped before killing the group"
         );
-        self.native.reap(anchor)
+        anchor.reap()
     }
 }
 
-fn job_descendant_ready(read: &mut io::PipeReader) {
-    let mut marker = [0; READY.len()];
-    read.read_exact(&mut marker)
-        .expect("job descendant reported readiness on fd 3");
-    assert_eq!(marker, READY);
-}
-
-fn job_descendant_pipe_closed(read: &mut io::PipeReader) {
-    // The descendant holds fd 3 until it dies. Bounded poll distinguishes
-    // group kill from leader-only kill without using a PID after reap.
+// With a single reader, readiness or hangup guarantees this pipe read can
+// proceed. Retry EINTR against the same time budget.
+fn read_pipe(read: &mut io::PipeReader, buf: &mut [u8]) -> io::Result<usize> {
+    let deadline = Instant::now() + TIMEOUT;
     let mut poll = libc::pollfd {
         fd: read.as_raw_fd(),
         events: libc::POLLIN,
         revents: 0,
     };
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if !remaining.is_zero() {
+            match unsafe { libc::poll(&mut poll, 1, remaining.as_millis().max(1) as i32) } {
+                1 => match read.read(buf) {
+                    Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                    result => return result,
+                },
+                0 => continue,
+                _ => {
+                    let error = io::Error::last_os_error();
+                    if error.kind() == io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return Err(error);
+                }
+            }
+        }
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+}
+
+fn job_descendant_ready(read: &mut io::PipeReader) {
+    let mut marker = [0; READY.len()];
+    let n = read_pipe(read, &mut marker).expect("wait for job descendant readiness on fd 3");
+    // The C fixture publishes READY in one atomic pipe write.
+    assert_eq!(&marker[..n], READY);
+}
+
+fn job_descendant_pipe_closed(read: &mut io::PipeReader) {
+    // The descendant holds fd 3 until it dies. Check EOF while the leader
+    // still anchors the group so a leader-only kill can be cleaned up.
     assert_eq!(
-        unsafe { libc::poll(&mut poll, 1, TIMEOUT.as_millis() as i32) },
-        1,
-        "job descendant kept fd 3 open"
+        read_pipe(read, &mut [0]).expect("wait for job descendant to close fd 3"),
+        0
     );
-    assert_eq!(read.read(&mut [0]).unwrap(), 0);
+}
+
+fn wait_for_job(
+    job: &mut job::Job<FixtureChild>,
+    platform: &CheckedKill,
+    deadline: Instant,
+    cancel: impl std::future::Future<Output = ()>,
+) {
+    // Job::wait's stop deadline requests a kill, not a timeout for the exit
+    // observer. A broken wait must not pin the scoped join or skip cleanup.
+    let wait = std::pin::pin!(job.wait(platform, deadline, cancel));
+    match block_on(select(wait, Delay::new(JOB_TIMEOUT))) {
+        Either::Left((result, _)) => result.expect("wait for owned job"),
+        Either::Right(_) => panic!("timed out waiting for owned job completion"),
+    }
 }
 
 fn job_contract(cancel_after_ready: bool) {
@@ -561,26 +751,26 @@ fn job_contract(cancel_after_ready: bool) {
     thread::scope(|scope| {
         let platform = &platform;
         let result = scope.spawn(move || {
-            block_on(job.wait(platform, deadline, async move {
+            wait_for_job(&mut job, platform, deadline, async move {
                 let _ = cancelled.await;
-            }))
-            .unwrap();
-            job.finish(platform).unwrap()
+            });
+            job
         });
         job_descendant_ready(&mut read);
         if cancel_after_ready {
             cancel.send(()).unwrap();
         }
-        let result = result.join().unwrap();
+        let job = result.join().unwrap();
         if cancel_after_ready {
             assert!(Instant::now() < deadline, "cancel waited for the deadline");
         } else {
             assert!(Instant::now() >= deadline, "killed before the deadline");
         }
+        job_descendant_pipe_closed(&mut read);
+        let result = job.finish(platform).unwrap();
         assert!(result.killed);
         exit_is(result.exit, -1, Some("killed"));
         assert!(platform.killed.load(Ordering::SeqCst));
-        job_descendant_pipe_closed(&mut read);
     });
 }
 
@@ -622,9 +812,9 @@ fn owned_job_expired_deadline_wins_over_queued_exit() {
         .expect("leader exit was queued before wait");
 
     let expired = Instant::now() - Duration::from_secs(1);
-    block_on(job.wait(&platform, expired, std::future::pending())).unwrap();
+    wait_for_job(&mut job, &platform, expired, std::future::pending());
+    job_descendant_pipe_closed(&mut read);
     let result = job.finish(&platform).unwrap();
     assert!(result.killed);
     exit_is(result.exit, 37, None);
-    job_descendant_pipe_closed(&mut read);
 }
