@@ -1,27 +1,45 @@
 import { write } from "node:fs";
 
+import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
 
 import { jsonLines } from "../application/logging.ts";
 
-async function writeStderr(bytes: Buffer): Promise<void> {
-  // fs.write runs off the JS thread without changing flags on the inherited file description.
-  let offset = 0;
-  while (offset < bytes.length) {
-    const start = offset;
-    const count = await new Promise<number>((resolve, reject) => {
-      write(2, bytes, start, bytes.length - start, null, (error, written) => {
-        if (error === null) resolve(written);
-        else reject(error);
-      });
+const newline = Buffer.from("\n");
+
+// fs.write runs off the JS thread without changing flags on the inherited file description.
+function writePart(bytes: Buffer, offset: number): Promise<number> {
+  return new Promise((resolve, reject) => {
+    write(2, bytes, offset, bytes.length - offset, null, (error, written) => {
+      if (error !== null) reject(error);
+      else if (written === 0) reject(new Error("stderr write made no progress"));
+      else resolve(written);
     });
-    if (count === 0) throw new Error("stderr write made no progress");
-    offset += count;
-  }
+  });
+}
+
+function stderrWriter() {
+  let partial = false;
+  return async (bytes: Buffer) => {
+    // A nonblocking descriptor can accept a prefix then fail with EAGAIN. Terminate that
+    // fragment before the next line; the fragment is lost, but the recovered line is intact.
+    if (partial) {
+      await writePart(newline, 0);
+      partial = false;
+    }
+    for (let offset = 0; offset < bytes.length;) {
+      offset += await writePart(bytes, offset);
+      partial = offset < bytes.length;
+    }
+  };
 }
 
 /** One FIFO per supervisor. The budget includes the line awaiting its OS write. */
-export function stderrLogging(writeLine = writeStderr, limit = 1024 * 1024) {
+export function stderrLogging(
+  writeLine = stderrWriter(),
+  limit = 1024 * 1024,
+  exitReserve = limit,
+) {
   const queue: Buffer[] = [];
   let bufferedBytes = 0;
   let droppedLines = 0;
@@ -57,18 +75,24 @@ export function stderrLogging(writeLine = writeStderr, limit = 1024 * 1024) {
     running = undefined;
   }
 
-  function enqueue(line: string) {
+  const within = (capacity: number) => (line: string) => {
     const size = Buffer.byteLength(line);
-    if (size > limit - bufferedBytes) {
+    if (size > capacity - bufferedBytes) {
       droppedLines++;
       return;
     }
     bufferedBytes += size;
     queue.push(Buffer.from(line));
     running ??= drain();
-  }
+  };
+  const enqueue = within(limit);
+  // Same FIFO, not priority writes. Only the exiting fiber (and its report children) may
+  // consume this headroom; a sibling logging requests cannot crowd out the final diagnosis.
+  const terminal = within(limit + exitReserve);
   return {
     enqueue,
+    terminal,
+    exitLogs: Effect.provideService(Logger.CurrentLoggers, new Set([jsonLines(terminal)])),
     layer: Logger.layer([jsonLines(enqueue)]),
     inspect: () => ({ bufferedBytes, droppedLines, lastWriteError }),
     /** Call after the final producer. A pending OS write can't be cancelled; the caller owns exit. */

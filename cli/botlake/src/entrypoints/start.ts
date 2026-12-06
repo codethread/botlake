@@ -24,43 +24,57 @@ import type { LeasePort } from "../ports/lease.ts";
 import type { Listen, Listener, ListenerStats } from "../ports/listener.ts";
 import { supervisorEnv } from "../ports/supervisor-env.ts";
 import { botlakeHome } from "./client.ts";
+import { printFailure } from "./output.ts";
 import { cliBuildId, cliVersion } from "./version.ts";
 
-export function start(warnAudience: (write: (line: string) => void) => void): Promise<number> {
-  // Wait ownership is a precondition of in-process custody, not something to detect afterwards:
-  // Bun's opt-in orphan watchdog waits for any child and could take a custody wait status.
-  // Refuse whatever the value: which spellings Bun reads as off is its business, and a wrong
-  // guess here would be silent.
-  if (process.env["BUN_FEATURE_FLAG_NO_ORPHANS"] !== undefined)
-    return Promise.reject(
-      new Error(
+export async function start(
+  warnAudience: (write: (line: string) => void) => void,
+): Promise<number> {
+  const logging = stderrLogging();
+  try {
+    warnAudience(logging.enqueue);
+    // Bun's opt-in orphan watchdog can steal a custody wait status. Refuse even before locking.
+    if (process.env["BUN_FEATURE_FLAG_NO_ORPHANS"] !== undefined)
+      throw new Error(
         "BUN_FEATURE_FLAG_NO_ORPHANS is defined: process custody must be the only reaper of its children; remove it from the environment and start again",
-      ),
+      );
+    return await runSupervisor(
+      (home, listenerStats) =>
+        Effect.gen(function* () {
+          const env = supervisorEnv(process.env);
+          const custody = workspaceCustodies(home, nativeCustody(), env.snapshot);
+          const supervisor = yield* makeSupervisor({
+            env,
+            logging: logging.inspect,
+            jobs: installJobs(() => env.snapshot()["PATH"]),
+            listener: listenerStats,
+            host: standaloneLakeHost({ home, childEnv: env.snapshot }),
+            transport: nodeHttpTransport,
+            custody,
+            canonical: (path) => canonical(path, process.cwd()),
+            facts: {
+              addonPath: addonPath(),
+              pid: process.pid,
+              botlakeVersion: cliVersion,
+              supervisorBuildId: cliBuildId,
+            },
+          });
+          return { supervisor, logLive: custody.logLive };
+        }),
+      nativeLease,
+      listenUnix,
+      logging,
     );
-  return runSupervisor((home, listenerStats, logging) =>
-    Effect.gen(function* () {
-      warnAudience(logging.enqueue);
-      const env = supervisorEnv(process.env);
-      const custody = workspaceCustodies(home, nativeCustody(), env.snapshot);
-      const supervisor = yield* makeSupervisor({
-        env,
-        logging: logging.inspect,
-        jobs: installJobs(() => env.snapshot()["PATH"]),
-        listener: listenerStats,
-        host: standaloneLakeHost({ home, childEnv: env.snapshot }),
-        transport: nodeHttpTransport,
-        custody,
-        canonical: (path) => canonical(path, process.cwd()),
-        facts: {
-          addonPath: addonPath(),
-          pid: process.pid,
-          botlakeVersion: cliVersion,
-          supervisorBuildId: cliBuildId,
-        },
-      });
-      return { supervisor, logLive: custody.logLive };
-    }),
-  );
+  } catch (error) {
+    // Pre-ready failures use the CLI format, but share the supervisor's ordered, bounded sink.
+    const chunks: string[] = [];
+    printFailure(error, (chunk) => {
+      chunks.push(typeof chunk === "string" ? chunk : Buffer.from(chunk).toString());
+    });
+    logging.terminal(chunks.join(""));
+    await flushAtExit(logging.flush, exitBudgetMs, () => process.exit(1));
+    return 1;
+  }
 }
 
 // Leave a short tail of the fatal budget for the final (possibly timeout) diagnostic.
@@ -71,8 +85,8 @@ const exitImmediately = Effect.sync(() => process.exit(1));
 type Flush = () => Promise<void>;
 
 /** The kernel may never finish a blocking pipe write, even after all JS producers have stopped. */
-async function flushAtExit(flush: Flush, code: number, budgetMs: number) {
-  const deadline = setTimeout(() => process.exit(code), budgetMs);
+async function flushAtExit(flush: Flush, budgetMs: number, onTimeout: () => never) {
+  const deadline = setTimeout(onTimeout, budgetMs);
   try {
     await flush();
   } finally {
@@ -81,15 +95,19 @@ async function flushAtExit(flush: Flush, code: number, budgetMs: number) {
 }
 
 /** Hard exit leaves native custody trees alone and closes runners' control input via the OS. */
-const abandon = (cause: Cause.Cause<unknown>, logLive: Effect.Effect<void>, flush: Flush) =>
+const abandon = (
+  cause: Cause.Cause<unknown>,
+  logLive: Effect.Effect<void>,
+  logging: ReturnType<typeof stderrLogging>,
+  deadline: number,
+) =>
   Effect.gen(function* () {
-    const deadline = performance.now() + exitBudgetMs;
     yield* Effect.logFatal("supervisor failed; exiting without draining lakes", cause);
     yield* logLive.pipe(
       Effect.timeout(Math.max(0, deadline - performance.now() - finalWriteMs)),
       Effect.catchCause((error) => Effect.logError("could not report live custody", error)),
     );
-    yield* Effect.promise(() => flushAtExit(flush, 1, Math.max(0, deadline - performance.now())));
+    yield* Effect.promise(logging.flush);
   }).pipe(
     Effect.onError(() => exitImmediately),
     Effect.andThen(exitImmediately),
@@ -98,7 +116,6 @@ const abandon = (cause: Cause.Cause<unknown>, logLive: Effect.Effect<void>, flus
 type MakeSupervisor = (
   home: string,
   listenerStats: () => ListenerStats,
-  logging: Pick<ReturnType<typeof stderrLogging>, "inspect" | "enqueue">,
 ) => Effect.Effect<
   { readonly supervisor: Supervisor; readonly logLive: Effect.Effect<void> },
   Error,
@@ -110,25 +127,32 @@ export function runSupervisor(
   make: MakeSupervisor,
   lease: LeasePort = nativeLease,
   listen: Listen = listenUnix,
+  logging = stderrLogging(),
 ): Promise<number> {
-  const logging = stderrLogging();
   let phase: "binding" | "serving" | "abandoning" = "binding";
   let watchingLock = true;
+  let interruptOrderly: (() => void) | undefined;
+  const seizeExit = () => {
+    phase = "abandoning";
+    interruptOrderly?.();
+  };
   const fail = (
     cause: Cause.Cause<unknown>,
     supervisor: Supervisor,
     logLive: Effect.Effect<void>,
-    interruptDrain: Effect.Effect<void> = Effect.void,
   ) =>
     Effect.suspend(() => {
       if (phase === "abandoning") return Effect.never;
-      phase = "abandoning";
+      const deadline = performance.now() + exitBudgetMs;
+      seizeExit();
+      // A ledger's interruption/finalizer must not extend the absolute reporting budget.
+      setTimeout(() => process.exit(1), exitBudgetMs);
       return Effect.sync(() => {
         supervisor.refuseStarts();
       }).pipe(
         Effect.catchCause((error) => Effect.logError("could not refuse lake starts", error)),
-        Effect.andThen(interruptDrain),
-        Effect.andThen(abandon(cause, logLive, logging.flush)),
+        Effect.andThen(abandon(cause, logLive, logging, deadline)),
+        logging.exitLogs,
         Effect.onError(() => exitImmediately),
       );
     });
@@ -161,7 +185,7 @@ export function runSupervisor(
         rmSync(socket, { force: true });
       });
       let listener: Listener;
-      const { supervisor, logLive } = yield* make(home, () => listener.inspect(), logging);
+      const { supervisor, logLive } = yield* make(home, () => listener.inspect());
       const listenerFailed = Deferred.makeUnsafe<Cause.Cause<unknown>>();
       listener = yield* Effect.acquireRelease(
         Effect.tryPromise({
@@ -198,7 +222,7 @@ export function runSupervisor(
 
       // Keep the signal handler installed even while orderly socket and lease cleanup runs.
       const signalled = yield* Scope.provide(signalScope)(
-        terminationSignals(supervisor, logging.flush),
+        terminationSignals(supervisor, logging, seizeExit),
       );
       return { home, supervisor, logLive, listenerFailed, signalled, checkLock };
     });
@@ -233,7 +257,11 @@ export function runSupervisor(
         const ready = yield* Effect.sync(() => {
           // A listener can report failure before listen() returns. Check and publish in the same
           // synchronous turn, rather than relying on the watcher to have forwarded the cause.
-          if (Deferred.isDoneUnsafe(listenerFailed) || Deferred.isDoneUnsafe(finished))
+          if (
+            phase !== "binding" ||
+            Deferred.isDoneUnsafe(listenerFailed) ||
+            Deferred.isDoneUnsafe(finished)
+          )
             return false;
           checkLock();
           writeSync(1, '{"ready":true}\n');
@@ -250,8 +278,9 @@ export function runSupervisor(
         );
         yield* Effect.logInfo("supervisor shutdown requested").pipe(
           Effect.annotateLogs(signal === null ? { by: "stop" } : { signal }),
+          logging.exitLogs,
         );
-        yield* supervisor.shutdown;
+        yield* supervisor.shutdown.pipe(logging.exitLogs);
         yield* Scope.close(resources, Exit.void);
       });
 
@@ -261,30 +290,26 @@ export function runSupervisor(
       const draining = yield* Deferred.into(orderly, finished).pipe(
         Effect.forkChild({ startImmediately: true }),
       );
+      interruptOrderly = () => {
+        draining.interruptUnsafe();
+      };
       yield* Deferred.await(finished).pipe(
-        Effect.catchCause((cause) =>
-          fail(
-            cause,
-            supervisor,
-            logLive,
-            Effect.sync(() => {
-              draining.interruptUnsafe();
-            }),
-          ),
-        ),
+        Effect.catchCause((cause) => fail(cause, supervisor, logLive)),
       );
       return 0;
     }).pipe(Effect.catchCause((cause) => fail(cause, supervisor, logLive)));
   });
   return Effect.runPromise(
     program.pipe(
-      Effect.scoped,
-      Effect.provide(logging.layer),
-      Effect.onExit((exit) =>
+      Effect.tap((code) =>
         Effect.promise(() =>
-          flushAtExit(logging.flush, Exit.isSuccess(exit) ? 0 : 1, exitBudgetMs),
+          flushAtExit(logging.flush, exitBudgetMs, () =>
+            process.exit(phase === "abandoning" ? 1 : code),
+          ),
         ),
       ),
+      Effect.scoped,
+      Effect.provide(logging.layer),
     ),
   );
 }
@@ -304,19 +329,27 @@ function instanceLockCheck(path: string, fd: number): () => void {
   };
 }
 
-const terminationSignals = Effect.fnUntraced(function* (supervisor: Supervisor, flush: Flush) {
+const terminationSignals = Effect.fnUntraced(function* (
+  supervisor: Supervisor,
+  logging: ReturnType<typeof stderrLogging>,
+  seizeExit: () => void,
+) {
   const signalled = Deferred.makeUnsafe<NodeJS.Signals>();
   const runSync = Effect.runSyncWith(yield* Effect.context());
   const onSignal = (signal: NodeJS.Signals) => {
     if (Deferred.doneUnsafe(signalled, Effect.succeed(signal))) return;
+    seizeExit();
     try {
       runSync(
         Effect.logError("second termination signal; exiting without orderly shutdown").pipe(
           Effect.annotateLogs({ signal, members: supervisor.describe() }),
+          logging.exitLogs,
         ),
       );
     } finally {
-      void flushAtExit(flush, 1, finalWriteMs).finally(() => process.exit(1));
+      void flushAtExit(logging.flush, finalWriteMs, () => process.exit(1)).finally(() =>
+        process.exit(1),
+      );
     }
   };
   yield* Effect.acquireRelease(

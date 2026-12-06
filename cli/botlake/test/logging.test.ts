@@ -85,3 +85,27 @@ test("the byte budget includes the in-flight line; surviving lines keep their or
   expect(output[2]).toBe("x\n");
   expect(sink.inspect().bufferedBytes).toBe(0);
 });
+
+test("only exit diagnostics can use the FIFO reserve, without jumping the backlog", async () => {
+  const held = Promise.withResolvers<void>();
+  const output: string[] = [];
+  const sink = stderrLogging(
+    async (bytes) => {
+      await held.promise;
+      output.push(bytes.toString());
+    },
+    5,
+    3,
+  );
+  sink.enqueue("full\n");
+  sink.enqueue("x\n");
+  sink.terminal("ok\n");
+  sink.terminal("over\n");
+  expect(sink.inspect()).toMatchObject({ bufferedBytes: 8, droppedLines: 2 });
+  held.resolve();
+  await sink.flush();
+  expect(output).toHaveLength(3);
+  expect(output[0]).toBe("full\n");
+  expect(output[1]).toContain('"droppedLines":2');
+  expect(output[2]).toBe("ok\n");
+});

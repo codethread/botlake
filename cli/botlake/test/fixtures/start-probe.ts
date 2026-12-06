@@ -1,4 +1,4 @@
-import { appendFileSync, closeSync, openSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, openSync, renameSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 
 import * as Cause from "effect/Cause";
@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 
 import { io } from "../../src/adapters/io.ts";
 import { listenUnix } from "../../src/adapters/listener.ts";
+import { stderrLogging } from "../../src/adapters/stderr-logging.ts";
 import { runSupervisor } from "../../src/entrypoints/start.ts";
 
 const home = process.env["BL_HOME"];
@@ -21,6 +22,8 @@ const fatal = Deferred.makeUnsafe<Cause.Cause<unknown>>();
 const stop = Deferred.makeUnsafe<void>();
 const decoder = new TextDecoder();
 let startsRefused = false;
+const releaseShutdown = Deferred.makeUnsafe<void>();
+const heldSecondSignal = mode === "release-during-flush";
 
 process.exitCode = await runSupervisor(
   () =>
@@ -52,10 +55,14 @@ process.exitCode = await runSupervisor(
         shutdown: Effect.suspend(() => {
           record("shutdown");
           if (mode === "defect") throw new Error("defect in shutdown");
+          if (heldSecondSignal) return Deferred.await(releaseShutdown);
           if (mode === "hang") return Effect.uninterruptible(Effect.never);
           return Effect.void;
         }),
-        describe: () => [{ state: "draining" }],
+        describe: () => {
+          if (heldSecondSignal) Deferred.doneUnsafe(releaseShutdown, Effect.void);
+          return [{ state: "draining" }];
+        },
       },
       logLive: Effect.sync(() => {
         if (!startsRefused) throw new Error("lake starts must be refused before reporting");
@@ -75,6 +82,10 @@ process.exitCode = await runSupervisor(
         ),
         Effect.andThen(
           Effect.suspend(() => {
+            if (mode === "wedged-report") {
+              record("wedged report");
+              return Effect.uninterruptible(Effect.never);
+            }
             if (mode === "report-defect") throw new Error("report failed");
             if (mode === "report-hold") {
               record("reporting");
@@ -114,4 +125,11 @@ process.exitCode = await runSupervisor(
       },
     };
   },
+  heldSecondSignal || mode === "wedged-report"
+    ? stderrLogging(async (line) => {
+        if (line.includes("second termination signal")) await Bun.sleep(25);
+        writeSync(2, line);
+        if (mode === "wedged-report") await new Promise<void>(() => {});
+      })
+    : undefined,
 );

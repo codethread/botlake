@@ -522,7 +522,7 @@
     "area": "Second termination signal",
     "case": "lifecycle/second-signal",
     "field": "/exitedAtOnce",
-    "reason": "A second SIGTERM or SIGINT logs every member's state and exits 1 at once; Go ignores it until the orderly shutdown finishes.",
+    "reason": "A second SIGTERM or SIGINT fences further teardown, logs every member's state and exits 1 with at most 100 ms for the final write; Go ignores it until the orderly shutdown finishes.",
     "component": "supervisor",
     "compare": "transition",
     "go": false,

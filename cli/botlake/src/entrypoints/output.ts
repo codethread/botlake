@@ -1,3 +1,5 @@
+import { isatty } from "node:tty";
+
 import * as Result from "effect/Result";
 
 import { decodeObject } from "../domain/wire/decode.ts";
@@ -33,26 +35,27 @@ export function asFailure(error: unknown): Failure {
 }
 
 /** Presents a local CLI or supervisor error. The dispatcher owns the exit code. */
-export function printFailure(error: unknown): void {
+export function printFailure(
+  error: unknown,
+  write: (chunk: string | Uint8Array) => void = (chunk) => process.stderr.write(chunk),
+): void {
   const { raw, fields } = asFailure(error);
   const mode = process.env["BL_ERROR_FORMAT"];
-  const tty = process.stderr.isTTY;
+  const tty = isatty(2);
   if (mode === "json" || fields === undefined) {
-    process.stderr.write(raw);
-    process.stderr.write("\n");
+    write(raw);
+    write("\n");
     return;
   }
 
   const pretty = mode === "pretty" || ((mode === undefined || mode === "") && tty);
   const prefix = fields.code === "" ? "error" : `error [${fields.code}]`;
   const colored = pretty && tty && process.env["NO_COLOR"] === undefined;
-  process.stderr.write(
-    `${colored ? `\u001B[1;31m${prefix}\u001B[0m` : prefix}: ${fields.message}\n`,
-  );
+  write(`${colored ? `\u001B[1;31m${prefix}\u001B[0m` : prefix}: ${fields.message}\n`);
   if (fields.details !== undefined) {
-    if (pretty) process.stderr.write(indentJSON(fields.details, 1));
-    else process.stderr.write(fields.details);
-    process.stderr.write("\n");
+    if (pretty) write(indentJSON(fields.details, 1));
+    else write(fields.details);
+    write("\n");
   }
 }
 

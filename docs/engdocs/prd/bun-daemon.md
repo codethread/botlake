@@ -180,7 +180,7 @@ Any supervisor exit is expensive. Lake membership is in memory, so a restarted s
 | One workspace's custody | Poisoned ledger | Launches there are refused loudly. Existing children are left alone. |
 | Supervisor | Lost the instance lock, listener dead, registry corrupt | Refuse new launches, log every live custody handle with owner, key, PID, PGID and output paths, then exit non-zero without terminating custody trees. The report has a two-second budget; if a ledger cannot be read, log which workspace could not be reported. A Go panic leaves them alive in the same way. |
 
-Orderly teardown of custody happens only on `stop` and on the first termination signal. Shutdown has one idempotent owner: acknowledge, refuse new starts and recovery, drain lakes in parallel while `process.*` stays available, then stop custody, end accepted sockets, unlink the socket and release the lock last. A second signal logs the current state and exits at once.
+Orderly teardown of custody happens only on `stop` and on the first termination signal. Shutdown has one idempotent owner: acknowledge, refuse new starts and recovery, drain lakes in parallel while `process.*` stays available, then stop custody, end accepted sockets, unlink the socket and release the lock last. A second signal fences further teardown, attempts to log the current state and exits 1 without waiting for shutdown.
 
 Fatal reporting closes admission without invoking orderly shutdown. If custody cannot report within two seconds, log the incomplete report and still exit non-zero.
 
@@ -188,7 +188,7 @@ Expected failures are typed errors. Essential fibers are joined or observed, sin
 
 Logs are JSON lines on stderr, never on the stream that carries the ready line. Every lifecycle transition, relay anomaly and custody anomaly carries the member, generation, request ID and invocation ID that apply.
 
-Stderr writes run off the JavaScript thread, one at a time in FIFO order, without changing flags on the inherited descriptor. A failed write or a full 1 MiB queue drops the source line, not the request. After a successful write, one warning reports unreported drops. A stalled reader cannot block serving. Shutdown attempts the last lines, but never waits indefinitely for a reader: fatal reporting and its flush share two seconds (100 ms reserved for the final diagnostic); an orderly exit allows two seconds after teardown and a second signal allows only the final 100 ms. A pipe that never drains cannot receive an orphan report.
+Stderr writes run off the JavaScript thread, one at a time in FIFO order, without changing flags on the inherited descriptor. A failed write or a full 1 MiB queue drops the source line, not the request. Only exit diagnostics can use an additional 1 MiB of headroom in the same FIFO; a saturated ordinary queue cannot consume that reserve. After a successful write, one warning reports unreported drops. A stalled reader cannot block serving. Shutdown attempts the last lines, but never waits indefinitely for a reader: fatal reporting and its flush share two seconds (100 ms reserved for the final diagnostic); an orderly exit allows two seconds after teardown and a second signal allows only the final 100 ms. A pipe that never drains cannot receive an orphan report.
 
 A new read-only operation, `inspect`, with a matching `botlake inspect` command, reports for the running supervisor:
 
@@ -264,7 +264,7 @@ Each is recorded in a machine-readable list that the parity tool uses as its all
 | Unexpected reply while ready | Reported by the next stop | Logged on arrival. An unsolicited `stopped` or `failed` also starts the bounded wait for exit: a runner still alive after it is killed and reaped, and the exit is handled as unintentional | The next stop is unrelated, and a runner that says it stopped is no longer serving |
 | Start during shutdown | Waits on the lifecycle lock, then races supervisor exit; a lake started in this window is abandoned | Refused with `supervisor is stopping` | Nothing may start once teardown begins |
 | Exited member routing | Routable until recovery holds the lifecycle lock | Withdrawn when the exit is observed | Requests do not meet a dead socket |
-| Second termination signal | Ignored until shutdown finishes | Logs member state and exits 1 at once | An operator can always stop a stuck shutdown |
+| Second termination signal | Ignored until shutdown finishes | Fences further teardown, logs member state and exits 1 with at most 100 ms for the final write | An operator can always stop a stuck shutdown |
 
 ## Parity
 

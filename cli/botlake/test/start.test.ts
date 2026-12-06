@@ -200,6 +200,13 @@ test("a blocked report fences new requests and still exits", async () => {
   expect(result.trace).toEqual(["request admitted", "refuse starts", "reporting"]);
 });
 
+test("an uninterruptible fatal census and a stalled logger share one hard exit budget", async () => {
+  const result = await probe("wedged-report", ({ request }) => request("fatal"));
+  expect(result.code).toBe(1);
+  expect(result.socketLeft).toBe(true);
+  expect(result.trace).toEqual(["refuse starts", "wedged report"]);
+});
+
 test("the first termination signal shuts down in order without reporting intentional lock release", async () => {
   const result = await probe("lease-close-hold", ({ signal }) => {
     signal("SIGTERM");
@@ -209,8 +216,8 @@ test("the first termination signal shuts down in order without reporting intenti
   expect(result.socketLeft).toBe(false);
 });
 
-test("a second termination signal reports member state and exits without waiting", async () => {
-  const result = await probe("hang", async ({ signal, waitFor }) => {
+test("a second signal fences even a drain released while its diagnostic is flushing", async () => {
+  const result = await probe("release-during-flush", async ({ signal, waitFor }) => {
     signal("SIGTERM");
     await waitFor("shutdown");
     signal("SIGINT");
