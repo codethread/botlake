@@ -54,8 +54,7 @@
     "component": "supervisor",
     "compare": "transition",
     "go": false,
-    "bun": true,
-    "reserved": true
+    "bun": true
   },
   {
     "area": "Exit after stopped",
@@ -65,8 +64,7 @@
     "component": "supervisor",
     "compare": "transition",
     "go": false,
-    "bun": true,
-    "reserved": true
+    "bun": true
   },
   {
     "area": "Crashed lake logs",
@@ -76,8 +74,7 @@
     "component": "supervisor",
     "compare": "transition",
     "go": false,
-    "bun": true,
-    "reserved": true
+    "bun": true
   },
   {
     "area": "Crashed lake logs",
@@ -87,8 +84,7 @@
     "component": "supervisor",
     "compare": "transition",
     "go": false,
-    "bun": true,
-    "reserved": true
+    "bun": true
   },
   {
     "area": "Unconfirmed install exit",
@@ -109,8 +105,7 @@
     "component": "supervisor",
     "compare": "transition",
     "go": false,
-    "bun": true,
-    "reserved": true
+    "bun": true
   },
   {
     "area": "Install locking",
@@ -120,8 +115,7 @@
     "component": "supervisor",
     "compare": "transition",
     "go": false,
-    "bun": true,
-    "reserved": true
+    "bun": true
   },
   {
     "area": "Redirects from a lake",
@@ -131,8 +125,7 @@
     "component": "supervisor",
     "compare": "transition",
     "go": 1,
-    "bun": 0,
-    "reserved": true
+    "bun": 0
   },
   {
     "area": "Supervisor-fatal exit",
@@ -164,8 +157,7 @@
     "component": "supervisor",
     "compare": "transition",
     "go": false,
-    "bun": true,
-    "reserved": true
+    "bun": true
   },
   {
     "area": "Child stdin",
@@ -175,8 +167,7 @@
     "component": "supervisor",
     "compare": "transition",
     "go": true,
-    "bun": false,
-    "reserved": true
+    "bun": false
   },
   {
     "area": "Child command lookup",
@@ -186,8 +177,7 @@
     "component": "supervisor",
     "compare": "transition",
     "go": false,
-    "bun": true,
-    "reserved": true
+    "bun": true
   },
   {
     "area": "Launch idempotence",
@@ -251,19 +241,18 @@
     "component": "supervisor",
     "compare": "transition",
     "go": true,
-    "bun": false,
-    "reserved": true
+    "bun": false
   },
   {
     "area": "Child environment entries",
     "case": "custody/env-value-with-nul",
-    "field": "/launchFailure/message",
+    "field": "/launch",
     "reason": "The spawn layer reports the NUL byte in its own words; both refuse the launch.",
     "component": "supervisor",
-    "compare": "transition",
+    "compare": "member-transition",
     "go": "exec: environment variable contains NUL",
     "bun": "data provided contains a nul byte",
-    "reserved": true
+    "member": ["result", "launch_failure", "message"]
   },
   {
     "area": "Inspection",
@@ -465,8 +454,7 @@
     "component": "supervisor",
     "compare": "transition",
     "go": true,
-    "bun": false,
-    "reserved": true
+    "bun": false
   },
   {
     "area": "Exit during startup",
@@ -487,8 +475,7 @@
     "component": "supervisor",
     "compare": "transition",
     "go": false,
-    "bun": true,
-    "reserved": true
+    "bun": true
   },
   {
     "area": "Reply while ready",
@@ -498,8 +485,7 @@
     "component": "supervisor",
     "compare": "transition",
     "go": true,
-    "bun": false,
-    "reserved": true
+    "bun": false
   },
   {
     "area": "Invalid stop reply",
@@ -509,14 +495,13 @@
     "component": "supervisor",
     "compare": "transition",
     "go": false,
-    "bun": true,
-    "reserved": true
+    "bun": true
   },
   {
     "area": "Start during shutdown",
     "case": "lifecycle/start-during-shutdown",
     "field": "/lakeStarted",
-    "reason": "A start queued behind an orderly shutdown is refused with `supervisor is stopping`; Go starts a lake that the exiting supervisor then abandons.",
+    "reason": "A start queued behind an orderly shutdown is refused with `supervisor is stopping`. Go has no such admission fence: the queued start races the exiting supervisor after the listener closes.",
     "component": "supervisor",
     "compare": "transition",
     "go": true,
@@ -531,8 +516,7 @@
     "component": "supervisor",
     "compare": "transition",
     "go": true,
-    "bun": false,
-    "reserved": true
+    "bun": false
   },
   {
     "area": "Second termination signal",
@@ -542,8 +526,7 @@
     "component": "supervisor",
     "compare": "transition",
     "go": false,
-    "bun": true,
-    "reserved": true
+    "bun": true
   },
   {
     "area": "Lost instance lock",
@@ -553,8 +536,7 @@
     "component": "supervisor",
     "compare": "transition",
     "go": true,
-    "bun": false,
-    "reserved": true
+    "bun": false
   },
   {
     "area": "Orphan watchdog",
@@ -564,8 +546,7 @@
     "component": "supervisor",
     "compare": "transition",
     "go": true,
-    "bun": false,
-    "reserved": true
+    "bun": false
   },
   {
     "area": "Eval group stop failure",
@@ -586,8 +567,17 @@
     "component": "admin",
     "compare": "transition",
     "go": 0,
-    "bun": 1,
-    "reserved": true
+    "bun": 1
+  },
+  {
+    "area": "Bin plan member names",
+    "case": "cli/bin-plan-member-case",
+    "field": "/stderr",
+    "reason": "Go accepts the case-folded name without a diagnostic; Bun reports the malformed plan as a local CLI error.",
+    "component": "admin",
+    "compare": "transition",
+    "go": "",
+    "bun": "{\"code\":\"cli\",\"details\":null,\"message\":\"malformed bin plan\",\"type\":\"local\"}\n"
   },
   {
     "area": "Bin environment order",
@@ -596,8 +586,7 @@
     "reason": "process.execve takes an object, so integer-like variable names come first; every other name keeps Go's bytewise order.",
     "component": "admin",
     "compare": "transition",
-    "go": "bytewise",
-    "bun": "integer-like names first",
-    "reserved": true
+    "go": "!PARITY_BIN_A=alpha\n02=leading-zero\n10=ten\n2=two\nPARITY_BIN_Z=omega",
+    "bun": "2=two\n10=ten\n!PARITY_BIN_A=alpha\n02=leading-zero\nPARITY_BIN_Z=omega"
   }
 ]

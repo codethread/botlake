@@ -1309,6 +1309,24 @@
     }
   },
   {
+    "case": "bin-plan-member-case",
+    "observation": {
+      "exitCode": 0,
+      "signalCode": null,
+      "stdout": "",
+      "stderr": ""
+    }
+  },
+  {
+    "case": "bin-run-numeric-env",
+    "observation": {
+      "exitCode": 0,
+      "signalCode": null,
+      "stderr": "",
+      "environOrder": "!PARITY_BIN_A=alpha\n02=leading-zero\n10=ten\n2=two\nPARITY_BIN_Z=omega"
+    }
+  },
+  {
     "case": "eval-success",
     "observation": {
       "exitCode": 0,

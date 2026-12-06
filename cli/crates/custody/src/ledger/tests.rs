@@ -39,6 +39,7 @@ struct World {
     panic_on_spawn: bool,
     panic_on_signal: bool,
     fault: Option<String>,
+    after_reap: Option<Box<dyn FnOnce() + Send>>,
 }
 
 #[derive(Clone, Default)]
@@ -184,14 +185,20 @@ impl Platform for Fake {
         }
         world.reaps.push(child.0);
         let c = &mut world.children[child.0];
-        match mem::replace(&mut c.leader, Life::Reaped) {
+        let result = match mem::replace(&mut c.leader, Life::Reaped) {
             Life::Zombie(..) if c.reap_lost => Err(io::Error::from_raw_os_error(libc::ECHILD)),
             Life::Zombie(code, signal) => Ok(Exit {
                 code,
                 signal: signal.map(Into::into),
             }),
             _ => Err(io::Error::from_raw_os_error(libc::ECHILD)),
+        };
+        let after_reap = world.after_reap.take();
+        drop(world);
+        if let Some(after_reap) = after_reap {
+            after_reap();
         }
+        result
     }
 }
 
@@ -823,6 +830,33 @@ fn an_observer_failure_keeps_the_child_cancellable_and_polls_for_its_exit() {
 }
 
 #[test]
+fn cancel_after_unobserved_reap_claim_waits_without_signalling() {
+    let mut h = Harness::new();
+    let handle = h.launch("exit-during-cancel");
+    h.fake.notify(0, Err(io::Error::other("observer failed")));
+    h.settle();
+    let shared = h.custody.shared.clone();
+    let (send, receive) = std::sync::mpsc::channel();
+    // Submit cancel after waitpid consumed the anchor, but before the ledger
+    // receives the reap result. A mistaken signal here has no PID/PGID fence.
+    h.fake.world().after_reap = Some(Box::new(move || {
+        drop(shared.ledger.try_lock().expect("ledger held across reap"));
+        send.send(shared.cancel(OWNER.into(), handle)).unwrap();
+    }));
+    h.fake.exit(0, 23, None);
+    h.advance(UNOBSERVED_POLL);
+    h.settle();
+    let Reply::Later(mut pending) = receive.try_recv().unwrap() else {
+        panic!("cancel must wait for the reap verdict");
+    };
+    let record = resolved(&mut pending).unwrap().unwrap();
+    assert_eq!(record["exit"], json!({ "code": 23, "signal": null }));
+    assert!(record.get("cancellation").is_none());
+    assert!(h.fake.signals().is_empty());
+    assert_eq!(h.fake.reaps(), vec![0]);
+}
+
+#[test]
 fn an_interrupted_cleanup_hands_the_leader_back() {
     // The executor refuses the cleanup and the reply: the unreaped leader
     // returns to the ledger, so the next cancel escalates for real.
@@ -924,16 +958,47 @@ fn detached_handle_reaps_without_cancelling_or_pinning_an_idle_ledger() {
 fn shared_observer_fault_is_visible_and_refuses_new_launches() {
     let mut h = Harness::new();
     h.launch("before");
+    let sibling = Custody::new(
+        h.dir.path().join("sibling"),
+        h.fake.clone(),
+        h.clock.clone(),
+        h.queue.clone(),
+    )
+    .unwrap();
+    let spec = h.spec("/bin/true");
+    let launch_sibling = |key| {
+        let payload = json!({ "owner": OWNER, "key": key, "launch_spec": spec });
+        let Reply::Ready(result) = sibling.call(
+            "process.launch",
+            payload.to_string().as_bytes(),
+            &Env::new(),
+        ) else {
+            panic!("launch must reply at once");
+        };
+        result
+    };
+    launch_sibling("before").unwrap();
     let reason = "custody exit observer panicked";
     h.fake.world().fault = Some(reason.into());
-    assert_eq!(h.custody.fault().as_deref(), Some(reason));
+    for custody in [&h.custody, &sibling] {
+        assert_eq!(custody.fault().as_deref(), Some(reason));
+    }
     assert_eq!(
-        h.launch_spec("after", h.spec("/bin/true"))
-            .unwrap_err()
-            .kind,
+        h.launch_spec("after", spec.clone()).unwrap_err().kind,
         ErrorKind::Faulted
     );
-    h.fake.exit(0, 3, None);
+    assert_eq!(
+        launch_sibling("after").unwrap_err().kind,
+        ErrorKind::Faulted
+    );
+    for id in [0, 1] {
+        h.fake.notify(id, Err(io::Error::other(reason)));
+        h.fake.exit(id, 3, None);
+    }
     h.settle();
-    assert_eq!(h.fake.reaps(), vec![0]);
+    h.advance(UNOBSERVED_POLL);
+    let mut reaps = h.fake.reaps();
+    reaps.sort_unstable();
+    assert_eq!(reaps, vec![0, 1]);
+    assert!(h.fake.signals().is_empty());
 }

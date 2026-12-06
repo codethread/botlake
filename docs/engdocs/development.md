@@ -42,7 +42,7 @@ cargo test --manifest-path cli/Cargo.toml --workspace --locked
 bun run test
 bun scripts/schema.ts workspace
 bun scripts/benchmark.ts 24
-bun scripts/cli-smoke.ts # Fresh lake + read-only snapshot clone of this checkout
+bun scripts/cli-smoke.ts # Fresh lake + snapshot clone of a disposable seeded lake
 bun scripts/work-smoke.ts
 bun scripts/workflow-smoke.ts
 bun scripts/runtime-release-smoke.ts # runtime-release workflow in a disposable lake; reads npm, needs NPM_TOKEN

@@ -133,6 +133,15 @@ export function differences(
   rules: Rules,
 ): string[] {
   const errors: string[] = [];
+  // A named transition is evidence about both implementations, not just permission to
+  // differ. Failing to exercise it (including losing its field) must fail the replay.
+  const outstanding = new Set(
+    rules.filter(
+      (rule) =>
+        rule.case.startsWith(category + "/") &&
+        (rule.compare === "transition" || rule.compare === "member-transition"),
+    ),
+  );
   const order = (records: Tape) => records.map((row) => row.case);
   if (!isDeepStrictEqual(order(oracle), order(candidate)))
     return [
@@ -142,12 +151,15 @@ export function differences(
     const name = `${category}/${left.case}`;
     function compare(field: string, a: Data | typeof ABSENT, b: Data | typeof ABSENT): void {
       if (a === b) return;
-      if (
-        a !== ABSENT &&
-        b !== ABSENT &&
-        rules.some((rule) => rule.case === name && rule.field === field && permitted(rule, a, b))
-      )
-        return;
+      if (a !== ABSENT && b !== ABSENT) {
+        const match = rules.find(
+          (rule) => rule.case === name && rule.field === field && permitted(rule, a, b),
+        );
+        if (match !== undefined) {
+          outstanding.delete(match);
+          return;
+        }
+      }
       if (Array.isArray(a) && Array.isArray(b)) {
         for (let i = 0; i < Math.max(a.length, b.length); i++)
           compare(
@@ -173,5 +185,7 @@ export function differences(
     }
     compare("", left.observation, candidate[index]?.observation ?? ABSENT);
   }
+  for (const rule of outstanding)
+    errors.push(`Expected transition was not observed: ${rule.case}${rule.field}`);
   return errors;
 }

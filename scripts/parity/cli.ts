@@ -1,6 +1,7 @@
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { captureBinEdges } from "./cli-bin.ts";
 import { commands } from "./cli-process.ts";
 import type { Host, Trace } from "./trace.ts";
 
@@ -107,6 +108,7 @@ export async function capture(host: Host, trace: Trace): Promise<void> {
   }
 
   await captureBins(workspace, select, record);
+  await captureBinEdges(host, trace, run);
   await captureEval(workspace, select, record);
   await record("restart-host", ["restart-host"]);
   await record("lake-status-after-host-restart", ["lake", "status", ...select]);

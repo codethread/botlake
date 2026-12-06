@@ -1,154 +1,29 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdir, symlink, writeFile } from "node:fs/promises";
-import { createConnection } from "node:net";
+import { mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { z } from "zod";
 
+import { captureEdge } from "./lifecycle-edge.ts";
+import {
+  call,
+  controls,
+  createLake,
+  events,
+  invoke,
+  isOk,
+  open,
+  posts,
+  release,
+  start,
+  timeout,
+  until,
+  utf8,
+  type Reply,
+} from "./lifecycle-fixture.ts";
+import { capture as captureShutdown } from "./lifecycle-shutdown.ts";
+import { captureStops } from "./lifecycle-stop.ts";
 import type { Host, Trace } from "./trace.ts";
-
-const runnerEvent = z.discriminatedUnion("kind", [
-  z.looseObject({ kind: z.enum(["activate", "drain"]), generation: z.string() }),
-  z.strictObject({
-    kind: z.literal("post"),
-    op: z.string(),
-    method: z.string(),
-    path: z.string(),
-    body: z.string(),
-  }),
-]);
-type RunnerEvent = z.infer<typeof runnerEvent>;
-
-type Reply = { frames: string[]; close: "eof" };
-
-const timeout = 8000;
-const utf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-
-async function until<T>(
-  label: string,
-  read: () => T | null | undefined | Promise<T | null | undefined>,
-): Promise<T> {
-  const deadline = performance.now() + timeout;
-  do {
-    const value = await read();
-    if (value !== undefined && value !== null) return value;
-    await Bun.sleep(5);
-  } while (performance.now() < deadline);
-  throw new Error(`Timed out waiting for ${label}`);
-}
-
-function open(
-  home: string,
-  operation: string,
-  request_id: string,
-  workspace?: string,
-  payload?: string,
-) {
-  const envelope = JSON.stringify({ protocol_version: 1, request_id, operation, workspace });
-  const bytes = payload === undefined ? envelope : `${envelope.slice(0, -1)},"payload":${payload}}`;
-  const socket = createConnection({ path: join(home, "botlake.sock") });
-  const done = Promise.withResolvers<Reply>();
-  // An overlapping request may finish or fail before its scheduler awaits the reply.
-  void done.promise.catch(() => {});
-  const chunks: Buffer[] = [];
-  let lineCount = 0;
-  let ended = false;
-  let failure: Error | undefined;
-  const raw = () => utf8.decode(Buffer.concat(chunks));
-  socket.setTimeout(timeout, () => {
-    socket.destroy(new Error(`${request_id} socket timed out`));
-  });
-  socket.on("connect", () => {
-    socket.write(`${bytes}\n`);
-  });
-  socket.on("data", (chunk: Buffer) => {
-    chunks.push(chunk);
-    for (const byte of chunk) if (byte === 10) lineCount++;
-  });
-  socket.on("error", (error) => {
-    failure = error;
-    done.reject(error);
-  });
-  socket.on("end", () => {
-    ended = true;
-    try {
-      done.resolve({ frames: raw().match(/[^\n]*\n|[^\n]+$/gu) ?? [], close: "eof" });
-    } catch (error) {
-      done.reject(error);
-    } finally {
-      socket.destroy();
-    }
-  });
-  return {
-    reply: done.promise,
-    waitForLines: (count: number) =>
-      until(`${count} frames from ${request_id}`, () => {
-        if (failure !== undefined) throw failure;
-        if (lineCount >= count) return true;
-        if (ended) throw new Error(`${request_id} reached EOF with only: ${raw()}`);
-        return null;
-      }),
-  };
-}
-
-function call(home: string, operation: string, workspace?: string): Promise<Reply> {
-  const options =
-    operation === "lake-start" || operation === "lake-stop" || operation === "lake-restart"
-      ? '{"env":{}}'
-      : undefined;
-  return open(home, operation, operation, workspace, options).reply;
-}
-
-function invoke(host: Host, workspace: string, name: string) {
-  return open(host.home, "invoke", name, workspace, JSON.stringify({ name }));
-}
-
-function isOk(reply: Reply): boolean {
-  assert.equal(reply.frames.length, 1);
-  const frame = reply.frames[0];
-  assert.ok(frame !== undefined);
-  return z.object({ ok: z.boolean() }).parse(JSON.parse(frame)).ok;
-}
-
-async function start(home: string, workspace: string): Promise<Reply> {
-  const reply = await call(home, "lake-start", workspace);
-  assert.ok(isOk(reply), `Could not start ${workspace}: ${JSON.stringify(reply)}`);
-  return reply;
-}
-
-async function createLake(
-  host: Host,
-  folder: string,
-  { name = folder, wireVersion = 1, failCleanup = false } = {},
-): Promise<string> {
-  const path = join(host.dir, folder);
-  const runtime = join(path, ".botlake/node_modules/@botlake/core/src/runtime");
-  await mkdir(runtime, { recursive: true });
-  await copyFile(join(import.meta.dir, "lifecycle-runner.ts"), join(runtime, "runner.ts"));
-  await writeFile(join(path, "scenario.json"), JSON.stringify({ name, wireVersion, failCleanup }));
-  return path;
-}
-
-async function events(path: string): Promise<RunnerEvent[]> {
-  const file = Bun.file(join(path, "events.jsonl"));
-  if (!(await file.exists())) return [];
-  return (await file.text())
-    .trimEnd()
-    .split("\n")
-    .map((line) => runnerEvent.parse(JSON.parse(line)));
-}
-
-function posts(journal: RunnerEvent[]) {
-  return journal.filter((event) => event.kind === "post");
-}
-
-function controls(journal: RunnerEvent[]) {
-  return journal.filter((event) => event.kind !== "post");
-}
-
-function release(path: string) {
-  return writeFile(join(path, "release"), "release\n");
-}
 
 const relayCases = [
   "unary-result",
@@ -387,4 +262,7 @@ export async function capture(host: Host, trace: Trace): Promise<void> {
   await crash(host, trace);
   await rejectedStarts(host, trace);
   await cleanupFailure(host, trace);
+  await captureStops(host, trace);
+  await captureShutdown(host, trace);
+  await captureEdge(host, trace);
 }

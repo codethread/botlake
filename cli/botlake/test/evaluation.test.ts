@@ -85,7 +85,7 @@ test("a failed wait for an interrupted job's leader is reported, not taken as a 
   interrupt.resolve(performance.now());
   await settle();
   expect(job?.cancelled).toBe(true);
-  job?.fail("owned job reap failed");
+  job?.failWait("owned job reap failed");
   const ended = await ending;
   expect(ended.kind === "stop-failed" && [ended.reason, ended.error.message]).toEqual([
     "interrupt",
@@ -99,7 +99,7 @@ test("a failed stop after the deadline reports the deadline as its reason", asyn
   const { job, ending } = await start(deadlineAt, interrupt.promise);
   interrupt.resolve(deadlineAt);
   await settle();
-  job?.fail("owned job reap failed");
+  job?.failWait("owned job reap failed");
   const ended = await ending;
   expect(ended.kind === "stop-failed" && ended.reason).toBe("deadline");
 });

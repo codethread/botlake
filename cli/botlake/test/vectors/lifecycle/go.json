@@ -473,5 +473,100 @@
         "close": "eof"
       }
     }
+  },
+  {
+    "case": "relay-result-inside-stream",
+    "observation": {
+      "open": "{\"protocol_version\":1,\"request_id\":\"relay-result-inside-stream\",\"stream\":true}\n",
+      "close": "eof",
+      "terminalAfterOpener": true
+    }
+  },
+  {
+    "case": "invalid-stop-message",
+    "observation": {
+      "killedAndReaped": false
+    }
+  },
+  {
+    "case": "stop-reply-read-error",
+    "observation": {
+      "killedAndReaped": false
+    }
+  },
+  {
+    "case": "reply-while-ready",
+    "observation": {
+      "reportedAtNextStop": true
+    }
+  },
+  {
+    "case": "request-during-recovery",
+    "observation": {
+      "routedToExitedMember": true
+    }
+  },
+  {
+    "case": "lock-replaced",
+    "observation": {
+      "remainedReady": true
+    }
+  },
+  {
+    "case": "orphan-watchdog-set",
+    "observation": {
+      "started": true
+    }
+  },
+  {
+    "case": "second-signal",
+    "observation": {
+      "exitedAtOnce": false
+    }
+  },
+  {
+    "case": "disconnected-quiet-upstream",
+    "observation": {
+      "frames": [
+        "{\"protocol_version\":1,\"request_id\":\"disconnected-quiet-upstream\",\"stream\":true}\n"
+      ],
+      "close": "caller",
+      "abortedBeforeNextFrame": false
+    }
+  },
+  {
+    "case": "hung-after-stopped",
+    "observation": {
+      "reapedWithinBudget": false
+    }
+  },
+  {
+    "case": "unintentional-exit",
+    "observation": {
+      "runtimeLogRetained": false,
+      "exitLogged": false
+    }
+  },
+  {
+    "case": "verbose-install",
+    "observation": {
+      "diagnosticsElided": false
+    }
+  },
+  {
+    "case": "unrelated-lake-during-install",
+    "observation": {
+      "recoveredBeforeInstallCompleted": false
+    }
+  },
+  {
+    "case": "redirect",
+    "observation": {
+      "frames": [
+        "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"response ended; request delivery uncertain and was not replayed: lake rejected invocation: fixture redirect\",\"type\":\"error\"}}\n"
+      ],
+      "close": "eof",
+      "followupRequests": 1
+    }
   }
 ]

@@ -1,4 +1,5 @@
-import { chmod, lstat, realpath } from "node:fs/promises";
+import assert from "node:assert/strict";
+import { chmod, lstat, mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 
 import { z } from "zod";
@@ -11,6 +12,8 @@ const record = z.object({
   handle: z.string(),
   phase: z.enum(["starting", "running", "terminal"]),
   output: z.object({ stdout_ref: z.string(), stderr_ref: z.string() }),
+  exit: z.object({ code: z.number(), signal: z.nullable(z.string()) }).optional(),
+  launch_failure: z.object({ message: z.string() }).optional(),
 });
 const recordFrame = z.object({ ok: z.literal(true), result: record });
 const rejectedLaunch = z.object({
@@ -105,6 +108,42 @@ printf 'ready\n'
 wait "$sleeper" 2>/dev/null`,
 ];
 
+// Do the positioned read before consuming stdin; a pipe fails with ESPIPE. The
+// exact bytes and EOF must be identical regardless of the backing descriptor.
+const inspectStdin = [
+  process.execPath,
+  "-e",
+  `import assert from 'node:assert/strict';
+import {fstatSync, readFileSync, readSync, statSync, writeSync} from 'node:fs';
+const fd = fstatSync(0);
+const isPipe = fd.isFIFO();
+let seekable;
+const input = process.argv[1];
+if (input === 'nonempty-stdin') {
+  const byte = Buffer.alloc(1);
+  try {
+    assert.equal(readSync(0, byte, 0, 1, 1), 1);
+    assert.equal(byte.toString(), 'e');
+    assert.equal(fd.isFile(), true);
+    assert.equal(fd.nlink, 0);
+    // Write back the byte just read, so even an accidentally writable fd
+    // leaves the input unchanged. Positioned IO also preserves its offset.
+    assert.throws(() => writeSync(0, byte, 0, 1, 1), { code: 'EBADF' });
+    seekable = true;
+  } catch (error) {
+    if (error.code !== 'ESPIPE') throw error;
+    assert.equal(isPipe, true);
+    seekable = false;
+  }
+} else if (!isPipe) {
+  assert.equal(fd.isCharacterDevice(), true);
+  assert.equal(fd.rdev, statSync('/dev/null').rdev);
+}
+const bytes = readFileSync(0).toString('base64');
+assert.equal(readSync(0, Buffer.alloc(1), 0, 1, null), 0);
+console.log(JSON.stringify({ seekable, isPipe, bytes }));`,
+];
+
 export async function capture(host: Host, trace: Trace): Promise<void> {
   function recordCase(name: string, fields: Record<string, unknown>) {
     const { output: bytes, ...metadata } = fields;
@@ -130,8 +169,8 @@ export async function capture(host: Host, trace: Trace): Promise<void> {
     return fact;
   }
   const owner = "parity-owner";
-  const launch = (key: string, argv: string[], env?: Record<string, string>) =>
-    wire("process.launch", { owner, key, launch_spec: { argv, cwd: workspace, env } });
+  const launch = (key: string, argv: string[], env?: Record<string, string>, stdin?: string) =>
+    wire("process.launch", { owner, key, launch_spec: { argv, cwd: workspace, env, stdin } });
   const get = (handle: string) => wire("process.get", { handle });
   const cancel = (handle: string, selectedOwner = owner) =>
     wire("process.cancel", { owner: selectedOwner, handle });
@@ -285,6 +324,92 @@ exit 143`,
     getAfterAck: await get(handle),
     relaunch: await launch("acknowledge", waitsForRelease),
   });
+
+  async function completedLaunch(
+    key: string,
+    argv: string[],
+    env?: Record<string, string>,
+    stdin?: string,
+  ) {
+    const started = await launch(key, argv, env, stdin);
+    const fact = await launched(started);
+    const finished = await waitForPhase(fact.handle, "terminal");
+    return { started, terminal: finished, fact: readFact(finished), bytes: await output(fact) };
+  }
+
+  for (const [key, stdin] of [
+    ["nonempty-stdin", "seekable\nwith UTF-8: β and NUL: \0\n"],
+    ["explicit-empty-stdin", ""],
+  ] as const) {
+    const {
+      started,
+      terminal: finished,
+      fact,
+      bytes,
+    } = await completedLaunch(key, [...inspectStdin, key], undefined, stdin);
+    assert.deepEqual(fact.exit, { code: 0, signal: null }, bytes.stderr);
+    const probe = z
+      .strictObject({ seekable: z.boolean().optional(), isPipe: z.boolean(), bytes: z.string() })
+      .parse(JSON.parse(bytes.stdout));
+    assert.equal(probe.bytes, Buffer.from(stdin).toString("base64"));
+    recordCase(key, {
+      launch: started,
+      terminal: finished,
+      ...(stdin === ""
+        ? { isPipe: probe.isPipe }
+        : { seekable: z.boolean().parse(probe.seekable) }),
+      stdinBase64: probe.bytes,
+      stderr: bytes.stderr,
+    });
+  }
+
+  const command = "botlake-custody-parity-path-probe";
+  const overlay = join(workspace, "path-overlay");
+  await mkdir(overlay);
+  for (const [directory, verdict] of [
+    [join(host.dir, "bin"), "supervisor"],
+    [overlay, "child"],
+  ] as const) {
+    const file = join(directory, command);
+    await Bun.write(file, `#!/bin/sh\nprintf '%s\\n' '${verdict}'\n`);
+    await chmod(file, 0o700);
+  }
+  const path = await completedLaunch("overlaid-path", [command], { PATH: overlay });
+  assert.deepEqual(path.fact.exit, { code: 0, signal: null }, path.bytes.stderr);
+  const resolved = z.enum(["supervisor\n", "child\n"]).parse(path.bytes.stdout);
+  recordCase("overlaid-path", {
+    launch: path.started,
+    terminal: path.terminal,
+    usesChildPath: resolved === "child\n",
+    stderr: path.bytes.stderr,
+  });
+
+  const equals = await completedLaunch(
+    "env-name-with-equals",
+    [
+      process.execPath,
+      "-e",
+      `if (process.env.BOTLAKE_CUSTODY_PROBE !== 'suffix=value') process.exit(29)`,
+    ],
+    { "BOTLAKE_CUSTODY_PROBE=suffix": "value" },
+  );
+  if (equals.fact.launch_failure !== undefined) {
+    assert.equal(equals.fact.launch_failure.message, "invalid spawn environment key");
+    assert.equal(equals.started, equals.terminal);
+  } else {
+    assert.deepEqual(equals.fact.exit, { code: 0, signal: null }, equals.bytes.stderr);
+  }
+  recordCase("env-name-with-equals", {
+    launched: equals.fact.exit !== undefined,
+    output: equals.bytes,
+  });
+
+  const nul = await completedLaunch("env-value-with-nul", ["/bin/true"], {
+    BOTLAKE_CUSTODY_PROBE: "with\0nul",
+  });
+  assert.notEqual(nul.fact.launch_failure, undefined, nul.terminal);
+  assert.equal(nul.started, nul.terminal);
+  recordCase("env-value-with-nul", { launch: nul.started, output: nul.bytes });
 
   const shutdownPidPath = join(host.dir, "shutdown.pid");
   const shutdown = await running("shutdown", [...stopsOnTerm, "sh", shutdownPidPath]);

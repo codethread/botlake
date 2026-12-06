@@ -115,10 +115,59 @@
     }
   },
   {
+    "case": "nonempty-stdin",
+    "observation": {
+      "launch": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-10\",\"owner\":\"parity-owner\",\"key\":\"nonempty-stdin\",\"phase\":\"starting\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-10/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-10/stderr.log\"}}}\n",
+      "terminal": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-10\",\"owner\":\"parity-owner\",\"key\":\"nonempty-stdin\",\"phase\":\"terminal\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-10/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-10/stderr.log\"},\"exit\":{\"code\":0,\"signal\":null}}}\n",
+      "seekable": false,
+      "stdinBase64": "c2Vla2FibGUKd2l0aCBVVEYtODogzrIgYW5kIE5VTDogAAo=",
+      "stderr": ""
+    }
+  },
+  {
+    "case": "explicit-empty-stdin",
+    "observation": {
+      "launch": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-11\",\"owner\":\"parity-owner\",\"key\":\"explicit-empty-stdin\",\"phase\":\"starting\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-11/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-11/stderr.log\"}}}\n",
+      "terminal": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-11\",\"owner\":\"parity-owner\",\"key\":\"explicit-empty-stdin\",\"phase\":\"terminal\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-11/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-11/stderr.log\"},\"exit\":{\"code\":0,\"signal\":null}}}\n",
+      "isPipe": true,
+      "stdinBase64": "",
+      "stderr": ""
+    }
+  },
+  {
+    "case": "overlaid-path",
+    "observation": {
+      "launch": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-12\",\"owner\":\"parity-owner\",\"key\":\"overlaid-path\",\"phase\":\"starting\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-12/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-12/stderr.log\"}}}\n",
+      "terminal": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-12\",\"owner\":\"parity-owner\",\"key\":\"overlaid-path\",\"phase\":\"terminal\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-12/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-12/stderr.log\"},\"exit\":{\"code\":0,\"signal\":null}}}\n",
+      "usesChildPath": false,
+      "stderr": ""
+    }
+  },
+  {
+    "case": "env-name-with-equals",
+    "observation": {
+      "launched": true,
+      "output": {
+        "stdout": "",
+        "stderr": ""
+      }
+    }
+  },
+  {
+    "case": "env-value-with-nul",
+    "observation": {
+      "launch": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-13\",\"owner\":\"parity-owner\",\"key\":\"env-value-with-nul\",\"phase\":\"terminal\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-13/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-13/stderr.log\"},\"launch_failure\":{\"message\":\"exec: environment variable contains NUL\"}}}\n",
+      "output": {
+        "stdout": "",
+        "stderr": ""
+      }
+    }
+  },
+  {
     "case": "shutdown",
     "observation": {
-      "launch": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-10\",\"owner\":\"parity-owner\",\"key\":\"shutdown\",\"phase\":\"starting\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-10/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-10/stderr.log\"}}}\n",
-      "before": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-10\",\"owner\":\"parity-owner\",\"key\":\"shutdown\",\"phase\":\"running\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-10/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-10/stderr.log\"}}}\n",
+      "launch": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-14\",\"owner\":\"parity-owner\",\"key\":\"shutdown\",\"phase\":\"starting\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-14/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-14/stderr.log\"}}}\n",
+      "before": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-14\",\"owner\":\"parity-owner\",\"key\":\"shutdown\",\"phase\":\"running\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-14/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-14/stderr.log\"}}}\n",
       "child": {
         "pid": 2,
         "before": "present",

@@ -46,7 +46,7 @@ impl Observer {
         let worker_state = Arc::clone(&state);
         let worker = thread::Builder::new()
             .name("custody-exit".into())
-            .spawn(move || run(queue, worker_state))?;
+            .spawn(move || run(queue, worker_state, observe))?;
         Ok(Self {
             state,
             worker: Some(worker),
@@ -153,7 +153,11 @@ enum Event {
     Retry,
 }
 
-fn run(queue: Arc<native::Queue>, state: Arc<Mutex<State>>) {
+fn run(
+    queue: Arc<native::Queue>,
+    state: Arc<Mutex<State>>,
+    observe: impl FnOnce(&native::Queue, &Mutex<State>) -> io::Result<()>,
+) {
     let result = catch_unwind(AssertUnwindSafe(|| observe(&queue, &state)))
         .unwrap_or_else(|_| Err(io::Error::other("custody exit observer panicked")));
     let error = result.err().unwrap_or_else(|| {
@@ -249,6 +253,52 @@ fn retry_interrupted<T>(mut call: impl FnMut() -> io::Result<T>) -> io::Result<T
             Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
             result => return result,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn worker_panic_marks_observer_failed_and_notifies_every_watch() {
+        let queue = Arc::new(native::Queue::new().unwrap());
+        let (send, receive) = mpsc::channel();
+        let children = [101, 102]
+            .into_iter()
+            .map(|pid| {
+                #[cfg(target_os = "macos")]
+                let watch = native::Watch::Kqueue;
+                #[cfg(target_os = "linux")]
+                let watch = std::fs::File::open("/dev/null").unwrap().into();
+                let send = send.clone();
+                let notify: ExitNotice = Box::new(move |result| {
+                    send.send((pid, result.unwrap_err().to_string())).unwrap();
+                });
+                (pid, (notify, watch))
+            })
+            .collect();
+        let state = Arc::new(Mutex::new(State::Running(Running {
+            queue: queue.clone(),
+            children,
+            #[cfg(target_os = "macos")]
+            recheck: Vec::new(),
+        })));
+        run(queue, state.clone(), |_, state| {
+            let _guard = state.lock().unwrap();
+            panic!("injected observer panic with state locked");
+        });
+        let mut received: Vec<_> = receive.try_iter().collect();
+        received.sort_unstable();
+        assert_eq!(
+            received,
+            [101, 102].map(|pid| (pid, String::from("custody exit observer panicked")))
+        );
+        let State::Failed(error) = &*state.lock().unwrap() else {
+            panic!("worker panic must become a terminal observer fault");
+        };
+        assert_eq!(error.to_string(), "custody exit observer panicked");
     }
 }
 
