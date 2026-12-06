@@ -37,7 +37,7 @@ pub fn resolve(cwd: &str, workspace: &str, worktree: &str, common: &str) -> Resu
     };
 
     if workspace.is_empty() || worktree.is_empty() || common.is_empty() {
-        let (root, git_common) = match git::git_context(&cwd) {
+        let (root, git_common) = match git::git_context(&cwd, paths::canonical) {
             Ok(found) => found,
             // Explicit workspaces do not depend on Git discovery succeeding.
             Err(_) if !workspace.is_empty() => return Ok(context),
@@ -69,6 +69,6 @@ pub fn default_workspace(cwd: &str, workspace: &str) -> Result<String> {
     } else {
         PathBuf::from(cwd)
     };
-    let (_, common) = git::git_context(&cwd)?;
+    let (_, common) = git::git_context(&cwd, paths::admin_canonical)?;
     git::workspace_from_common(&common)
 }

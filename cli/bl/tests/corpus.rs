@@ -39,6 +39,13 @@ fn dry_run_bytes_match_baseline() {
     for case in corpus.cases {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
+        assert!(
+            !root
+                .ancestors()
+                .any(|dir| dir.join(".git").symlink_metadata().is_ok()),
+            "context corpus requires TMPDIR outside a Git worktree: {}",
+            root.display()
+        );
         let expand = |s: &str| s.replace("$ROOT", root.to_str().unwrap());
         for entry in case.setup {
             match entry {

@@ -30,30 +30,48 @@ export async function buildCli(destination: string, profile: "dev" | "release" =
     join(root, "cli"),
     profile === "dev" ? { ...process.env, GOPROXY: "off" } : process.env,
   );
-  const messages = await run(
-    [
-      "cargo",
-      "build",
-      "--locked",
-      "--workspace",
-      "--message-format=json-render-diagnostics",
-      profile === "release" ? "--release" : "--quiet",
-    ],
-    join(root, "cli"),
-  );
-  const { bl, addon } = artifacts(messages);
+  const { bl, addon } = await buildRust([profile === "release" ? "--release" : "--quiet"]);
   await run(["install", "-m", "755", bl, join(output, "bl")], root);
-  // A private module search path lets concurrent builds embed their own Cargo artifact.
+  await buildBunSupervisor(output, addon);
+}
+
+export async function buildRust(flags: string[]) {
+  return artifacts(
+    await run(
+      [
+        "cargo",
+        "build",
+        "--workspace",
+        "--locked",
+        "--message-format=json-render-diagnostics",
+        ...flags,
+      ],
+      join(root, "cli"),
+    ),
+  );
+}
+
+/** Embed the specified build's addon, without publishing it to a shared source or modules directory. */
+export async function compileNativeBun(
+  entry: string,
+  output: string,
+  addon: string,
+  flags: string[] = [],
+) {
   const stage = await mkdtemp(join(tmpdir(), "botlake-addon-"));
   try {
     await copyFile(addon, join(stage, "botlake-native.node"));
-    await buildBunSupervisor(output, stage);
+    await run(
+      ["bun", "build", ...bunCompileFlags, ...flags, "--outfile", output, entry],
+      join(root, "cli/botlake"),
+      { ...process.env, NODE_PATH: stage },
+    );
   } finally {
     await rm(stage, { recursive: true, force: true });
   }
 }
 
-async function buildBunSupervisor(output: string, stage: string): Promise<void> {
+async function buildBunSupervisor(output: string, addon: string): Promise<void> {
   const cwd = join(root, "cli/botlake");
   if (!existsSync(join(cwd, "node_modules")))
     throw new Error(`${cwd} has no dependencies; run bun install --frozen-lockfile there`);
@@ -66,20 +84,10 @@ async function buildBunSupervisor(output: string, stage: string): Promise<void> 
     typeof version.cli_build_id !== "string"
   )
     throw new Error("Go botlake --version did not report a cli_build_id");
-  await run(
-    [
-      "bun",
-      "build",
-      ...bunCompileFlags,
-      "--define",
-      `BOTLAKE_BUILD_ID=${JSON.stringify(version.cli_build_id)}`,
-      "--outfile",
-      join(output, "botlake-bun"),
-      "src/entrypoints/main.ts",
-    ],
-    cwd,
-    { ...process.env, NODE_PATH: stage },
-  );
+  await compileNativeBun("src/entrypoints/main.ts", join(output, "botlake-bun"), addon, [
+    "--define",
+    `BOTLAKE_BUILD_ID=${JSON.stringify(version.cli_build_id)}`,
+  ]);
 }
 
 function record(value: unknown): value is Record<string, unknown> {

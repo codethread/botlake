@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 
-use crate::paths::{canonical, clean};
+use crate::paths::clean;
 
 /// Linked worktrees share the main checkout's lake, so the workspace is the
 /// parent of the common `.git` directory.
@@ -24,7 +24,10 @@ pub(crate) fn workspace_from_common(common: &Path) -> Result<String> {
 }
 
 /// Returns the worktree root and the common Git directory for `cwd`.
-pub(crate) fn git_context(cwd: &Path) -> Result<(PathBuf, PathBuf)> {
+pub(crate) fn git_context(
+    cwd: &Path,
+    canonical: fn(&Path) -> Result<PathBuf>,
+) -> Result<(PathBuf, PathBuf)> {
     let mut root = canonical(cwd)?;
     let marker = loop {
         if root.file_name() == Some(OsStr::new(".git")) {
