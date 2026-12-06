@@ -37,7 +37,8 @@ mod spec;
 
 pub use clock::{Clock, SystemClock};
 pub use record::{
-    ActiveProcess, CancellationResult, ExitResult, LaunchFailure, OutputRefs, Phase, Record, Stop,
+    ActiveProcess, CancellationResult, ExitResult, LaunchFailure, LiveHandle, OutputRefs, Phase,
+    Record, Stop,
 };
 pub use spec::LaunchSpec;
 
@@ -255,6 +256,30 @@ where
         active
     }
 
+    /// Fatal exit: fence launches and report nonterminal handles, without signalling any tree.
+    /// Launch holds this same lock from admission through spawn and row publication, including
+    /// launches already submitted to the native executor when the supervisor began reporting.
+    pub fn seal_and_list_live(&self) -> Vec<LiveHandle> {
+        let mut ledger = self.shared.ledger();
+        ledger.closed = true;
+        let mut live: Vec<_> = ledger
+            .rows
+            .values()
+            .filter(|row| row.record.phase != Phase::Terminal)
+            .map(|row| LiveHandle {
+                handle: row.record.handle.clone(),
+                owner: row.record.owner.clone(),
+                key: row.record.key.clone(),
+                pid: row.leader_pid,
+                pgid: row.leader_pid,
+                stdout_path: row.record.output.stdout_ref.clone(),
+                stderr_path: row.record.output.stderr_ref.clone(),
+            })
+            .collect();
+        live.sort_by(|a, b| a.handle.cmp(&b.handle));
+        live
+    }
+
     /// Why this instance refuses launches, if it does.
     pub fn fault(&self) -> Option<String> {
         self.shared.fault()
@@ -290,6 +315,8 @@ struct Row<A> {
     record: Record,
     spec: LaunchSpec,
     leader: Leader<A>,
+    /// Diagnostic ID retained even when cleanup or reaping owns the anchor.
+    leader_pid: Option<libc::pid_t>,
     /// The observer's verdict: exit seen (still unreaped) or observation failed.
     notice: Option<io::Result<()>>,
     cancel: Option<Cancel>,
@@ -665,11 +692,12 @@ where
         });
         let mut done = Event::new();
         let fds = [(stdout.as_fd(), 1), (stderr.as_fd(), 2)];
-        let (leader, reply) = match self.platform.spawn(&spawn, &fds, notify) {
+        let (leader, leader_pid, reply) = match self.platform.spawn(&spawn, &fds, notify) {
             Ok(anchor) => {
+                let pid = self.platform.leader_pid(&anchor);
                 let reply = record.clone();
                 record.phase = Phase::Running;
-                (Leader::Held(anchor), reply)
+                (Leader::Held(anchor), Some(pid), reply)
             }
             Err(e) => {
                 record.phase = Phase::Terminal;
@@ -677,7 +705,7 @@ where
                     message: e.to_string(),
                 });
                 done.fire(Vec::new());
-                (Leader::Released, record.clone())
+                (Leader::Released, None, record.clone())
             }
         };
         ledger.rows.insert(
@@ -686,6 +714,7 @@ where
                 record,
                 spec,
                 leader,
+                leader_pid,
                 notice: None,
                 cancel: None,
                 anomalies: Vec::new(),

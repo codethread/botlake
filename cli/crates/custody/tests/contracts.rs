@@ -471,6 +471,10 @@ impl Platform for CheckedKill {
         )
     }
 
+    fn leader_pid(&self, anchor: &Anchor) -> libc::pid_t {
+        self.native.leader_pid(anchor)
+    }
+
     fn signal(&self, anchor: &Anchor, sig: i32) -> io::Result<()> {
         assert_eq!(sig, libc::SIGKILL);
         assert_eq!(

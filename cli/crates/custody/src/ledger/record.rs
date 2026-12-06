@@ -1,4 +1,4 @@
-//! The public custody projection, field for field with Go's `process.Record`.
+//! Public custody records and read-only inspection projections.
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -79,4 +79,17 @@ pub struct ActiveProcess {
     pub handle: String,
     pub owner: String,
     pub key: String,
+}
+
+/// A nonterminal record for supervisor diagnostics. The spawn-time IDs are
+/// not proof of liveness or authority to signal a group.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveHandle {
+    pub handle: String,
+    pub owner: String,
+    pub key: String,
+    pub pid: Option<libc::pid_t>,
+    pub pgid: Option<libc::pid_t>,
+    pub stdout_path: String,
+    pub stderr_path: String,
 }

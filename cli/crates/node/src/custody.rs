@@ -38,6 +38,17 @@ pub struct ActiveProcess {
     pub key: String,
 }
 
+#[napi(object, use_nullable = true)]
+pub struct LiveHandle {
+    pub handle: String,
+    pub owner: String,
+    pub key: String,
+    pub pid: Option<i32>,
+    pub pgid: Option<i32>,
+    pub stdout_path: String,
+    pub stderr_path: String,
+}
+
 #[napi]
 impl CustodyInstance {
     #[napi(catch_unwind)]
@@ -74,6 +85,26 @@ impl CustodyInstance {
                     handle: p.handle,
                     owner: p.owner,
                     key: p.key,
+                })
+                .collect())
+        })
+    }
+
+    #[napi(catch_unwind)]
+    pub fn seal_and_list_live<'e>(&self, env: &'e Env) -> Result<PromiseRaw<'e, Vec<LiveHandle>>> {
+        let ledger = self.ledger.clone();
+        bridge::promise(env, async move {
+            Ok(ledger
+                .seal_and_list_live()
+                .into_iter()
+                .map(|p| LiveHandle {
+                    handle: p.handle,
+                    owner: p.owner,
+                    key: p.key,
+                    pid: p.pid,
+                    pgid: p.pgid,
+                    stdout_path: p.stdout_path,
+                    stderr_path: p.stderr_path,
                 })
                 .collect())
         })

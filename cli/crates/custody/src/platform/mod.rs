@@ -43,6 +43,8 @@ pub trait Platform {
         fds: &[(BorrowedFd<'_>, RawFd)],
         notify: ExitNotice,
     ) -> io::Result<Self::Anchor>;
+    /// Spawn-time PID and original process-group ID: every spawn leads its own group.
+    fn leader_pid(&self, child: &Self::Anchor) -> libc::pid_t;
     fn signal(&self, child: &Self::Anchor, signal: i32) -> io::Result<()>;
     /// Exclude only the anchor itself if it is a zombie; descendant zombies count.
     fn members(&self, child: &Self::Anchor) -> io::Result<usize>;
@@ -166,6 +168,10 @@ impl Platform for Native {
             observed,
             lost,
         })
+    }
+
+    fn leader_pid(&self, child: &Anchor) -> libc::pid_t {
+        child.pid()
     }
 
     fn signal(&self, child: &Anchor, signal: i32) -> io::Result<()> {

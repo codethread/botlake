@@ -103,6 +103,7 @@ test("status calls pass through", async () => {
   const native: NativeCustody = {
     request: async () => new Uint8Array(),
     activeProcesses: async () => active,
+    sealAndListLive: async () => [],
     fault: async () => "ledger poisoned",
     shutdown: async () => {},
   };

@@ -1,4 +1,4 @@
-import type { ActiveProcess } from "../ports/custody.ts";
+import type { ActiveProcess, LiveHandle } from "../ports/custody.ts";
 import type { JobExit, JobSpec } from "../ports/jobs.ts";
 
 interface Context {
@@ -20,6 +20,7 @@ export interface NativeCustody {
     env: Readonly<Record<string, string>>,
   ): Promise<Uint8Array>;
   activeProcesses(): Promise<ActiveProcess[]>;
+  sealAndListLive(): Promise<LiveHandle[]>;
   /** Exactly null while healthy. */
   fault(): Promise<string | null>;
   /** Terminates every custody tree and refuses later launches. Idempotent. */

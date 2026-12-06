@@ -39,7 +39,22 @@ if (scenario === "leave-child") {
   const child = record(
     await request(custody, "launch", launchPayload("orphan", heldArgv, scratch)),
   );
-  await ready(child.stdout);
+  const pid = await ready(child.stdout);
+  assert.deepEqual(await custody.sealAndListLive(), [
+    {
+      handle: child.handle,
+      owner,
+      key: "orphan",
+      pid,
+      pgid: pid,
+      stdoutPath: child.stdout,
+      stderrPath: child.stderr,
+    },
+  ]);
+  await assert.rejects(
+    request(custody, "launch", launchPayload("after-census", heldArgv, scratch)),
+    /closed/u,
+  );
   console.log(child.stdout);
   // Fall off the end without shutdown or process.exit(). The outer runner must
   // observe the parent exit naturally and then get a fresh reply from the child.

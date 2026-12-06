@@ -122,6 +122,10 @@ impl Platform for Fake {
         Ok(Pid(world.children.len() - 1))
     }
 
+    fn leader_pid(&self, child: &Pid) -> libc::pid_t {
+        1000 + i32::try_from(child.0).unwrap()
+    }
+
     fn signal(&self, child: &Pid, signal: i32) -> io::Result<()> {
         let mut world = self.world();
         assert!(!world.panic_on_signal, "fake signal panicked");
@@ -457,6 +461,37 @@ fn launch_reserves_the_owner_and_key_pair() {
 }
 
 #[test]
+fn live_handles_report_only_nonterminal_rows_even_when_faulted() {
+    let mut h = Harness::new();
+    let a = h.launch("a");
+    let b = h.launch("b");
+    let exited = h.launch("exited");
+    h.fake.exit(2, 0, None);
+    h.settle();
+    assert_eq!(h.get(&exited).unwrap()["phase"], "terminal");
+    h.fake.world().spawn_error = Some(libc::ENOENT);
+    h.launch("missing");
+    h.fake.world().fault = Some("observer stopped".into());
+
+    let live = h.custody.seal_and_list_live();
+    assert_eq!(live.len(), 2);
+    assert!(live.is_sorted_by(|a, b| a.handle < b.handle));
+    for (handle, key, pid) in [(a, "a", 1000), (b, "b", 1001)] {
+        let record = h.get(&handle).unwrap();
+        assert!(live.contains(&LiveHandle {
+            handle,
+            owner: OWNER.into(),
+            key: key.into(),
+            pid: Some(pid),
+            pgid: Some(pid),
+            stdout_path: record["output"]["stdout_ref"].as_str().unwrap().into(),
+            stderr_path: record["output"]["stderr_ref"].as_str().unwrap().into(),
+        }));
+    }
+    assert!(h.fake.signals().is_empty());
+}
+
+#[test]
 fn ordinary_exit_before_cancel_is_reported_without_signalling() {
     let mut h = Harness::new();
     let handle = h.launch("k");
@@ -496,6 +531,9 @@ fn cancel_before_exit_keeps_the_unreaped_leader_until_the_group_is_gone() {
     // A descendant ignores TERM: the leader's exit notice arrives while the
     // cleanup still holds the anchor, and reaping waits for KILL and the scan.
     let tree = h.launch("tree");
+    let live = h.custody.seal_and_list_live();
+    let spec = h.spec("/bin/true");
+    assert_eq!(kind(h.launch_spec("after-fence", spec)), ErrorKind::Closed);
     h.fake.child(1, |c| c.stubborn = 1);
     let mut pending = h.cancel_later(&tree);
     assert!(resolved(&mut pending).is_none());
@@ -503,6 +541,11 @@ fn cancel_before_exit_keeps_the_unreaped_leader_until_the_group_is_gone() {
         h.fake.reaps(),
         vec![0],
         "leader 1 stays unreaped while its group lives"
+    );
+    assert_eq!(
+        h.custody.seal_and_list_live(),
+        live,
+        "while the anchor is loaned"
     );
     h.advance(GRACE);
     let record = resolved(&mut pending).unwrap().unwrap();

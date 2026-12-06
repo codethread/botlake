@@ -12,6 +12,7 @@ function handle(native: NativeCustody): CustodyHandle {
     // own threads. Effect's interruption detaches this promise; it has no way to reach the operation.
     request: (op, payload, env) => call(() => native.request(op, payload, env)),
     activeProcesses: call(() => native.activeProcesses()),
+    sealAndListLive: call(() => native.sealAndListLive()),
     fault: call(() => native.fault()),
     shutdown: call(() => native.shutdown()),
   };

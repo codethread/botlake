@@ -1,4 +1,4 @@
-import type { ActiveProcess, CustodyPort } from "../ports/custody.ts";
+import type { ActiveProcess, CustodyPort, LiveHandle } from "../ports/custody.ts";
 import { nativeCustody } from "./custody.ts";
 import type { NativeCustody } from "./native.ts";
 
@@ -18,6 +18,7 @@ export interface FakeCustodyWorkspace {
   readonly requests: readonly FakeCustodyRequest[];
   readonly shutdownCalls: number;
   active: readonly ActiveProcess[];
+  live: readonly LiveHandle[];
   fault: string | null;
   /** Shutdown stays pending until `releaseShutdown`. */
   holdShutdown: boolean;
@@ -45,6 +46,7 @@ export function fakeCustody(
     let shutdown: Promise<void> | undefined;
     let release = () => {};
     let shutdownCalls = 0;
+    let sealed = false;
     const state: FakeCustodyWorkspace & { readonly root: string } = {
       root,
       requests,
@@ -52,6 +54,7 @@ export function fakeCustody(
         return shutdownCalls;
       },
       active: [],
+      live: [],
       fault: null,
       holdShutdown: false,
       releaseShutdown() {
@@ -60,6 +63,8 @@ export function fakeCustody(
     };
     const native: NativeCustody = {
       request(op, payload, env) {
+        if (sealed && op === "process.launch")
+          return Promise.reject(new Error("custody service is closed"));
         // Shutdown refuses launches only; get, list and acknowledge still answer.
         if (shutdown !== undefined && op === "process.launch")
           return Promise.reject(new Error("custody is shut down"));
@@ -86,6 +91,12 @@ export function fakeCustody(
         return call.promise;
       },
       activeProcesses: async () => state.active.map((process) => ({ ...process })),
+      sealAndListLive: async () => {
+        sealed = true;
+        return state.live
+          .map((handle) => ({ ...handle }))
+          .toSorted((a, b) => (a.handle < b.handle ? -1 : a.handle > b.handle ? 1 : 0));
+      },
       fault: async () => state.fault,
       shutdown() {
         shutdownCalls++;

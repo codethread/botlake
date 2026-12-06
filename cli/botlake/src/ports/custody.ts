@@ -4,6 +4,14 @@ import type * as Effect from "effect/Effect";
 import type { ActiveProcess } from "../domain/custody-status.ts";
 export type { ActiveProcess } from "../domain/custody-status.ts";
 
+export interface LiveHandle extends ActiveProcess {
+  /** Spawn-time IDs, null before spawn. They are diagnostic only, not proof of liveness. */
+  readonly pid: number | null;
+  readonly pgid: number | null;
+  readonly stdoutPath: string;
+  readonly stderrPath: string;
+}
+
 /**
  * One workspace's process custody. Rust owns every `process.*` schema, record and tree; this
  * relays bytes and holds no process state.
@@ -20,6 +28,8 @@ export interface CustodyHandle {
     env: Readonly<Record<string, string>>,
   ) => Effect.Effect<Uint8Array, Error>;
   readonly activeProcesses: Effect.Effect<readonly ActiveProcess[], Error>;
+  /** Fatal exit only. Refuse further launches and report nonterminal handles under the same ledger lock. Does not stop any tree. */
+  readonly sealAndListLive: Effect.Effect<readonly LiveHandle[], Error>;
   /** null while healthy. A fault refuses launches; existing children stay observable and cancellable. */
   readonly fault: Effect.Effect<string | null, Error>;
   /**
