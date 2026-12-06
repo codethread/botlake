@@ -53,7 +53,7 @@ export async function buildRust(flags: string[]) {
 
 /** Embed the specified build's addon, without publishing it to a shared source or modules directory. */
 export async function compileNativeBun(
-  entry: string,
+  entry: string | string[],
   output: string,
   addon: string,
   flags: string[] = [],
@@ -62,7 +62,7 @@ export async function compileNativeBun(
   try {
     await copyFile(addon, join(stage, "botlake-native.node"));
     await run(
-      ["bun", "build", ...bunCompileFlags, ...flags, "--outfile", output, entry],
+      ["bun", "build", ...bunCompileFlags, ...flags, "--outfile", output, ...[entry].flat()],
       join(root, "cli/botlake"),
       { ...process.env, NODE_PATH: stage },
     );

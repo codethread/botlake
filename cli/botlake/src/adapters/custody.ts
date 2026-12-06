@@ -1,16 +1,10 @@
 import * as Effect from "effect/Effect";
 
-import { CustodyFailed, type CustodyHandle, type CustodyPort } from "../ports/custody.ts";
+import type { CustodyHandle, CustodyPort } from "../ports/custody.ts";
+import { asError } from "./io.ts";
 import { type Native, type NativeCustody, loadNative } from "./native.ts";
 
-function failed(cause: unknown): CustodyFailed {
-  return new CustodyFailed({
-    message: cause instanceof Error ? cause.message : String(cause),
-    cause,
-  });
-}
-
-const call = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: failed });
+const call = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: asError });
 
 function handle(native: NativeCustody): CustodyHandle {
   return {

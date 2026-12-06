@@ -54,7 +54,9 @@ export function fakeCustody(
       active: [],
       fault: null,
       holdShutdown: false,
-      releaseShutdown: () => release(),
+      releaseShutdown() {
+        release();
+      },
     };
     const native: NativeCustody = {
       request(op, payload, env) {

@@ -60,7 +60,7 @@ async function suite(dir: string, childPath: string, service: NativeCustody) {
     const quiet = await saturation(dir, service);
     await service.shutdown();
     assert.deepEqual(await service.activeProcesses(), []);
-    await Promise.all(quiet.map(gone));
+    await Promise.all(quiet.map((pid) => gone(pid)));
     await assert.rejects(
       request(service, "launch", launchPayload("closed", heldArgv, dir)),
       /closed/u,
@@ -76,6 +76,11 @@ async function suite(dir: string, childPath: string, service: NativeCustody) {
 
 async function lifecycle(dir: string, service: NativeCustody) {
   assert.equal(await service.fault(), null);
+  // Shared storage has no single-threaded snapshot at the N-API boundary.
+  assert.throws(
+    () => service.request("process.get", new Uint8Array(new SharedArrayBuffer(1)), {}),
+    /unshared storage/u,
+  );
   const file = join(dir, "not-a-directory");
   writeFileSync(file, "occupied");
   await assert.rejects(native.openCustody(file), /create custody output root/u);
@@ -137,7 +142,7 @@ async function environment(dir: string, childPath: string, service: NativeCustod
   const child = record(decode(await reply));
   const terminal = await until("natural custody exit", async () => {
     const result = record(await request(service, "get", { handle: child.handle }));
-    if (result.phase === "terminal") return result;
+    return result.phase === "terminal" ? result : undefined;
   });
   assert.deepEqual(terminal.exit, { code: 37, signal: null });
   assert.equal(await Bun.file(child.stdout).text(), `${dir}\nexplicit λ\nlaunch override\n`);
@@ -158,8 +163,15 @@ function explicitEnv(childPath: string) {
   };
 }
 
-function hasPanicProbe(value: object): value is { panicAsyncProbe(): Promise<void> } {
-  return "panicAsyncProbe" in value && typeof value.panicAsyncProbe === "function";
+function hasPanicProbe(
+  value: object,
+): value is { panicAsyncProbe(): Promise<void>; completedRepliesProbe(): number } {
+  return (
+    "panicAsyncProbe" in value &&
+    typeof value.panicAsyncProbe === "function" &&
+    "completedRepliesProbe" in value &&
+    typeof value.completedRepliesProbe === "function"
+  );
 }
 
 async function panic() {
@@ -183,27 +195,56 @@ async function ownedJobs(dir: string, childPath: string) {
     { source: err, target: 2 },
   ];
   const stdin = Uint8Array.of(0, 0xc3, 0xbb, 0xff, 0x0a);
-  try {
-    const run = (argv: string[], timeoutMs: number, cancel = native.newJobCancel()) =>
-      native.runOwnedJob(
-        { argv, cwd: dir, env: explicitEnv(childPath), stdin, timeoutMs, fds },
-        cancel,
+  const expected = Buffer.from(stdin);
+  await assert.rejects(
+    native.runOwnedJob(
+      {
+        argv: [basename(childPath), "echo"],
+        cwd: dir,
+        env: explicitEnv(childPath),
+        stdin,
+        timeoutMs: 0,
+        fds,
+      },
+      native.newJobCancel(),
+    ),
+    /deadline exceeded before start/u,
+  );
+  const pendingExit = (() => {
+    try {
+      const pending = native.runOwnedJob(
+        {
+          argv: [basename(childPath), "echo"],
+          cwd: dir,
+          env: explicitEnv(childPath),
+          stdin,
+          timeoutMs: 5000,
+          fds,
+        },
+        native.newJobCancel(),
       );
-    const exit = await run([basename(childPath), "echo"], 5000);
-    assert.deepEqual([exit.code, exit.signal, exit.killed], [23, undefined, false]);
-    assert.equal(readFileSync(stdout, "utf8"), `${dir}\nexplicit λ\nbase\n`);
-    assert.equal(readFileSync(stderr, "utf8"), "diagnostic\n");
-    assert.deepEqual(readFileSync(extra), Buffer.from(stdin));
-    for (const fd of [out, err, fd9]) assert.ok(fstatSync(fd).isFile(), "caller still owns its fd");
-  } finally {
-    for (const fd of [out, err, fd9]) closeSync(fd);
-  }
+      for (const fd of [out, err, fd9])
+        assert.ok(fstatSync(fd).isFile(), "caller still owns its fd");
+      stdin.fill(0);
+      return pending;
+    } finally {
+      // Neither the caller's descriptors nor the JS input need outlive admission.
+      for (const fd of [out, err, fd9]) closeSync(fd);
+    }
+  })();
+  const echo = await pendingExit;
+  assert.deepEqual([echo.code, echo.signal, echo.killed], [23, undefined, false]);
+  assert.equal(readFileSync(stdout, "utf8"), `${dir}\nexplicit λ\nbase\n`);
+  assert.equal(readFileSync(stderr, "utf8"), "diagnostic\n");
+  assert.deepEqual(readFileSync(extra), expected);
 
   for (const stop of ["deadline", "cancel"] as const) {
     const log = join(dir, `${stop}.log`);
     const fd = openSync(log, "w");
     try {
       const cancel = native.newJobCancel();
+      const start = performance.now();
+      let cancelledAt = start;
       const pending = native.runOwnedJob(
         {
           argv: heldArgv,
@@ -219,14 +260,23 @@ async function ownedJobs(dir: string, childPath: string) {
         cancel,
       );
       const [pid, exit] = await Promise.all([
-        ready(log).then((pid) => {
-          if (stop === "cancel") cancel.cancel();
-          return pid;
+        ready(log).then((childPid) => {
+          if (stop === "cancel") {
+            cancelledAt = performance.now();
+            cancel.cancel();
+          }
+          return childPid;
         }),
         pending,
       ]);
+      const elapsed = performance.now() - cancelledAt;
       assert.deepEqual([exit.code, exit.signal, exit.killed], [-1, "killed", true], stop);
-      cancel.cancel(); // No effect after the native job has been reaped.
+      assert.ok(
+        stop === "deadline" ? elapsed >= 1400 && elapsed < 4500 : elapsed < 1000,
+        `owned job ${stop} completed in ${elapsed.toFixed(0)}ms`,
+      );
+      // No effect after the native job has been reaped.
+      cancel.cancel();
       await gone(pid);
     } finally {
       closeSync(fd);
@@ -246,22 +296,28 @@ async function saturation(dir: string, service: NativeCustody): Promise<number[]
   assert.equal(active.size, quietCount);
   assert.equal(new Set(active.values()).size, quietCount);
   const after = threads();
-  console.error(`    supervisor threads: ${before} -> ${after}`);
+  console.error(`    probe threads: ${before} -> ${after}`);
   assert.ok(after - before <= 12, `${quietCount} quiet children created ${after - before} threads`);
 
   const slow = record(await request(service, "launch", launchPayload("resist", resistedArgv, dir)));
   const slowPid = await ready(slow.stdout);
-  const cancelling = request(service, "cancel", { owner, handle: slow.handle });
+  const first = active.keys().next().value;
+  assert.ok(first !== undefined);
+  const start = performance.now();
+  let done = false;
+  const cancelling = request(service, "cancel", { owner, handle: slow.handle }).then((value) => {
+    done = true;
+    return value;
+  });
   const [cancelled, latency] = await Promise.all([
     cancelling,
     (async () => {
       await termSent(slow.stdout);
-      const start = performance.now();
       const processes = await service.activeProcesses();
-      const handle = [...active.keys()][0];
-      const sibling = record(await request(service, "get", { handle }));
+      const sibling = record(await request(service, "get", { handle: first }));
       const elapsed = performance.now() - start;
       assert.equal(sibling.phase, "running");
+      assert.ok(!done, "sibling calls stalled until cancellation completed");
       assert.deepEqual(
         new Set(processes.filter((p) => p.handle !== slow.handle).map((p) => p.handle)),
         new Set(active.keys()),
@@ -291,34 +347,53 @@ function threads(): number {
 }
 
 async function termSent(stdout: string): Promise<void> {
-  await until(`TERM delivered to ${stdout}`, async () => {
-    if ((await Bun.file(stdout).text()).includes("\nterm\n")) return true;
-  });
+  await until(`TERM delivered to ${stdout}`, () =>
+    readFileSync(stdout, "utf8").includes("\nterm\n") ? true : undefined,
+  );
 }
 
 async function workerTeardown(dir: string, childPath: string) {
   const worker = new Worker(new URL("./worker.ts", import.meta.url));
   const started = Promise.withResolvers<{ pid: number; stdout: string }>();
+  const closed = Promise.withResolvers<void>();
   const failure = Promise.withResolvers<never>();
-  worker.onmessage = (event: MessageEvent<unknown>) => {
+  worker.addEventListener(
+    "close",
+    () => {
+      closed.resolve();
+    },
+    { once: true },
+  );
+  worker.addEventListener("message", (event: MessageEvent<unknown>) => {
     const data = event.data;
     if (isObject(data) && typeof data["pid"] === "number" && typeof data["stdout"] === "string") {
       started.resolve({ pid: data["pid"], stdout: data["stdout"] });
     } else {
       failure.reject(new Error(`worker sent ${JSON.stringify(data)}`));
     }
-  };
-  worker.onerror = (event) => {
+  });
+  worker.addEventListener("error", (event) => {
     failure.reject(new Error(event.message));
-  };
+  });
   try {
     worker.postMessage({ scratch: dir, fixture: childPath });
     const { pid, stdout } = await Promise.race([started.promise, failure.promise]);
     await Promise.race([termSent(stdout), failure.promise]);
     // TERM is already delivered and the fixture refuses to exit: this abandons
     // a native operation mid-grace, not a request that hasn't started yet.
+    assert.ok(hasPanicProbe(native));
+    const before = native.completedRepliesProbe();
     worker.terminate();
+    await Promise.race([closed.promise, failure.promise]);
+    // The environment is gone before the fixture: native escalation and reap
+    // must still take place even though there is no JavaScript reply target.
+    process.kill(pid, 0);
     await Promise.race([gone(pid), failure.promise]);
+    // No other native requests in flight: the lost Worker’s deferred returned
+    // from settlement without touching a dead JS environment.
+    await until("abandoned native reply released", () =>
+      native.completedRepliesProbe() > before ? true : undefined,
+    );
   } finally {
     worker.terminate();
   }

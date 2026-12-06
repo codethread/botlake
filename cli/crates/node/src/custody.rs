@@ -1,11 +1,11 @@
-use crate::bridge;
+use crate::{bridge, bytes::OwnedBytes};
 use botlake_custody::{
     ledger::{Custody, Reply, SystemClock},
     platform::Native,
 };
 use napi::{
     Env, Error, Result,
-    bindgen_prelude::{PromiseRaw, Uint8Array, Uint8ArraySlice},
+    bindgen_prelude::{PromiseRaw, Uint8Array},
 };
 use napi_derive::napi;
 use std::{collections::BTreeMap, ffi::OsString, sync::Arc};
@@ -45,18 +45,16 @@ impl CustodyInstance {
         &self,
         env: &'e Env,
         operation: String,
-        payload: Uint8ArraySlice,
+        payload: OwnedBytes,
         environment: BTreeMap<String, String>,
     ) -> Result<PromiseRaw<'e, Uint8Array>> {
-        // Never retain a view into a mutable or transferable JS buffer.
-        let payload = payload.to_vec();
         let ledger = self.ledger.clone();
         bridge::promise(env, async move {
             let environment = environment
                 .into_iter()
                 .map(|(k, v)| (OsString::from(k), OsString::from(v)))
                 .collect();
-            let bytes = match ledger.call(&operation, &payload, &environment) {
+            let bytes = match ledger.call(&operation, &payload.0, &environment) {
                 Reply::Ready(result) => result,
                 Reply::Later(pending) => pending.await,
             }

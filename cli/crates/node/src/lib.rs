@@ -2,6 +2,7 @@
 compile_error!("botlake-node requires panic=unwind to contain panics at the JavaScript boundary");
 
 mod bridge;
+mod bytes;
 pub mod custody;
 pub mod jobs;
 

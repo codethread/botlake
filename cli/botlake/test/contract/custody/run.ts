@@ -40,7 +40,9 @@ try {
   ]);
   const binary = join(scratch, "custody-probe");
   const entry = join(import.meta.dirname, "probe.ts");
-  await compileNativeBun(entry, binary, addon, [join(import.meta.dirname, "worker.ts")]);
+  // Bun starts the first entry; bundle the second so new Worker(URL) works
+  // without accessing the checkout.
+  await compileNativeBun([entry, join(import.meta.dirname, "worker.ts")], binary, addon);
 
   const stage = join(scratch, "source-addon");
   await mkdir(stage);
@@ -83,14 +85,14 @@ async function verify(
   await withGate(join(home, "leave-child"), async (dir, writer) => {
     console.log("  natural parent exit with a live custody child and no shutdown");
     const stdout = await run("leave-child", dir, 8000);
-    assert.match(stdout, new RegExp("/stdout\\.log$", "u"));
+    assert.match(stdout, /\/stdout\.log$/u);
     assert.ok(stdout.startsWith(`${outputRoot(dir)}/`), "expected private custody log path");
     // The parent is already gone. A fresh reply proves its child stayed alive
     // and that the runner is releasing only the fixture started by this case.
     assert.equal(writeSync(writer, "!"), 1);
-    await until("child reply after parent exit", async () => {
-      if ((await Bun.file(stdout).text()).endsWith("\nalive\n")) return true;
-    });
+    await until("child reply after parent exit", () =>
+      readFileSync(stdout, "utf8").endsWith("\nalive\n") ? true : undefined,
+    );
   });
 
   async function run(scenario: string, dir: string, timeout: number): Promise<string> {

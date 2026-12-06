@@ -7,14 +7,15 @@ import * as Fiber from "effect/Fiber";
 import { nativeCustody } from "../src/adapters/custody.ts";
 import { fakeCustody } from "../src/adapters/fake-custody.ts";
 import type { NativeCustody } from "../src/adapters/native.ts";
-import { CustodyFailed } from "../src/ports/custody.ts";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 // A rejection nobody handles means the adapter lost track of an abandoned reply.
 const unhandled: unknown[] = [];
-const record = (reason: unknown) => unhandled.push(reason);
+const record = (reason: unknown) => {
+  unhandled.push(reason);
+};
 beforeEach(() => {
   unhandled.length = 0;
   process.on("unhandledRejection", record);
@@ -40,7 +41,7 @@ test("a request relays bytes both ways and carries a refusal as its message", as
   nope?.fail("unknown process operation");
   expect(decoder.decode(await ok)).toBe('{"phase":"running"}');
   const error = await bad;
-  expect(error).toBeInstanceOf(CustodyFailed);
+  expect(error).toBeInstanceOf(Error);
   expect(error.message).toBe("unknown process operation");
 });
 

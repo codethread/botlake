@@ -7,41 +7,43 @@
 //! waits on the shared timer, the cancel signal and the observer's exit notice,
 //! so a quiet child holds no thread. Once started, the future owns the child
 //! until it is reaped, whether or not JavaScript still wants the reply.
-use crate::bridge;
+use crate::{bridge, bytes::OwnedBytes};
 use botlake_custody::job::Job;
 use botlake_custody::platform::{Anchor, Native, SpawnSpec};
 use futures_channel::oneshot;
 use futures_timer::Delay;
-use futures_util::future::{self, Either};
-use napi::bindgen_prelude::{Env, PromiseRaw, Uint8Array};
+use futures_util::FutureExt;
+use futures_util::future;
+use napi::bindgen_prelude::{Env, PromiseRaw};
 use napi::{Error, Result};
 use napi_derive::napi;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-/// How long a failed job may hold its reply while the child is being reclaimed.
-const RECLAIM_GRACE: Duration = Duration::from_secs(1);
+/// How often a failed job's leader is checked for exit.
+const RECLAIM_POLL: Duration = Duration::from_millis(50);
 
 #[napi(object)]
 pub struct JobFd {
     /// Descriptor in this process, duplicated on entry. JS keeps ownership.
-    pub source: i32,
+    pub source: f64,
     /// Descriptor number the child sees. Stdout and stderr are required.
-    pub target: i32,
+    pub target: f64,
 }
 
-#[napi(object)]
+#[napi(object, object_to_js = false)]
 pub struct JobSpec {
     pub argv: Vec<String>,
     pub env: HashMap<String, String>,
     /// Absolute.
     pub cwd: String,
-    pub stdin: Uint8Array,
+    pub stdin: OwnedBytes,
     /// A non-negative safe integer.
     pub timeout_ms: f64,
     pub fds: Vec<JobFd>,
@@ -85,7 +87,7 @@ pub fn new_job_cancel() -> JobCancel {
     }
 }
 
-/// Rejections are all asynchronous, including bad input and spawn failure.
+/// Snapshots input and descriptors before scheduling the spawn.
 #[napi(catch_unwind)]
 pub fn run_owned_job<'env>(
     env: &'env Env,
@@ -122,16 +124,18 @@ impl Entry {
             .ok_or_else(|| invalid("timeoutMs is too large to schedule"))?;
         // Check every source before duplicating any: a copy lands on the lowest
         // free number, which could otherwise make a closed source look open.
-        for fd in &spec.fds {
+        let mut mappings = Vec::with_capacity(spec.fds.len());
+        for fd in spec.fds {
+            let (source, target) = (fd_number(fd.source)?, fd_number(fd.target)?);
             // SAFETY: F_GETFD only inspects the number.
-            if fd.source < 0 || unsafe { libc::fcntl(fd.source, libc::F_GETFD) } == -1 {
-                return Err(invalid(&format!("job fd source {} is not open", fd.source)));
+            if unsafe { libc::fcntl(source, libc::F_GETFD) } == -1 {
+                return Err(invalid(&format!("job fd source {source} is not open")));
             }
+            mappings.push((source, target));
         }
-        let fds = spec
-            .fds
-            .iter()
-            .map(|fd| Ok((duplicate(fd.source)?, fd.target)))
+        let fds = mappings
+            .into_iter()
+            .map(|(source, target)| Ok((duplicate(source)?, target)))
             .collect::<io::Result<_>>()?;
         Ok(Self {
             spec: SpawnSpec {
@@ -142,11 +146,20 @@ impl Entry {
                     .map(|(k, v)| (OsString::from(k), OsString::from(v)))
                     .collect(),
                 cwd: PathBuf::from(spec.cwd),
-                stdin: spec.stdin.to_vec(),
+                stdin: spec.stdin.0,
             },
             fds,
             deadline,
         })
+    }
+}
+
+// napi_get_value_int32 would truncate and could silently select an unrelated fd.
+fn fd_number(n: f64) -> io::Result<RawFd> {
+    if n.fract() == 0.0 && (0.0..=f64::from(i32::MAX)).contains(&n) {
+        Ok(n as i32)
+    } else {
+        Err(invalid("job descriptor must be a non-negative int32"))
     }
 }
 
@@ -161,26 +174,7 @@ fn duplicate(fd: RawFd) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(copy) })
 }
 
-/// If the future is dropped while the child runs (a panic, or the pool going
-/// away), signal the group. Reaping would block, so it is left to process exit.
-struct Owned {
-    platform: &'static Native,
-    job: Option<Job<Anchor>>,
-}
-
-impl Drop for Owned {
-    fn drop(&mut self) {
-        if let Some(job) = &mut self.job {
-            let _ = job.kill(self.platform);
-        }
-    }
-}
-
 async fn run(entry: Entry, mut cancel: oneshot::Receiver<()>) -> Result<JobExit> {
-    // A handle dropped without cancelling is an error here, not a cancel.
-    if let Ok(Some(())) = cancel.try_recv() {
-        return Err(Error::from_reason("owned job cancelled before start"));
-    }
     let platform = bridge::platform()?;
     let Entry {
         spec,
@@ -191,69 +185,85 @@ async fn run(entry: Entry, mut cancel: oneshot::Receiver<()>) -> Result<JobExit>
         .iter()
         .map(|(fd, target)| (fd.as_fd(), *target))
         .collect();
-    let job = Job::start(platform, &spec, &mappings).map_err(to_napi)?;
-    // The child has its own copies; ours must not hold a pipe open.
+    if Instant::now() >= deadline {
+        return Err(Error::from_reason(
+            "owned job deadline exceeded before start",
+        ));
+    }
+    if let Ok(Some(())) = cancel.try_recv() {
+        return Err(Error::from_reason("owned job cancelled before start"));
+    }
+    let mut job = Job::start(platform, &spec, &mappings).map_err(to_napi)?;
+    // The child has its own copies. Nothing the caller supplied, stdin included,
+    // or any pipe end of ours, should outlive the spawn.
     drop(mappings);
     drop(fds);
-    let mut owned = Owned {
-        platform,
-        job: Some(job),
-    };
-    let waited = owned
-        .job
-        .as_mut()
-        .expect("job was just stored")
-        .wait(platform, deadline, async move {
-            if cancel.await.is_err() {
-                future::pending::<()>().await;
-            }
-        })
-        .await;
-    let job = owned.job.take().expect("job is still owned");
-    if let Err(error) = waited {
-        reclaim_within_grace(platform, job).await;
-        return Err(to_napi(error));
-    }
-    let exit = job.finish(platform).map_err(to_napi)?;
-    Ok(JobExit {
-        code: exit.exit.code,
-        signal: exit.exit.signal,
-        killed: exit.killed,
-    })
-}
-
-/// The wait failed, so no exit notice can be relied on. Give the reply a short
-/// grace for the child to be gone; past that, the pool keeps reclaiming it.
-async fn reclaim_within_grace(platform: &'static Native, job: Job<Anchor>) {
-    let reclaim = Box::pin(reclaim(platform, job));
-    if let Either::Right((_, rest)) = future::select(reclaim, Delay::new(RECLAIM_GRACE)).await
-        && let Ok(pool) = bridge::executor()
-    {
-        pool.spawn_ok(rest);
-    }
-}
-
-/// Kill, then poll for the leader's exit without a thread. Reaping happens only
-/// once the leader is gone, so it cannot block. A lost anchor is never reaped
-/// by number.
-async fn reclaim(platform: &'static Native, mut job: Job<Anchor>) {
-    let mut pause = Duration::from_millis(5);
-    loop {
-        if let Err(error) = job.kill(platform)
-            && error.raw_os_error() == Some(libc::ECHILD)
-        {
-            return;
+    drop(spec);
+    let waited = AssertUnwindSafe(job.wait(platform, deadline, async move {
+        if cancel.await.is_err() {
+            future::pending::<()>().await;
         }
+    }))
+    .catch_unwind()
+    .await;
+    let error = match waited {
+        Ok(Ok(())) => {
+            let exit = job.finish(platform).map_err(to_napi)?;
+            return Ok(JobExit {
+                code: exit.exit.code,
+                signal: exit.exit.signal,
+                killed: exit.killed,
+            });
+        }
+        Ok(Err(error)) => to_napi(error),
+        Err(panic) => Error::from_reason(format!(
+            "owned job wait panicked: {}",
+            panic
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| panic.downcast_ref::<&str>().copied())
+                .unwrap_or("non-string panic")
+        )),
+    };
+    // No exit notice can be relied on. Reject now; the pool still owns the anchor.
+    match bridge::executor() {
+        Ok(pool) => pool.spawn_ok(async move {
+            if AssertUnwindSafe(reclaim(platform, job))
+                .catch_unwind()
+                .await
+                .is_err()
+            {
+                eprintln!("botlake-node: owned job reclaim panicked; child left unreaped");
+            }
+        }),
+        Err(e) => eprintln!("botlake-node: owned job left unreaped: {e}"),
+    }
+    Err(error)
+}
+
+/// After a failed wait: signal the group once (a no-op if a kill already went
+/// out), wait for the exit notice to be delivered or abandoned so the reap
+/// cannot block on it, poll the leader on the shared timer (the notice may
+/// have been an observer fault) and reap. Nothing here can reach JavaScript, so
+/// failures go to stderr and leave the anchor unreaped rather than risk
+/// another process; a lost anchor (`ECHILD`) ends the poll on its first check.
+async fn reclaim(platform: &'static Native, mut job: Job<Anchor>) {
+    if let Err(e) = job.kill(platform) {
+        eprintln!("botlake-node: owned job kill failed: {e}");
+    }
+    job.observed().await;
+    loop {
         match job.exited(platform) {
-            Ok(true) => {
-                let _ = job.finish(platform);
+            Ok(true) => break,
+            Ok(false) => Delay::new(RECLAIM_POLL).await,
+            Err(e) => {
+                eprintln!("botlake-node: owned job exit check failed: {e}");
                 return;
             }
-            Ok(false) => {}
-            Err(_) => return,
         }
-        Delay::new(pause).await;
-        pause = (pause * 2).min(Duration::from_millis(250));
+    }
+    if let Err(e) = job.finish(platform) {
+        eprintln!("botlake-node: owned job reap failed: {e}");
     }
 }
 

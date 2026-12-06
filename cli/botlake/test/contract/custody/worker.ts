@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 
 import { loadNative } from "../../../src/adapters/native.ts";
 import {
@@ -12,17 +13,21 @@ import {
   request,
 } from "./support.ts";
 
-self.onmessage = (event: MessageEvent<unknown>) => {
-  void run(event.data).catch((error: unknown) => {
-    postMessage({ error: String(error) });
-  });
-};
+addEventListener(
+  "message",
+  (event: MessageEvent<unknown>) => {
+    void run(event.data).catch((error: unknown) => {
+      postMessage({ error: String(error) });
+    });
+  },
+  { once: true },
+);
 
 async function run(data: unknown) {
   assert.ok(isObject(data));
   const { scratch, fixture } = data;
   assert.ok(typeof scratch === "string" && typeof fixture === "string");
-  const custody = await loadNative().openCustody(outputRoot(scratch));
+  const custody = await loadNative().openCustody(join(outputRoot(scratch), "worker"));
   const child = record(
     await request(
       custody,

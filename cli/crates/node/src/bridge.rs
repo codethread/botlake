@@ -8,6 +8,16 @@ use napi::bindgen_prelude::{PromiseRaw, ToNapiValue};
 use napi::{Env, Error, JsValue, Result};
 use std::{future::Future, panic::AssertUnwindSafe, sync::OnceLock};
 
+// Contract-only receipt: a Worker may vanish while the reply is still pending.
+#[cfg(all(feature = "panic-probe", not(test)))]
+static SETTLED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(all(feature = "panic-probe", not(test)))]
+#[napi_derive::napi(catch_unwind)]
+pub fn completed_replies_probe() -> u32 {
+    SETTLED.load(std::sync::atomic::Ordering::Acquire)
+}
+
 pub fn platform() -> Result<&'static Native> {
     static PLATFORM: OnceLock<std::io::Result<Native>> = OnceLock::new();
     PLATFORM
@@ -49,6 +59,8 @@ pub fn promise<T: ToNapiValue + Send + 'static>(
                 )));
             }
         }
+        #[cfg(all(feature = "panic-probe", not(test)))]
+        SETTLED.fetch_add(1, std::sync::atomic::Ordering::Release);
     });
     Ok(PromiseRaw::new(env.raw(), promise.raw()))
 }

@@ -4,6 +4,7 @@
 use crate::platform::{Exit, Platform, SpawnSpec};
 use futures_channel::oneshot;
 use futures_timer::Delay;
+use futures_util::future::{Fuse, FusedFuture};
 use futures_util::{FutureExt, select_biased};
 use std::future::Future;
 use std::io;
@@ -19,7 +20,7 @@ pub struct JobExit {
 #[must_use = "a started owned job must be finished"]
 pub struct Job<A> {
     child: A,
-    observed: oneshot::Receiver<io::Result<()>>,
+    observed: Fuse<oneshot::Receiver<io::Result<()>>>,
     killed: bool,
 }
 
@@ -30,6 +31,7 @@ impl<A> Job<A> {
         fds: &[(BorrowedFd<'_>, RawFd)],
     ) -> io::Result<Self> {
         let (tx, observed) = oneshot::channel();
+        let observed = observed.fuse();
         let child = platform.spawn(
             spec,
             fds,
@@ -58,7 +60,7 @@ impl<A> Job<A> {
             select_biased! {
                 _ = cancel.fuse() => (),
                 _ = timeout.fuse() => (),
-                result = (&mut self.observed).fuse() => {
+                result = &mut self.observed => {
                     notice(result)?;
                     // The timer worker may not yet have delivered its wakeup.
                     if Instant::now() >= deadline { self.kill(platform)?; }
@@ -77,6 +79,15 @@ impl<A> Job<A> {
             self.killed = true;
         }
         Ok(())
+    }
+
+    /// For recovery after a failed wait: resolves once this child's exit notice
+    /// has been delivered or abandoned, whatever it said. Until then a leader
+    /// that `exited` reports gone may still make `finish` wait for the notice.
+    pub async fn observed(&mut self) {
+        if !self.observed.is_terminated() {
+            let _ = (&mut self.observed).await;
+        }
     }
 
     /// Without blocking or reaping: has the leader exited? For recovery after a

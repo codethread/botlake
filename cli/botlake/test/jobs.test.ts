@@ -18,7 +18,9 @@ const spec: JobSpec = {
 };
 
 const unhandled: unknown[] = [];
-const record = (reason: unknown) => unhandled.push(reason);
+const record = (reason: unknown) => {
+  unhandled.push(reason);
+};
 beforeEach(() => {
   unhandled.length = 0;
   process.on("unhandledRejection", record);
@@ -81,10 +83,10 @@ test("a job that fails on its own is reported once", async () => {
   const run = Effect.runPromiseExit(jobs.run(spec));
   jobs.jobs[0]?.fail("wait failed");
   const exit = await run;
-  expect(Exit.isFailure(exit) && exit.cause.reasons.length).toBe(1);
+  expect(Exit.isFailure(exit) ? exit.cause.reasons : []).toHaveLength(1);
 });
 
-test("a job the addon cannot start or finish is a JobFailed", async () => {
+test("the adapter preserves spawn and validation errors", async () => {
   const jobs = fakeJobs();
   const run = Effect.runPromise(Effect.flip(jobs.run(spec)));
   jobs.jobs[0]?.fail("spawn sh: no such file");

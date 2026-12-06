@@ -1,12 +1,9 @@
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
-import { JobFailed, type JobSpec, type JobsPort } from "../ports/jobs.ts";
+import type { JobSpec, JobsPort } from "../ports/jobs.ts";
+import { asError } from "./io.ts";
 import { type Native, loadNative } from "./native.ts";
-
-function failed(cause: unknown): JobFailed {
-  return new JobFailed({ message: cause instanceof Error ? cause.message : String(cause), cause });
-}
 
 function start(native: Pick<Native, "newJobCancel" | "runOwnedJob">, spec: JobSpec) {
   const cancel = native.newJobCancel();
@@ -41,13 +38,13 @@ export function nativeJobs(
   return {
     run: (spec) =>
       Effect.acquireUseRelease(
-        Effect.try({ try: () => start(load(), spec), catch: failed }),
-        (job) => Effect.tryPromise({ try: () => job.exit, catch: failed }),
+        Effect.try({ try: () => start(load(), spec), catch: asError }),
+        (job) => Effect.tryPromise({ try: () => job.exit, catch: asError }),
         // Uninterruptible. A job that completed or failed on its own has nothing left to stop and
         // already reported; an interrupted one must be killed and its failure to stop reported.
         (job, exit) =>
           Exit.hasInterrupts(exit)
-            ? Effect.tryPromise({ try: () => job.stop(), catch: failed })
+            ? Effect.tryPromise({ try: () => job.stop(), catch: asError })
             : Effect.void,
       ),
   };

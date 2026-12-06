@@ -32,10 +32,6 @@ export function fakeJobs({ holdCancel = false }: { holdCancel?: boolean } = {}):
       const run = Promise.withResolvers<JobExit>();
       let cancelled = false;
       let running = true;
-      const end = (settle: () => void) => {
-        running = false;
-        settle();
-      };
       const killed: JobExit = { code: -1, signal: "killed", killed: true };
       const job: FakeJob = {
         spec: structuredClone({ ...spec, stdin: new Uint8Array(spec.stdin) }),
@@ -45,9 +41,17 @@ export function fakeJobs({ holdCancel = false }: { holdCancel?: boolean } = {}):
         get running() {
           return running;
         },
-        exit: (result) => end(() => run.resolve({ killed: false, ...result })),
-        fail: (message) => end(() => run.reject(new Error(message))),
-        finishCancel: () => end(() => run.resolve(killed)),
+        exit(result) {
+          running = false;
+          run.resolve({ killed: false, ...result });
+        },
+        fail(message) {
+          running = false;
+          run.reject(new Error(message));
+        },
+        finishCancel() {
+          job.exit(killed);
+        },
       };
       cancel.cancel = () => {
         if (!running) return;
