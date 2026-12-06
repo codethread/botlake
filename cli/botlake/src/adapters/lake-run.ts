@@ -65,7 +65,8 @@ export function createRun(home: string, workspace: string) {
         const supervisorEnv = childEnv();
         const path = supervisorEnv["PATH"];
         const bun = path === undefined || path === "" ? null : Bun.which("bun", { PATH: path });
-        if (bun === null) throw new Error("bun executable not found in supervisor PATH");
+        // Go's `exec.ErrNotFound`, as `exec.Command("bun")` reports it from the supervisor's PATH.
+        if (bun === null) throw new Error('exec: "bun": executable file not found in $PATH');
         child = Bun.spawn([bun, runner(workspace)], {
           cwd,
           stdio: ["pipe", output, output, "socket-fd", fd],

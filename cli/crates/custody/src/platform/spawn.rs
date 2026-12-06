@@ -187,7 +187,7 @@ fn resolve(command: &OsStr, path: Option<&OsStr>) -> io::Result<CString> {
     Err(io::Error::new(
         io::ErrorKind::NotFound,
         format!(
-            "exec: {}: executable not found in $PATH",
+            "exec: {}: executable file not found in $PATH",
             go::quote(&command.to_string_lossy())
         ),
     ))

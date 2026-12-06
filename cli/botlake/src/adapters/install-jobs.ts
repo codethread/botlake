@@ -34,7 +34,7 @@ function findBun(path: string | undefined): string {
       return bun;
     }
   }
-  throw new Error('exec: "bun": executable not found in $PATH');
+  throw new Error('exec: "bun": executable file not found in $PATH');
 }
 
 /** Both child descriptors write to one pipe, so the reader never has to merge two streams. */

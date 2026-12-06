@@ -78,6 +78,12 @@ test("env add and remove change subsequent runner spawns but not the caller's la
         expect((yield* stop())[0]).toMatchObject({ ok: true });
         expect((yield* start())[0]).toMatchObject({ ok: true });
         expect((yield* stop())[0]).toMatchObject({ ok: true });
+        // The runner is looked up in the supervisor's current PATH; a miss reads as Go's does.
+        yield* change("env-add", { name: "PATH", value: join(root, "no-bun-here") });
+        expect((yield* start())[0]).toMatchObject({
+          ok: false,
+          error: { message: 'exec: "bun": executable file not found in $PATH' },
+        });
       }),
     );
     const entries = readFileSync(join(cwd, "observed"), "utf8")

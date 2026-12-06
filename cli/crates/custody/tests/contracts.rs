@@ -276,7 +276,12 @@ fn child_reports_clean_descriptors_dispositions_and_mask() {
     );
     let relative = platform.spawn(&path_spec, &fds, Box::new(|_| {}));
     std::env::set_current_dir(cwd).unwrap();
-    assert!(matches!(missing, Err(e) if e.kind() == io::ErrorKind::NotFound));
+    // Go's `exec.ErrNotFound` text: callers relay it to users as Go did.
+    assert!(matches!(
+        missing,
+        Err(e) if e.kind() == io::ErrorKind::NotFound
+            && e.to_string() == "exec: \"sh\": executable file not found in $PATH"
+    ));
     assert!(
         relative.is_err(),
         "accepted relative PATH hit before absolute entry"
