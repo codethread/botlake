@@ -1,10 +1,10 @@
 /** `botlake bin`: list, build and run the programs a lake declares, on the caller's side. */
-import { accessSync, constants, statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute } from "node:path";
 import { getSystemErrorMessage } from "node:util";
 
+import { lookPath } from "../adapters/go-path.ts";
+import { goSignalText } from "../domain/go-signal.ts";
 import { encodeLine } from "../domain/wire/encode.ts";
-import { goQuote } from "../domain/wire/go-value.ts";
 import { call } from "./client.ts";
 import { parseFlags } from "./flags.ts";
 import { helpPath } from "./help.ts";
@@ -98,7 +98,8 @@ async function perform(action: Action, args: string[], explicit = ""): Promise<v
       throw new Error(`bin ${plan.bin} is not built; run botlake bin build ${plan.bin}`);
     throw new Error(`bin ${plan.bin} is not executable: ${plan.exec.path}`);
   }
-  const path = plan.exec.path === "" ? lookPath(plan.exec.command) : plan.exec.path;
+  const path =
+    plan.exec.path === "" ? lookPath(plan.exec.command, process.env["PATH"]) : plan.exec.path;
   // Replacing this client keeps the caller's PID, cwd, descriptors, terminal, signals and exit
   // status. The supervisor never owns an interactive bin.
   if (process.execve === undefined)
@@ -125,7 +126,7 @@ async function build(plan: Plan, env: Record<string, string>): Promise<void> {
   let file = command;
   try {
     // Go searches the caller's PATH for a bare name; any other path is used as given, from cwd.
-    if (!command.includes("/")) file = lookPath(command);
+    if (!command.includes("/")) file = lookPath(command, process.env["PATH"]);
   } catch (error) {
     throw failed(error instanceof Error ? error.message : String(error));
   }
@@ -141,7 +142,9 @@ async function build(plan: Plan, env: Record<string, string>): Promise<void> {
     throw failed(`fork/exec ${file}: ${errnoMessage(error)}`);
   }
   const code = await child.exited;
-  if (child.signalCode !== null) throw failed(`signal: ${goSignal(child.signalCode)}`);
+  const signal = child.signalCode;
+  if (signal !== null)
+    throw failed(`signal: ${goSignalText(signal, process.platform) ?? `signal ${signal}`}`);
   if (code !== 0) throw failed(`exit status ${code}`);
   process.stdout.write(encodeLine({ operation: "bin build", bin: plan.bin, exit: 0 }));
 }
@@ -234,52 +237,9 @@ function environment(overlay: Readonly<Record<string, string>>): Record<string, 
   );
 }
 
-/** Go's `exec.LookPath` for a bare name against the caller's PATH, with its `ErrDot` rule. */
-function lookPath(command: string): string {
-  const search = process.env["PATH"] ?? "";
-  // Go's filepath.SplitList: an empty PATH has no entries; an empty entry of a longer one is ".".
-  for (const entry of search === "" ? [] : search.split(":")) {
-    const candidate = join(entry === "" ? "." : entry, command);
-    if (!executable(candidate)) continue;
-    if (!isAbsolute(candidate))
-      throw new Error(
-        `exec: ${goQuote(command)}: cannot run executable found relative to current directory`,
-      );
-    return candidate;
-  }
-  throw new Error(`exec: ${goQuote(command)}: executable file not found in $PATH`);
-}
-
-function executable(path: string): boolean {
-  try {
-    if (statSync(path).isDirectory()) return false;
-    accessSync(path, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** A failed system call as Go's `syscall.Errno` prints it. */
 function errnoMessage(error: unknown): string {
   if (error instanceof Error && "errno" in error && typeof error.errno === "number")
     return getSystemErrorMessage(error.errno < 0 ? error.errno : -error.errno);
   return error instanceof Error ? error.message : String(error);
-}
-
-/** Go's signal names (`syscall.Signal.String`) for the signals a build is likely to die from. */
-function goSignal(signal: NodeJS.Signals | number): string {
-  if (typeof signal === "number") return `signal ${signal}`;
-  const names: Partial<Record<NodeJS.Signals, string>> = {
-    SIGHUP: "hangup",
-    SIGINT: "interrupt",
-    SIGQUIT: "quit",
-    SIGABRT: process.platform === "darwin" ? "abort trap" : "aborted",
-    SIGKILL: "killed",
-    SIGSEGV: "segmentation fault",
-    SIGPIPE: "broken pipe",
-    SIGTERM: "terminated",
-    SIGBUS: "bus error",
-  };
-  return names[signal] ?? signal;
 }

@@ -1,9 +1,11 @@
+/* oxlint-disable import/max-dependencies -- init writes config, runs Bun's install and reports Go's errors. */
 import { constants, promises as fs } from "node:fs";
-import { basename, delimiter, isAbsolute, join, normalize } from "node:path";
+import { basename, join } from "node:path";
 
 import * as Result from "effect/Result";
 
-import { canonical, fileFailure, hasCode } from "../adapters/go-path.ts";
+import { canonical, fileFailure, hasCode, lookPath } from "../adapters/go-path.ts";
+import { goSignalText } from "../domain/go-signal.ts";
 import { encodeLine, encodeValue } from "../domain/wire/encode.ts";
 import { decodeString, isNull, isString, scan, slice } from "../domain/wire/json.ts";
 import { parseFlags } from "./flags.ts";
@@ -232,51 +234,8 @@ async function updateIgnore(path: string): Promise<void> {
   await writeConfig(path, Buffer.concat(chunks));
 }
 
-/** Look up Bun in the caller's PATH, rejecting relative executables as Go's exec does. */
-function findBun(): string {
-  const path = process.env["PATH"] ?? "";
-  if (path !== "") {
-    for (const dir of path.split(delimiter)) {
-      if (Bun.which("bun", { PATH: normalize(dir) }) === null) continue;
-      if (!isAbsolute(dir))
-        throw new Error('exec: "bun": cannot run executable found relative to current directory');
-      return join(dir, "bun");
-    }
-  }
-  throw new Error('exec: "bun": executable file not found in $PATH');
-}
-
-// Go uses syscall.Signal.String(), whose Darwin spellings differ from Linux.
-const darwin = process.platform === "darwin";
-const signalDescriptions: Readonly<Record<string, string>> = {
-  SIGHUP: "hangup",
-  SIGINT: "interrupt",
-  SIGQUIT: "quit",
-  SIGILL: "illegal instruction",
-  SIGTRAP: darwin ? "trace/BPT trap" : "trace/breakpoint trap",
-  SIGABRT: darwin ? "abort trap" : "aborted",
-  SIGEMT: "EMT trap",
-  SIGBUS: "bus error",
-  SIGFPE: "floating point exception",
-  SIGKILL: "killed",
-  SIGUSR1: "user defined signal 1",
-  SIGSEGV: "segmentation fault",
-  SIGUSR2: "user defined signal 2",
-  SIGPIPE: "broken pipe",
-  SIGALRM: "alarm clock",
-  SIGTERM: "terminated",
-  SIGSTKFLT: "stack fault",
-  SIGXCPU: darwin ? "cputime limit exceeded" : "CPU time limit exceeded",
-  SIGXFSZ: darwin ? "filesize limit exceeded" : "file size limit exceeded",
-  SIGVTALRM: "virtual timer expired",
-  SIGPROF: "profiling timer expired",
-  SIGIO: "I/O possible",
-  SIGPWR: "power failure",
-  SIGSYS: "bad system call",
-};
-
 function startInstaller(cwd: string) {
-  const executable = findBun();
+  const executable = lookPath("bun", process.env["PATH"]);
   try {
     return Bun.spawn([executable, "install", "--frozen-lockfile"], {
       cwd,
@@ -297,7 +256,9 @@ async function install(cwd: string): Promise<void> {
     if (code !== 0) {
       const signal = child.signalCode;
       if (signal === null) throw new Error(`exit status ${code}`);
-      throw new Error(`signal: ${signalDescriptions[signal] ?? `signal ${code - 128}`}`);
+      throw new Error(
+        `signal: ${goSignalText(signal, process.platform) ?? `signal ${code - 128}`}`,
+      );
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

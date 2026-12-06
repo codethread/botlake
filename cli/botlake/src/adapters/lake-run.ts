@@ -1,3 +1,4 @@
+/* oxlint-disable import/max-dependencies -- one runner spawn: run directory, lease, launch codec and Go's lookup. */
 import { randomBytes } from "node:crypto";
 import {
   closeSync,
@@ -18,6 +19,7 @@ import type { Env } from "../domain/lake/member.ts";
 import { runtimeScriptCandidates, runtimeScriptUnavailable } from "../domain/lake/workspace.ts";
 import { encodeLaunch } from "../domain/wire/lake.ts";
 import type { LeasePort } from "../ports/lease.ts";
+import { lookPath } from "./go-path.ts";
 import { io } from "./io.ts";
 import { runnerExit } from "./runner-exit.ts";
 
@@ -63,10 +65,8 @@ export function createRun(home: string, workspace: string) {
       );
       return yield* io(() => {
         const supervisorEnv = childEnv();
-        const path = supervisorEnv["PATH"];
-        const bun = path === undefined || path === "" ? null : Bun.which("bun", { PATH: path });
-        // Go's `exec.ErrNotFound`, as `exec.Command("bun")` reports it from the supervisor's PATH.
-        if (bun === null) throw new Error('exec: "bun": executable file not found in $PATH');
+        // As Go's `exec.Command("bun")` looks it up in the supervisor's PATH.
+        const bun = lookPath("bun", supervisorEnv["PATH"]);
         child = Bun.spawn([bun, runner(workspace)], {
           cwd,
           stdio: ["pipe", output, output, "socket-fd", fd],

@@ -1,5 +1,3 @@
-import { delimiter, isAbsolute, resolve } from "node:path";
-
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -7,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 
 import type { CapturedJobsPort, JobsPort } from "../ports/jobs.ts";
+import { lookPath } from "./go-path.ts";
 import { openInstallOutput } from "./install-output.ts";
 import { asError, io } from "./io.ts";
 import { nativeJobs } from "./jobs.ts";
@@ -16,25 +15,12 @@ export function installJobs(path: () => string | undefined): CapturedJobsPort {
   const jobs = nativeJobs();
   return captureJobs({
     run: (spec, observeUncertainExit) =>
-      io(() => findBun(path())).pipe(
+      io(() => lookPath("bun", path())).pipe(
         Effect.flatMap((bun) =>
           jobs.run({ ...spec, argv: [bun, ...spec.argv.slice(1)] }, observeUncertainExit),
         ),
       ),
   });
-}
-
-function findBun(path: string | undefined): string {
-  if (path !== undefined && path !== "") {
-    for (const dir of path.split(delimiter)) {
-      const bun = Bun.which("bun", { PATH: resolve(dir) });
-      if (bun === null) continue;
-      if (!isAbsolute(dir))
-        throw new Error('exec: "bun": cannot run executable found relative to current directory');
-      return bun;
-    }
-  }
-  throw new Error('exec: "bun": executable file not found in $PATH');
 }
 
 /** Both child descriptors write to one pipe, so the reader never has to merge two streams. */

@@ -1,7 +1,9 @@
-/** Go's path canonicalisation and file errors, shared by the supervisor and admin commands. */
-import { lstatSync, readlinkSync } from "node:fs";
+/** Go's path lookup, canonicalisation and file errors, shared by the supervisor and admin commands. */
+import { accessSync, constants, lstatSync, readlinkSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import { getSystemErrorMessage } from "node:util";
+
+import { goQuote } from "../domain/wire/go-value.ts";
 
 export function hasCode(error: unknown, code: string): boolean {
   return error instanceof Error && "code" in error && error.code === code;
@@ -58,6 +60,35 @@ export function canonical(path: string, cwd: string): string {
     if (isAbsolute(target)) resolved = "/";
     // A link target's `..` applies after any preceding link, unlike the caller's path.
     pending = target + pending;
+  }
+}
+
+/**
+ * Go's `exec.LookPath` for a bare name against `path`: the first executable match decides, and a
+ * match found relative to the working directory is refused (Go's `ErrDot`).
+ */
+export function lookPath(command: string, path: string | undefined): string {
+  const search = path ?? "";
+  // Go's filepath.SplitList: an empty PATH has no entries; an empty entry of a longer one is ".".
+  for (const entry of search === "" ? [] : search.split(":")) {
+    const candidate = join(entry === "" ? "." : entry, command);
+    if (!executable(candidate)) continue;
+    if (!isAbsolute(candidate))
+      throw new Error(
+        `exec: ${goQuote(command)}: cannot run executable found relative to current directory`,
+      );
+    return candidate;
+  }
+  throw new Error(`exec: ${goQuote(command)}: executable file not found in $PATH`);
+}
+
+function executable(path: string): boolean {
+  try {
+    if (statSync(path).isDirectory()) return false;
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
   }
 }
 

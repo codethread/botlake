@@ -9,6 +9,7 @@
  */
 import { initialTransition, setup, transition, type SnapshotFrom } from "xstate";
 
+import { goSignalText } from "../go-signal.ts";
 import type { DrainReason } from "../wire/client.ts";
 import { goQuote, sprint } from "../wire/go-value.ts";
 import { type LakeReply, lakeWireVersion } from "../wire/lake.ts";
@@ -579,7 +580,7 @@ export function admittance(snapshot: MemberSnapshot, generation: string): Admitt
 export function describeExit(status: ExitStatus): string {
   if (status.code !== null) return `exit status ${status.code}`;
   const signal = status.signal ?? "unknown";
-  return `signal: ${signalDescriptions.get(signal) ?? signal}`;
+  return `signal: ${goSignalText(signal) ?? signal}`;
 }
 
 // -- Private helpers --
@@ -657,14 +658,3 @@ function uncleanExit(exit: ExitStatus): boolean {
 function stopExitMessage(exit: ExitStatus): string {
   return `lake exited during stop: ${describeExit(exit)}`;
 }
-
-/** Go's `syscall.Signal` text for the signals a lake usually dies of, the same on every platform. */
-const signalDescriptions: ReadonlyMap<string, string> = new Map([
-  ["SIGHUP", "hangup"],
-  ["SIGINT", "interrupt"],
-  ["SIGQUIT", "quit"],
-  ["SIGKILL", "killed"],
-  ["SIGSEGV", "segmentation fault"],
-  ["SIGPIPE", "broken pipe"],
-  ["SIGTERM", "terminated"],
-]);
