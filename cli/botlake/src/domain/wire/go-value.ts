@@ -82,13 +82,33 @@ function scalar(value: null | boolean | number | string): string {
   return String(value);
 }
 
-function formatValue(value: Json): string {
-  if (value === null) return "<nil>";
-  if (typeof value === "number") return formatFloat(value);
-  if (typeof value !== "object") return String(value);
-  if (isArray(value)) return `[${value.map((item) => formatValue(item)).join(" ")}]`;
-  const entries = Object.entries(value).toSorted(([a], [b]) => compareBytes(a, b));
-  return `map[${entries.map(([key, item]) => `${key}:${formatValue(item)}`).join(" ")}]`;
+/** Iterative, like `goValue`: the scanner admits nesting deeper than the call stack allows. */
+function formatValue(root: Json): string {
+  const out: string[] = [];
+  const work: ({ readonly value: Json } | string)[] = [{ value: root }];
+  for (let next = work.pop(); next !== undefined; next = work.pop()) {
+    if (typeof next === "string") {
+      out.push(next);
+      continue;
+    }
+    const { value } = next;
+    if (value === null) out.push("<nil>");
+    else if (typeof value === "number") out.push(formatFloat(value));
+    else if (typeof value !== "object") out.push(String(value));
+    else {
+      const entries = isArray(value)
+        ? value.map((item) => ["", item] as const)
+        : Object.entries(value)
+            .toSorted(([a], [b]) => compareBytes(a, b))
+            .map(([key, item]) => [`${key}:`, item] as const);
+      const parts: ({ readonly value: Json } | string)[] = [isArray(value) ? "[" : "map["];
+      for (const [index, [prefix, item]] of entries.entries())
+        parts.push(`${index > 0 ? " " : ""}${prefix}`, { value: item });
+      parts.push("]");
+      work.push(...parts.toReversed());
+    }
+  }
+  return out.join("");
 }
 
 /** `%v` of a float64: shortest digits, in exponent form outside [1e-4, 1e6). */
