@@ -126,7 +126,38 @@
                 "message": "The domain is pure: it imports only the domain."
               },
               {
-                "group": ["node:*", "!node:path", "bun", "bun:*"],
+                "group": [
+                  "node:*",
+                  "!node:path",
+                  "bun",
+                  "bun:*",
+                  "assert",
+                  "buffer",
+                  "child_process",
+                  "crypto",
+                  "dgram",
+                  "dns",
+                  "events",
+                  "fs",
+                  "http",
+                  "http2",
+                  "https",
+                  "module",
+                  "net",
+                  "os",
+                  "perf_hooks",
+                  "process",
+                  "readline",
+                  "timers",
+                  "tls",
+                  "tty",
+                  "url",
+                  "util",
+                  "v8",
+                  "vm",
+                  "worker_threads",
+                  "zlib"
+                ],
                 "message": "Runtime APIs belong in adapters; take them through a port or an Effect service."
               }
             ]
@@ -189,11 +220,42 @@
           {
             "patterns": [
               {
-                "group": ["../application/*", "../adapters/*", "../entrypoints/*"],
+                "group": ["**/application/*", "**/adapters/*", "**/entrypoints/*"],
                 "message": "Ports depend only on the domain."
               },
               {
-                "group": ["node:*", "!node:path", "bun", "bun:*"],
+                "group": [
+                  "node:*",
+                  "!node:path",
+                  "bun",
+                  "bun:*",
+                  "assert",
+                  "buffer",
+                  "child_process",
+                  "crypto",
+                  "dgram",
+                  "dns",
+                  "events",
+                  "fs",
+                  "http",
+                  "http2",
+                  "https",
+                  "module",
+                  "net",
+                  "os",
+                  "perf_hooks",
+                  "process",
+                  "readline",
+                  "timers",
+                  "tls",
+                  "tty",
+                  "url",
+                  "util",
+                  "v8",
+                  "vm",
+                  "worker_threads",
+                  "zlib"
+                ],
                 "message": "Runtime APIs belong in adapters; take them through a port or an Effect service."
               }
             ]
@@ -256,11 +318,42 @@
           {
             "patterns": [
               {
-                "group": ["../adapters/*", "../entrypoints/*"],
+                "group": ["**/adapters/*", "**/entrypoints/*"],
                 "message": "The application reaches adapters only through ports."
               },
               {
-                "group": ["node:*", "!node:path", "bun", "bun:*"],
+                "group": [
+                  "node:*",
+                  "!node:path",
+                  "bun",
+                  "bun:*",
+                  "assert",
+                  "buffer",
+                  "child_process",
+                  "crypto",
+                  "dgram",
+                  "dns",
+                  "events",
+                  "fs",
+                  "http",
+                  "http2",
+                  "https",
+                  "module",
+                  "net",
+                  "os",
+                  "perf_hooks",
+                  "process",
+                  "readline",
+                  "timers",
+                  "tls",
+                  "tty",
+                  "url",
+                  "util",
+                  "v8",
+                  "vm",
+                  "worker_threads",
+                  "zlib"
+                ],
                 "message": "Runtime APIs belong in adapters; take them through a port or an Effect service."
               }
             ]
@@ -323,7 +416,7 @@
           {
             "patterns": [
               {
-                "group": ["../application/*", "../entrypoints/*"],
+                "group": ["**/application/*", "**/entrypoints/*"],
                 "message": "Adapters implement ports; they do not import the application."
               }
             ]
@@ -340,13 +433,13 @@
             "patterns": [
               {
                 "group": [
-                  "./start.ts",
-                  "../application/*",
-                  "!../application/evaluation.ts",
-                  "../adapters/*",
-                  "!../adapters/go-path.ts",
-                  "!../adapters/jobs.ts",
-                  "!../adapters/native.ts"
+                  "**/start.ts",
+                  "**/application/*",
+                  "!**/application/evaluation.ts",
+                  "**/adapters/*",
+                  "!**/adapters/go-path.ts",
+                  "!**/adapters/jobs.ts",
+                  "!**/adapters/native.ts"
                 ],
                 "message": "Admin commands do not import the supervisor graph; main loads start.ts lazily."
               }

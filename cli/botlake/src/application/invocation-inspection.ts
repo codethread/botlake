@@ -12,7 +12,7 @@ type Identity = {
 };
 
 interface Sample extends Identity {
-  readonly started: number;
+  readonly started: bigint;
   phase: Phase;
   streaming: boolean;
   blockedOnReader: boolean;
@@ -34,7 +34,7 @@ export function invocationInspection(clock: Clock.Clock) {
               generation: inspectIdentity(generation),
               requestId: inspectIdentity(requestId),
               invocationId: inspectIdentity(invocationId),
-              started: clock.currentTimeMillisUnsafe(),
+              started: clock.monotonicTimeNanosUnsafe(),
               phase: "admitted",
               streaming: false,
               blockedOnReader: false,
@@ -63,7 +63,7 @@ export function invocationInspection(clock: Clock.Clock) {
       };
     },
     inspect() {
-      const now = clock.currentTimeMillisUnsafe();
+      const now = clock.monotonicTimeNanosUnsafe();
       return {
         inFlight,
         omitted: inFlight - samples.size,
@@ -73,7 +73,7 @@ export function invocationInspection(clock: Clock.Clock) {
           generation: item.generation,
           requestId: item.requestId,
           invocationId: item.invocationId,
-          ageMs: now - item.started,
+          ageMs: Number((now - item.started) / 1_000_000n),
           phase: item.phase,
           streaming: item.streaming,
           // Waiting for upstream data, not a test of liveness or a timeout.

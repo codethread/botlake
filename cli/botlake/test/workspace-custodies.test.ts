@@ -11,7 +11,7 @@ const alpha = "/workspace/alpha";
 const beta = "/workspace/beta";
 const root = "/home/processes/a468657b2a0450e746e8e729d5e307985c208c73881831525f10d3d85f674179";
 
-test("reopening a canonical workspace keeps its ledger; launches use the current environment", async () => {
+test("reopening a canonical workspace keeps its custody; launches use the current environment", async () => {
   const native = fakeCustody(({ payload }) => payload);
   let env = { PATH: "/first" };
   const custody = workspaceCustodies(native, () => env);
@@ -87,11 +87,11 @@ test("no launch or late opener slips behind an in-progress fatal census", async 
             opening.resolve();
             yield* Effect.promise(() => opened.promise);
           }
-          const ledger = yield* native.open(path);
+          const inner = yield* native.open(path);
           return {
-            ...ledger,
+            ...inner,
             sealAndListLive: Effect.gen(function* () {
-              const rows = yield* ledger.sealAndListLive;
+              const rows = yield* inner.sealAndListLive;
               reporting.resolve();
               yield* Effect.promise(() => reported.promise);
               return rows;
@@ -130,14 +130,14 @@ test("one failed native inspection or shutdown does not skip a sibling", async (
   const custody = workspaceCustodies(
     {
       open: (path) =>
-        Effect.map(native.open(path), (ledger) =>
+        Effect.map(native.open(path), (opened) =>
           path === alpha
             ? {
-                ...ledger,
+                ...opened,
                 activeProcesses: Effect.fail(new Error("ledger unreadable")),
                 shutdown: Effect.fail(new Error("uncertain tree cleanup")),
               }
-            : { ...ledger, activeProcesses: Effect.succeed(rows) },
+            : { ...opened, activeProcesses: Effect.succeed(rows) },
         ),
     },
     () => ({}),

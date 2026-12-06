@@ -87,7 +87,7 @@ export interface Supervisor {
 
 export const makeSupervisor = Effect.fnUntraced(function* (options: SupervisorOptions) {
   const { custody, canonical, facts } = options;
-  const startedAt = yield* Clock.currentTimeMillis;
+  const startedAt = yield* Clock.monotonicTimeNanos;
   const fatal = Deferred.makeUnsafe<Cause.Cause<unknown>>();
   const stopRequested = Deferred.makeUnsafe<void>();
   const members = yield* makeMembers({
@@ -202,13 +202,13 @@ export const makeSupervisor = Effect.fnUntraced(function* (options: SupervisorOp
         return Effect.flatMap(restartHost(members, request.requestId), answer);
       case "inspect":
       case "status":
-        return Effect.all([custody.snapshot, Clock.currentTimeMillis]).pipe(
+        return Effect.all([custody.snapshot, Clock.monotonicTimeNanos]).pipe(
           Effect.flatMap(([snapshot, now]) => {
             const result =
               operation === "inspect"
                 ? buildInspectSnapshot({
                     facts,
-                    uptimeMs: now - startedAt,
+                    uptimeMs: Number((now - startedAt) / 1_000_000n),
                     memory: options.memory(),
                     members,
                     transport,

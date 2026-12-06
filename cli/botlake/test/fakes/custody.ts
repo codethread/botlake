@@ -31,7 +31,7 @@ export interface FakeCustodyWorkspace {
 export interface FakeCustody extends CustodyPort {
   /** One per `open`, in order: like the addon, every open starts a fresh ledger. */
   readonly workspaces: readonly (FakeCustodyWorkspace & { readonly root: string })[];
-  /** The most recently opened ledger for a canonical workspace path. */
+  /** The most recently opened custody for a canonical workspace path. */
   workspace(path: string): FakeCustodyWorkspace;
 }
 
