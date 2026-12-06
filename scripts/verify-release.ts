@@ -308,7 +308,6 @@ export const workAutoBot = createWorkAutoBot({agents, work});
     }),
   );
   run(join(root, "node_modules/.bin/tsc"), ["--project", join(config, "tsconfig.json")], config);
-  // Verifies the executables that ship: Go `botlake` until the Bun build becomes the default.
   await buildCli(bin);
   const cliVersion = (await readFile(join(root, "cli/internal/app/VERSION"), "utf8")).trim();
   for (const command of ["botlake", "bl"]) {
@@ -356,17 +355,8 @@ export const workAutoBot = createWorkAutoBot({agents, work});
     info.extensions.length,
     packages.filter(({ directory }) => directory.startsWith("extensions/")).length,
   );
-  assert.equal(
-    info.extensions.filter(({ source, packageJson }) => source === null && packageJson === null)
-      .length,
-    1,
-    "The configured ct-config UI descriptor is the only extension without direct package provenance",
-  );
   for (const extension of info.extensions) {
-    assert.equal(extension.specifier, null);
-    assert.equal(extension.module, null);
     for (const path of [extension.source, extension.packageJson]) {
-      if (path === null) continue;
       assert.ok(
         path.startsWith(`${installedRoot}${sep}`),
         `Lake resolved outside the fresh consumer: ${path}`,
@@ -539,10 +529,8 @@ function registryMetadata(value: unknown): RegistryMetadata {
 function lakeInfo(value: unknown): {
   packageJson: string;
   extensions: Array<{
-    specifier: null;
-    module: null;
-    source: string | null;
-    packageJson: string | null;
+    source: string;
+    packageJson: string;
   }>;
 } {
   assertRecord(value, "lake info");
@@ -560,10 +548,9 @@ function lakeInfo(value: unknown): {
       const extensionPackageJson = extension["packageJson"];
       assert.equal(specifier, null);
       assert.equal(module, null);
-      if (source !== null) assertNonEmptyString(source, "extension source");
-      if (extensionPackageJson !== null)
-        assertNonEmptyString(extensionPackageJson, "extension packageJson");
-      return { specifier, module, source, packageJson: extensionPackageJson };
+      assertNonEmptyString(source, "extension source");
+      assertNonEmptyString(extensionPackageJson, "extension packageJson");
+      return { source, packageJson: extensionPackageJson };
     }),
   };
 }

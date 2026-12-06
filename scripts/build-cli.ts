@@ -18,21 +18,33 @@ export const bunCompileFlags = [
 export async function buildCli(destination: string, profile: "dev" | "release" = "release") {
   const output = resolve(destination);
   await mkdir(output, { recursive: true });
+  const { bl, addon } = await buildRust([profile === "release" ? "--release" : "--quiet"]);
+  await run(["install", "-m", "755", bl, join(output, "bl")], root);
+  // bl stamps the worktree revision (or "development" outside Git). Go's own VCS
+  // discovery can pick the main checkout when a linked worktree sits underneath it.
+  const version: unknown = JSON.parse(await run([bl, "--version"], root));
+  if (
+    !record(version) ||
+    typeof version["cli_build_id"] !== "string" ||
+    version["cli_build_id"] === ""
+  )
+    throw new Error("bl --version did not report a cli_build_id");
+  const buildId = version["cli_build_id"];
+  await buildBunSupervisor(output, addon, buildId);
   await run(
     [
       "go",
       "build",
       ...(profile === "dev" ? ["-trimpath"] : []),
+      "-ldflags",
+      `-X botlake/internal/app.packagedBuildID=${buildId}`,
       "-o",
-      join(output, "botlake"),
+      join(output, "botlake-go"),
       "./cmd/botlake",
     ],
     join(root, "cli"),
     profile === "dev" ? { ...process.env, GOPROXY: "off" } : process.env,
   );
-  const { bl, addon } = await buildRust([profile === "release" ? "--release" : "--quiet"]);
-  await run(["install", "-m", "755", bl, join(output, "bl")], root);
-  await buildBunSupervisor(output, addon);
 }
 
 export async function buildRust(flags: string[]) {
@@ -71,22 +83,13 @@ export async function compileNativeBun(
   }
 }
 
-async function buildBunSupervisor(output: string, addon: string): Promise<void> {
+async function buildBunSupervisor(output: string, addon: string, buildId: string): Promise<void> {
   const cwd = join(root, "cli/botlake");
   if (!existsSync(join(cwd, "node_modules")))
     throw new Error(`${cwd} has no dependencies; run bun install --frozen-lockfile there`);
-  // Go derives the build ID from its VCS stamp; reuse it so both executables report one ID.
-  const version: unknown = JSON.parse(await run([join(output, "botlake"), "--version"], root));
-  if (
-    typeof version !== "object" ||
-    version === null ||
-    !("cli_build_id" in version) ||
-    typeof version.cli_build_id !== "string"
-  )
-    throw new Error("Go botlake --version did not report a cli_build_id");
-  await compileNativeBun("src/entrypoints/main.ts", join(output, "botlake-bun"), addon, [
+  await compileNativeBun("src/entrypoints/main.ts", join(output, "botlake"), addon, [
     "--define",
-    `BOTLAKE_BUILD_ID=${JSON.stringify(version.cli_build_id)}`,
+    `BOTLAKE_BUILD_ID=${JSON.stringify(buildId)}`,
   ]);
 }
 

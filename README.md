@@ -33,7 +33,7 @@ Upgrade with `brew upgrade codethread/botlake/botlake`. A running supervisor kee
 
 ## Development setup
 
-Install mise, trust this repository's `mise.toml` if prompted, and run `mise run` (or `mise run bootstrap`) from the checkout root. It prepares pinned Bun, Go and Rust toolchains, workspace dependencies, agent skills, and local CLI binaries (`botlake` in Go and `bl` in Rust) without starting services or installing global commands. With a supervisor already running, `mise run setup` also starts the development lake. The explicit `mise run install` installs the CLIs into `GOBIN` or `~/.local/bin`; dots uses that task during authorized host bootstrap.
+Install mise, trust this repository's `mise.toml` if prompted, and run `mise run` (or `mise run bootstrap`) from the checkout root. It prepares pinned Bun, Go and Rust toolchains, workspace dependencies, agent skills, and local CLI binaries (compiled Bun `botlake`, Rust `bl` and the `botlake-go` reference) without starting services or installing global commands. With a supervisor already running, `mise run setup` also starts the development lake. The explicit `mise run install` installs the CLIs into `GOBIN` or `~/.local/bin`; dots uses that task during authorized host bootstrap.
 
 ## License
 

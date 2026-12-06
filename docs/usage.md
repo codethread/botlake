@@ -48,7 +48,7 @@ export const lake = createLake({
 
 `botlake status` reports `coreVersion` and `lakeWireVersion` per member, as do `botlake lake list`, lake lifecycle responses and `botlake lake status`. The top-level `protocolVersion` describes CLI–supervisor communication, not lake compatibility. `botlake lake info` reports `coreVersion` from the lake's installed `@botlake/core/package.json` and the core-defined `lakeWireVersion`. The supervisor checks wire compatibility before activating extensions; a mismatch fails startup with both versions. Declare core requirements in package dependencies and extension peer dependencies; the lake definition needs no version constraint.
 
-The definition is trusted TypeScript and is imported only during explicit start or restart. Each lake therefore runs the runner and core pinned by its own `.botlake/bun.lock`; the Go supervisor does not parse TypeScript or share a Bun host between lakes.
+The definition is trusted TypeScript and is imported only during explicit start or restart. Each lake therefore runs the runner and core pinned by its own `.botlake/bun.lock`; the supervisor does not import the lake definition or share a Bun host between lakes.
 
 CLI workspace selection is `--workspace PATH|NAME`, then nonempty `BL_WORKSPACE`, then Git discovery. Git discovery uses the main checkout's configuration and `.botlake/world.db`, shared by subdirectories and linked worktrees; worktree-local configurations are ignored. Outside Git, set `BL_WORKSPACE` or pass `--workspace`. Published names select active lakes; a new lake needs a path.
 

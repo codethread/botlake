@@ -4,9 +4,9 @@
  *
  *   TMPDIR=/tmp/claude bun scripts/supervisor-parity.ts [wire|lifecycle|cli|custody]
  *   BOTLAKE_SUPERVISOR=bun BOTLAKE_ADMIN=go ...      # independent candidate selectors
- *   ... scripts/supervisor-parity.ts --capture [category]   # explicitly regenerate Go evidence
+ *   BOTLAKE_SUPERVISOR=go BOTLAKE_ADMIN=go bun scripts/supervisor-parity.ts --capture [category]   # explicitly regenerate Go evidence
  *
- * Use the repository CPU queue for full runs. With no selectors the replay is strictly Go/Go: no
+ * Use the repository CPU queue for full runs. Set both selectors to go for a strict baseline replay: no
  * divergence rules can excuse an unstable capture. In each vectors/<category>/go.json, row order is scenario order; strings are UTF-8 transcripts (not parsed JS numbers). Large padded
  * requests store a byte recipe rather than megabytes of spaces. @parity: labels identify the
  * fixture root, reference build ID and first-seen transient identities, scoped to one fixture.
@@ -58,7 +58,7 @@ for (const category of selected) {
   const host = await system(pairing);
   let trace: Trace;
   try {
-    const go = Bun.spawnSync([join(dirname(host.supervisorBin), "botlake"), "--version"], {
+    const go = Bun.spawnSync([join(dirname(host.supervisorBin), "botlake-go"), "--version"], {
       env: host.env,
       cwd: host.dir,
     });

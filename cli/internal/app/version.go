@@ -12,6 +12,9 @@ var releaseVersion string
 
 var Version = strings.TrimSpace(releaseVersion)
 
+// Set by the multi-CLI package build. Plain `go build` uses its own VCS stamp.
+var packagedBuildID string
+
 const protocolVersion = 1
 
 func printVersion() int {
@@ -21,6 +24,10 @@ func printVersion() int {
 }
 
 func buildID() string {
+	if packagedBuildID != "" {
+		return packagedBuildID
+	}
+
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, setting := range info.Settings {
 			if setting.Key == "vcs.revision" {

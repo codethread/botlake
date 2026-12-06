@@ -31,12 +31,12 @@ export function selectedPairing(): Pairing {
 export async function executables(pairing = selectedPairing()): Promise<Executables> {
   const bin = await builtCli();
   const path = (selected: Implementation) =>
-    join(bin, selected === "go" ? "botlake" : "botlake-bun");
+    join(bin, selected === "go" ? "botlake-go" : "botlake");
   return { supervisor: path(pairing.supervisor), admin: path(pairing.admin), bl: join(bin, "bl") };
 }
 
 function implementation(variable: "BOTLAKE_SUPERVISOR" | "BOTLAKE_ADMIN"): Implementation {
-  const value = process.env[variable] ?? "go";
+  const value = process.env[variable] ?? "bun";
   if (value === "go" || value === "bun") return value;
   throw new Error(`${variable} must be go or bun, not ${JSON.stringify(value)}`);
 }

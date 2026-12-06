@@ -1,3 +1,5 @@
+import { tmpdir } from "node:os";
+
 import type { ActiveProcess, LiveHandle } from "../ports/custody.ts";
 import type { JobExit, JobSpec } from "../ports/jobs.ts";
 
@@ -68,7 +70,7 @@ export function loadNative(): Native {
     return require("botlake-native.node") as Native;
   } catch (cause) {
     throw new Error(
-      `cannot load botlake-native.node: ${String(cause)}; check the native architecture and that the temporary directory is writable`,
+      `cannot load botlake-native.node: ${String(cause)}; check the native architecture and that the temporary directory is writable (${tmpdir()})`,
       { cause },
     );
   }

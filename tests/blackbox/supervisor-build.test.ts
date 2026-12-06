@@ -35,8 +35,10 @@ test("compiled Bun executables ignore .env and bunfig.toml in the working direct
     );
 
     const bin = await builtCli();
-    const go = await run([join(bin, "botlake"), "--version"], cwd);
-    expect(await run([join(bin, "botlake-bun"), "--version"], cwd)).toEqual(go);
+    const go = await run([join(bin, "botlake-go"), "--version"], cwd);
+    const bl = await run([join(bin, "bl"), "--version"], cwd);
+    expect(JSON.parse(bl.stdout)).toEqual(JSON.parse(go.stdout));
+    expect(await run([join(bin, "botlake"), "--version"], cwd)).toEqual(go);
     expect(await Bun.file(marker).exists()).toBe(false);
 
     // The shipped executable cannot print its environment, so a probe built the same way does.

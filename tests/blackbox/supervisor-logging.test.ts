@@ -65,7 +65,7 @@ async function checkLogging(mode: string, inspect: () => Promise<unknown>) {
 test.each(["closed", "stalled"])(
   "Bun supervisor keeps serving with %s stderr reader",
   async (mode) => {
-    const binary = join(await builtCli(), "botlake-bun");
+    const binary = join(await builtCli(), "botlake");
     const home = await mkdtemp(join(tmpdir(), "log-pipe-"));
     const fifo = join(home, "stderr");
     const env = { BL_HOME: home, BL_AUDIENCE: "test" };

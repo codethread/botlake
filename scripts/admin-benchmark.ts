@@ -18,7 +18,7 @@ const warmups = 10;
 const limitMs = 15;
 const host = await system({ supervisor: "go", admin: "go" });
 try {
-  const bins = { go: host.supervisorBin, bun: join(dirname(host.supervisorBin), "botlake-bun") };
+  const bins = { go: host.supervisorBin, bun: join(dirname(host.supervisorBin), "botlake") };
   const env = {
     BL_HOME: host.home,
     HOME: host.dir,
