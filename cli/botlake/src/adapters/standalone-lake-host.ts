@@ -8,7 +8,7 @@ import type { LeasePort } from "../ports/lease.ts";
 import { io, asError } from "./io.ts";
 import { lakeReplies, makeReplyQueue } from "./lake-replies.ts";
 import { createRun } from "./lake-run.ts";
-import { nativeLease } from "./lease.ts";
+import { nativeLease, probeLease } from "./lease.ts";
 
 interface Options {
   readonly home: string;
@@ -61,19 +61,14 @@ export function standaloneLakeHost({
         child.exitCode !== 0 ||
         phase === "failed" ||
         phase === "reply-error";
-      const ownership = yield* Effect.result(Effect.scoped(lease.tryAcquire(run.lock)));
+      const ownership = yield* probeLease(lease, run.lock);
       const artifacts = yield* Effect.result(io(() => run.finish(unexpected)));
       const exit: MemberExit = {
         code: child.exitCode,
         signal: child.signalCode === null ? null : String(child.signalCode),
         phase,
         forced,
-        lease: Result.isFailure(ownership)
-          ? "unknown"
-          : ownership.success === null
-            ? "busy"
-            : "available",
-        ...(Result.isFailure(ownership) ? { leaseError: ownership.failure.message } : {}),
+        ...ownership,
         logPath: Result.isSuccess(artifacts) ? artifacts.success : null,
         ...(Result.isFailure(artifacts) ? { artifactError: artifacts.failure.message } : {}),
       };

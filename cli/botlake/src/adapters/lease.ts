@@ -1,7 +1,10 @@
 import { closeSync } from "node:fs";
 
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 
+import type { MemberExit } from "../ports/lake-host.ts";
 import type { LeasePort } from "../ports/lease.ts";
 import { io } from "./io.ts";
 import { loadNative } from "./native.ts";
@@ -16,3 +19,16 @@ export const nativeLease: LeasePort = {
         }),
     ),
 };
+
+/** Probe on a fresh open after reap. Its close is part of the evidence, not part of
+ * member custody: even a finalizer defect here cannot invalidate the wait result. */
+export function probeLease(
+  lease: LeasePort,
+  path: string,
+): Effect.Effect<Pick<MemberExit, "lease" | "leaseError">> {
+  return Effect.map(Effect.exit(Effect.scoped(lease.tryAcquire(path))), (result) =>
+    Exit.isFailure(result)
+      ? { lease: "unknown", leaseError: Cause.pretty(result.cause) }
+      : { lease: result.value === null ? "busy" : "available" },
+  );
+}
