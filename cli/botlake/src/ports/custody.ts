@@ -15,7 +15,7 @@ export interface LiveHandle extends ActiveProcess {
  * One workspace's process custody. Rust owns every `process.*` schema, record and tree; this
  * relays bytes and holds no process state.
  */
-export interface CustodyHandle {
+export interface Custody {
   /**
    * `payload` is the request as it arrived (unshared storage) and the reply is the result JSON. Both `payload` and
    * `env` are copied during the call. Interrupting the caller abandons the reply only: the operation
@@ -44,5 +44,5 @@ export interface CustodyPort {
    * scope. The application's shutdown owner calls `shutdown`. A supervisor that dies without an
    * orderly stop must not, so nothing here finalizes on its own.
    */
-  readonly open: (workspace: string) => Effect.Effect<CustodyHandle, Error>;
+  readonly open: (workspace: string) => Effect.Effect<Custody, Error>;
 }

@@ -313,7 +313,7 @@ impl Harness {
         let env = Env::from([("PATH".into(), "/bin".into())]);
         let reply = self
             .custody
-            .call(operation, payload.to_string().as_bytes(), &env);
+            .request(operation, payload.to_string().as_bytes(), &env);
         self.settle();
         reply
     }
@@ -968,7 +968,7 @@ fn shared_observer_fault_is_visible_and_refuses_new_launches() {
     let spec = h.spec("/bin/true");
     let launch_sibling = |key| {
         let payload = json!({ "owner": OWNER, "key": key, "launch_spec": spec });
-        let Reply::Ready(result) = sibling.call(
+        let Reply::Ready(result) = sibling.request(
             "process.launch",
             payload.to_string().as_bytes(),
             &Env::new(),

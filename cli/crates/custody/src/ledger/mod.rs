@@ -221,7 +221,7 @@ where
     }
 
     /// `env` is consulted only by `process.launch`.
-    pub fn call(&self, operation: &str, payload: &[u8], env: &Env) -> Reply {
+    pub fn request(&self, operation: &str, payload: &[u8], env: &Env) -> Reply {
         self.shared
             .contain(|| self.shared.dispatch(operation, payload, env))
             .unwrap_or_else(|error| Reply::Ready(Err(error)))

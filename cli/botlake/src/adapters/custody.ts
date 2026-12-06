@@ -3,13 +3,13 @@ import { join } from "node:path";
 
 import * as Effect from "effect/Effect";
 
-import type { CustodyHandle, CustodyPort } from "../ports/custody.ts";
+import type { Custody, CustodyPort } from "../ports/custody.ts";
 import { asError } from "./io.ts";
 import { type Native, type NativeCustody, loadNative } from "./native.ts";
 
 const call = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: asError });
 
-function handle(native: NativeCustody): CustodyHandle {
+function custody(native: NativeCustody): Custody {
   return {
     // The addon copies both arguments as it is called and runs the operation to completion on its
     // own threads. Effect's interruption detaches this promise; it has no way to reach the operation.
@@ -21,7 +21,7 @@ function handle(native: NativeCustody): CustodyHandle {
   };
 }
 
-/** Each workspace's ledger lives under `<home>/processes/<sha256 of its canonical path>`. */
+/** Each workspace's custody keeps its ledger under `<home>/processes/<sha256 of its canonical path>`. */
 export function nativeCustody(
   home: string,
   load: () => Pick<Native, "openCustody"> = loadNative,
@@ -30,7 +30,7 @@ export function nativeCustody(
     open: (workspace) =>
       call(async () => {
         const root = join(home, "processes", createHash("sha256").update(workspace).digest("hex"));
-        return handle(await load().openCustody(root));
+        return custody(await load().openCustody(root));
       }),
   };
 }

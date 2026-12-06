@@ -1,15 +1,15 @@
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
-import type { ActiveProcess, CustodyHandle, CustodyPort } from "../ports/custody.ts";
+import type { ActiveProcess, Custody, CustodyPort } from "../ports/custody.ts";
 import type { WorkspaceCustodies } from "../ports/workspace-custodies.ts";
 
-/** The supervisor owns these ledgers, not the individual lake generations. */
+/** The supervisor owns each workspace's custody, not the individual lake generations. */
 export function workspaceCustodies(
-  custody: CustodyPort,
+  port: CustodyPort,
   environment: () => Readonly<Record<string, string>>,
 ): WorkspaceCustodies {
-  const ledgers = new Map<string, CustodyHandle>();
+  const custodies = new Map<string, Custody>();
   let sealed = false;
   const refusing = () => Effect.fail(new Error("supervisor is exiting"));
   const parallel = { concurrency: "unbounded", discard: true } as const;
@@ -20,11 +20,11 @@ export function workspaceCustodies(
     const activeProcesses: Record<string, readonly ActiveProcess[]> = {};
     const custodyFaults: Record<string, string> = {};
     yield* Effect.forEach(
-      ledgers,
-      ([member, ledger]) =>
+      custodies,
+      ([member, custody]) =>
         Effect.gen(function* () {
-          const active = yield* Effect.result(ledger.activeProcesses);
-          const fault = yield* Effect.result(ledger.fault);
+          const active = yield* Effect.result(custody.activeProcesses);
+          const fault = yield* Effect.result(custody.fault);
           const errors: string[] = [];
           if (Result.isFailure(active))
             errors.push(`reading active processes: ${active.failure.message}`);
@@ -44,19 +44,19 @@ export function workspaceCustodies(
     open: (workspace) =>
       Effect.gen(function* () {
         if (sealed) return yield* refusing();
-        if (ledgers.has(workspace)) return;
-        const ledger = yield* custody.open(workspace);
+        if (custodies.has(workspace)) return;
+        const custody = yield* port.open(workspace);
         if (sealed) return yield* refusing();
-        ledgers.set(workspace, ledger);
+        custodies.set(workspace, custody);
       }),
     request: (workspace, operation, payload) =>
       Effect.gen(function* () {
         if (sealed && operation === "process.launch") return yield* refusing();
-        const ledger = ledgers.get(workspace);
-        if (ledger === undefined)
+        const custody = custodies.get(workspace);
+        if (custody === undefined)
           return yield* Effect.fail(new Error("workspace has no process custody"));
         const env = operation === "process.launch" ? environment() : {};
-        return yield* ledger.request(operation, payload ?? new Uint8Array(), env);
+        return yield* custody.request(operation, payload ?? new Uint8Array(), env);
       }),
     snapshot,
     logLive: Effect.suspend(() => {
@@ -64,9 +64,9 @@ export function workspaceCustodies(
       // already in its executor (including those whose caller has gone away).
       sealed = true;
       return Effect.forEach(
-        ledgers,
-        ([member, ledger]) =>
-          ledger.sealAndListLive.pipe(
+        custodies,
+        ([member, custody]) =>
+          custody.sealAndListLive.pipe(
             Effect.flatMap((handles) =>
               Effect.forEach(
                 handles,
@@ -88,10 +88,10 @@ export function workspaceCustodies(
     }),
     shutdown: Effect.suspend(() =>
       Effect.forEach(
-        ledgers,
-        ([member, ledger]) =>
-          ledger.shutdown.pipe(
-            // Go reports a failed tree cleanup but still shuts the remaining ledgers and sockets.
+        custodies,
+        ([member, custody]) =>
+          custody.shutdown.pipe(
+            // Go reports a failed tree cleanup but still shuts the remaining custodies and sockets.
             Effect.catch((error) =>
               Effect.logError("custody shutdown failed", error.message).pipe(
                 Effect.annotateLogs({ member }),

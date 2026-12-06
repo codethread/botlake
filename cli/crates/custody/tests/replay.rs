@@ -74,7 +74,7 @@ impl Replay {
     fn wire(&mut self, operation: &str, payload: Value) -> String {
         let reply = self
             .custody
-            .call(operation, payload.to_string().as_bytes(), &self.env);
+            .request(operation, payload.to_string().as_bytes(), &self.env);
         let result = match reply {
             Reply::Ready(result) => result,
             Reply::Later(pending) => block_on(pending),

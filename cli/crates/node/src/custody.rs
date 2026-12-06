@@ -11,22 +11,22 @@ use napi_derive::napi;
 use std::{collections::BTreeMap, ffi::OsString, sync::Arc};
 
 #[napi]
-pub struct CustodyInstance {
-    ledger: Arc<Custody<Native>>,
+pub struct NativeCustody {
+    custody: Arc<Custody<Native>>,
 }
 
 #[napi(catch_unwind)]
-pub fn open_custody(env: &Env, root: String) -> Result<PromiseRaw<'_, CustodyInstance>> {
+pub fn open_custody(env: &Env, root: String) -> Result<PromiseRaw<'_, NativeCustody>> {
     bridge::promise(env, async move {
-        let ledger = Custody::new(
+        let custody = Custody::new(
             root,
             bridge::platform()?.clone(),
             Arc::new(SystemClock),
             Arc::new(bridge::executor()?.clone()),
         )
         .map_err(|e| Error::from_reason(e.to_string()))?;
-        Ok(CustodyInstance {
-            ledger: Arc::new(ledger),
+        Ok(NativeCustody {
+            custody: Arc::new(custody),
         })
     })
 }
@@ -50,7 +50,7 @@ pub struct LiveHandle {
 }
 
 #[napi]
-impl CustodyInstance {
+impl NativeCustody {
     #[napi(catch_unwind)]
     pub fn request<'e>(
         &self,
@@ -59,13 +59,13 @@ impl CustodyInstance {
         payload: OwnedBytes,
         environment: BTreeMap<String, String>,
     ) -> Result<PromiseRaw<'e, Uint8Array>> {
-        let ledger = self.ledger.clone();
+        let custody = self.custody.clone();
         bridge::promise(env, async move {
             let environment = environment
                 .into_iter()
                 .map(|(k, v)| (OsString::from(k), OsString::from(v)))
                 .collect();
-            let bytes = match ledger.call(&operation, &payload.0, &environment) {
+            let bytes = match custody.request(&operation, &payload.0, &environment) {
                 Reply::Ready(result) => result,
                 Reply::Later(pending) => pending.await,
             }
@@ -76,9 +76,9 @@ impl CustodyInstance {
 
     #[napi(catch_unwind)]
     pub fn active_processes<'e>(&self, env: &'e Env) -> Result<PromiseRaw<'e, Vec<ActiveProcess>>> {
-        let ledger = self.ledger.clone();
+        let custody = self.custody.clone();
         bridge::promise(env, async move {
-            Ok(ledger
+            Ok(custody
                 .active_processes()
                 .into_iter()
                 .map(|p| ActiveProcess {
@@ -92,9 +92,9 @@ impl CustodyInstance {
 
     #[napi(catch_unwind)]
     pub fn seal_and_list_live<'e>(&self, env: &'e Env) -> Result<PromiseRaw<'e, Vec<LiveHandle>>> {
-        let ledger = self.ledger.clone();
+        let custody = self.custody.clone();
         bridge::promise(env, async move {
-            Ok(ledger
+            Ok(custody
                 .seal_and_list_live()
                 .into_iter()
                 .map(|p| LiveHandle {
@@ -112,15 +112,15 @@ impl CustodyInstance {
 
     #[napi(catch_unwind)]
     pub fn fault<'e>(&self, env: &'e Env) -> Result<PromiseRaw<'e, Option<String>>> {
-        let ledger = self.ledger.clone();
-        bridge::promise(env, async move { Ok(ledger.fault()) })
+        let custody = self.custody.clone();
+        bridge::promise(env, async move { Ok(custody.fault()) })
     }
 
     #[napi(catch_unwind)]
     pub fn shutdown<'e>(&self, env: &'e Env) -> Result<PromiseRaw<'e, ()>> {
-        let ledger = self.ledger.clone();
+        let custody = self.custody.clone();
         bridge::promise(env, async move {
-            ledger
+            custody
                 .shutdown()
                 .await
                 .map_err(|e| Error::from_reason(e.message))
