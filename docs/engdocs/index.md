@@ -26,4 +26,4 @@
 
 ## Inspiration and reference port
 
-Canonical origin: [millstrand](https://github.com/codethread/millstrand).
+- [Canonical origin: millstrand](https://github.com/codethread/millstrand)

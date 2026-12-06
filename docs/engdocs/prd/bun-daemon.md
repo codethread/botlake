@@ -276,7 +276,7 @@ The CLI version stays in `cli/internal/app/VERSION` while Go exists. One build I
 
 | Kind | Scope | Run with |
 | --- | --- | --- |
-| Unit | Domain and application over in-memory ports with a test clock; Rust crates, including Go-trace replay | `bun run test:botlake`, `cargo test` |
+| Unit | Domain and application over in-memory ports with a test clock; Rust crates, including Go-trace replay | `bun run test:botlake`, `cargo test --manifest-path cli/Cargo.toml --workspace --locked` |
 | Contract | Each adapter against real sockets and processes: listener, transport, start, lake host, custody bridge, wait ownership under churn, the 310 s quiet stream | [Supervisor checks outside the suites](../development.md#supervisor-checks-outside-the-suites) |
 | Blackbox | The existing suite in every supervisor and admin pairing | `bun run test`, `bun run test:go-pairings` |
 | Parity | Go transcripts replayed against the selected pairing | `scripts/supervisor-parity.ts` |
@@ -317,8 +317,10 @@ Decisions left to the owner:
 
 Removing Go, in the release that retires it:
 
-- Delete `cli/cmd`, `cli/internal`, `cli/go.mod`, `cli/go.sum`, `check:go`, the Go toolchain pin, the `botlake-go` build and the fixture's Go selection.
-- Move the version file to `cli/VERSION` and update everything that reads it.
+- Pass the full parity pass first: the parity tool and the blackbox suite in every pairing, on the candidate.
+- Move the files Bun still reads from the Go tree before deleting it: `cli/internal/app/VERSION` to `cli/VERSION`, and `cli/internal/app/completions.zsh`. Update everything that reads them, including `scripts/verify-release.ts` and the Bun entrypoints.
+- Retire or adapt tooling that runs Go: the parity tool calls `botlake-go --version` even for Bun/Bun, `scripts/admin-benchmark.ts` starts a Go supervisor, and `scripts/build-cli.ts` builds `botlake-go`.
+- Then delete `cli/cmd`, `cli/internal`, `cli/go.mod`, `cli/go.sum`, `check:go`, the Go toolchain pin and the fixture's Go selection.
 - Change `Formula/botlake.rb` as the [release procedure](../cli-release.md) describes.
 
 Residual risks:

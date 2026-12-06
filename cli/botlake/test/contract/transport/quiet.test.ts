@@ -4,7 +4,7 @@
  *
  * Takes about 310 s, so it runs only when asked:
  *
- *   BOTLAKE_QUIET_CONTRACT=1 bun test test/contract/transport/quiet.test.ts
+ *   cd cli/botlake/test/contract && BOTLAKE_QUIET_CONTRACT=1 bun test transport/quiet.test.ts
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 

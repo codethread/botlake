@@ -15,9 +15,11 @@ The compiled Bun `botlake` and Rust `bl` binaries share the version in [`cli/int
    bun run test
    bun run test:go-pairings
    BOTLAKE_SUPERVISOR=bun BOTLAKE_ADMIN=bun bun scripts/supervisor-parity.ts
+   BOTLAKE_SUPERVISOR=bun BOTLAKE_ADMIN=go bun scripts/supervisor-parity.ts
+   BOTLAKE_SUPERVISOR=go BOTLAKE_ADMIN=bun bun scripts/supervisor-parity.ts
    ```
 
-   Also run the [supervisor checks outside the suites](development.md#supervisor-checks-outside-the-suites) and a candidate soak with `scripts/supervisor-soak.ts`. Blackbox tests use packed dependencies and disposable SQLite databases. Before tagging, extract `git archive HEAD` into a clean directory outside any checkout. With the pinned native toolchains on `PATH`, build from that archive **without** installing the root workspace:
+   Also run the [supervisor checks outside the suites](development.md#supervisor-checks-outside-the-suites). Blackbox tests use packed dependencies and disposable SQLite databases. Before tagging, extract `git archive HEAD` into a clean directory outside any checkout. With the pinned native toolchains on `PATH`, build from that archive **without** installing the root workspace:
 
    ```sh
    (cd cli/botlake && bun install --frozen-lockfile --ignore-scripts)
@@ -29,7 +31,7 @@ The compiled Bun `botlake` and Rust `bl` binaries share the version in [`cli/int
    bun scripts/installed-cli-smoke.ts "$prefix/bin"
    ```
 
-   Set `prefix` to a disposable absolute install prefix. The build compiles the locked Cargo workspace, stages its target-specific `botlake_node` cdylib as `botlake-native.node`, then embeds it in `botlake` with bytecode and cwd autoload disabled. `bl` supplies the build ID for both `botlake` and the uninstalled `out/botlake-go` reference (`development` in a plain archive). Check the version against `cli/internal/app/VERSION`. Build and smoke each shipping architecture natively; on macOS verify the final installed signature with `codesign --verify --strict`. Never use the host service for the smoke.
+   Set `prefix` to a disposable absolute install prefix. The build compiles the locked Cargo workspace, stages its target-specific `botlake_node` cdylib as `botlake-native.node`, then embeds it in `botlake` with bytecode and cwd autoload disabled. `bl` supplies the build ID for both `botlake` and the uninstalled `out/botlake-go` reference (`development` in a plain archive). Check the version against `cli/internal/app/VERSION`. Before tagging, soak the installed archive binaries for 24 hours from a bootstrapped checkout: `bun scripts/supervisor-soak.ts "$prefix/bin/botlake" "$prefix/bin/botlake" 86400 REPORT.json` must report a pass. Build and smoke each shipping architecture natively; on macOS verify the final installed signature with `codesign --verify --strict`. Never use the host service for the smoke.
 
 3. Integrate and push the verified candidate. Create an annotated `vVERSION` tag at that exact commit, push the tag, and create the GitHub release with curated notes. A draft release may stay unpublished while verifying the formula.
 4. Download the tagged source archive and calculate its checksum:

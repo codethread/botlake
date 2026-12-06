@@ -65,7 +65,7 @@ No suite above runs these. Run them by name when you change the supervisor, its 
 bash cli/botlake/test/standalone-lake-host-contract.sh # Lake host with real runners: handshake, lease, bounded exit, crash logs, child descriptors and mask
 bun cli/botlake/test/contract/custody/run.ts # Custody bridge, from source and embedded
 bun cli/crates/custody/proof/run.ts # Custody wait ownership under Bun child churn
-(cd cli/botlake && BOTLAKE_QUIET_CONTRACT=1 bun test test/contract/transport/quiet.test.ts) # 310 s quiet stream
+(cd cli/botlake/test/contract && BOTLAKE_QUIET_CONTRACT=1 bun test transport/quiet.test.ts) # 310 s quiet stream
 ```
 
 On Linux, run the custody contracts and the wait proof in a non-root container with a reaping init. The saturation probe that chose the lake transport, `cli/botlake/test/contract/transport/saturation-probe.ts`, documents its arguments in its header. `bun scripts/supervisor-soak.ts SUPERVISOR ADMIN SECONDS REPORT.json` soaks built executables; its header gives the durations and the pass conditions.
