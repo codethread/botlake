@@ -7,7 +7,6 @@ import type { GoJson } from "../domain/wire/encode.ts";
  * processes outlive lake restarts. Requests carry `process.*` payload bytes as they arrived and
  * return the result's bytes; the adapter owns decoding. A caller that goes away abandons only its
  * reply: reservations, fences and cleanup continue.
- *
  */
 export interface WorkspaceCustodies {
   /** Opens the workspace's instance unless it has one. Called before its lake spawns. */

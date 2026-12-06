@@ -38,8 +38,8 @@ import {
   type RegistryEvent,
 } from "../domain/lake/registry.ts";
 import type { DrainReason } from "../domain/wire/client.ts";
-import type { WorkspaceCustodies } from "../ports/workspace-custodies.ts";
 import type { HostedMember, LakeHostPort } from "../ports/lake-host.ts";
+import type { WorkspaceCustodies } from "../ports/workspace-custodies.ts";
 
 export interface MembersOptions {
   readonly host: LakeHostPort;

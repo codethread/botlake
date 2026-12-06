@@ -30,10 +30,10 @@ import {
   type Request,
 } from "../domain/wire/client.ts";
 import type { GoJson } from "../domain/wire/encode.ts";
-import type { WorkspaceCustodies } from "../ports/workspace-custodies.ts";
 import type { LakeHostPort } from "../ports/lake-host.ts";
 import type { LakeTransport } from "../ports/lake-transport.ts";
 import type { HandleRequest, Reply } from "../ports/listener.ts";
+import type { WorkspaceCustodies } from "../ports/workspace-custodies.ts";
 import { invoke } from "./invoke.ts";
 import { withLogContext } from "./logging.ts";
 import { makeMembers, type LifecycleRequest, type Settled } from "./members.ts";
