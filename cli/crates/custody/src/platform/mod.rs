@@ -40,6 +40,9 @@ pub trait Platform {
     fn signal(&self, child: &Self::Anchor, signal: i32) -> io::Result<()>;
     /// Exclude only the anchor itself if it is a zombie; descendant zombies count.
     fn members(&self, child: &Self::Anchor) -> io::Result<usize>;
+    /// Without blocking or reaping: has the leader exited? For a child whose
+    /// exit notice reported an observer failure.
+    fn exited(&self, child: &Self::Anchor) -> io::Result<bool>;
     /// Consume the anchor. May block if the owner has not yet received exit.
     fn reap(&self, child: Self::Anchor) -> io::Result<Exit>;
 }
@@ -62,15 +65,16 @@ impl Anchor {
     // Surfaces known wait theft before another operation. This check alone
     // cannot prove safety against an unrelated concurrent reaper; the Bun
     // ownership precondition is mandatory even on platforms with pidfds.
-    fn check_wait_owner(&self) -> io::Result<()> {
+    // Returns the peeked PID: nonzero once the leader has exited, unreaped.
+    fn check_wait_owner(&self) -> io::Result<libc::pid_t> {
         self.require_anchor()?;
-        if let Err(e) = peek(libc::P_PID, self.pid as _) {
+        let exited = peek(libc::P_PID, self.pid as _).inspect_err(|e| {
             if e.raw_os_error() == Some(libc::ECHILD) {
                 self.lost.store(true, Ordering::Release);
             }
-            return Err(e);
-        }
-        self.require_anchor()
+        })?;
+        self.require_anchor()?;
+        Ok(exited)
     }
 
     fn require_anchor(&self) -> io::Result<()> {
@@ -175,6 +179,10 @@ impl Platform for Native {
         }
     }
 
+    fn exited(&self, child: &Anchor) -> io::Result<bool> {
+        Ok(child.check_wait_owner()? != 0)
+    }
+
     fn reap(&self, child: Anchor) -> io::Result<Exit> {
         // A disconnected watcher also no longer uses this PID. Most observer
         // faults still allow targeted cleanup. Known wait theft never does.
@@ -230,6 +238,7 @@ mod tests {
         for error in [
             native.signal(&stale, 0).unwrap_err(),
             native.members(&stale).unwrap_err(),
+            native.exited(&stale).unwrap_err(),
             native.reap(stale).unwrap_err(),
         ] {
             assert_eq!(error.raw_os_error(), Some(libc::ECHILD));

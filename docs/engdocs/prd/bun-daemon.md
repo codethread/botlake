@@ -230,9 +230,10 @@ Each is recorded in a machine-readable list that the parity tool uses as its all
 | Child stdin | Supplied string uses a pipe | Nonempty input is staged on a private, unlinked file, read-only and seekable; empty input uses `/dev/null` | Deliver bytes then EOF without holding a feeder per quiet child |
 | Child command lookup | Bare name resolved before setting the child environment | Same lookup rules against the supplied child `PATH` | The supervisor passes its current environment explicitly |
 | Launch idempotence | Missing and empty variables compare equal | Structural comparison | Correctness |
-| Custody exit-observation failure | The reap is not claimed, so a cancel can signal while the leader is reaped | The reap is claimed first and cancel waits for it | A PGID is never signalled after its anchor is released |
+| Custody exit-observation failure | A blocking reap starts unclaimed, so a cancel can signal while the leader is reaped | The child stays cancellable; its exit is polled without blocking and the reap is claimed under the lock | A PGID is never signalled after its anchor is released, and no thread waits per child |
 | Lost custody wait status | Escalation continues and the stop reflects the group scan | The handle is fenced from signals and the stop is uncertain | Nothing proves which process a later signal would reach |
 | Panic in custody | The supervisor exits | That workspace's custody refuses launches and reports the fault | The failure stays in the smallest safe scope |
+| Child environment entries | A NUL byte fails the start with `exec`'s message; a name containing `=` is passed through | Either is a launch failure from the spawn layer | Neither entry has one faithful meaning |
 | Missing admin home (`BL_HOME` and `HOME` empty) | Panics | Reports a local CLI error and exits 1, without connecting | Invalid caller configuration is not a supervisor failure |
 | Inspection | None | `inspect` operation and command | Diagnosis |
 | Decoder messages | Go's JSON error prose | Bun's decoder prose with the same frame shape and code | No consumer depends on the prose |

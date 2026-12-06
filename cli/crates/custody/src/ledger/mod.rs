@@ -7,8 +7,8 @@
 //! and returns a [`Reply`]:
 //!
 //! - `process.launch`, `process.get`, `process.list-owned` and
-//!   `process.acknowledge` are always [`Reply::Ready`]. They take the ledger
-//!   lock only for bounded work: map updates, creating or removing one output
+//!   `process.acknowledge` are always [`Reply::Ready`]. Under the ledger lock
+//!   they do only bounded work: map updates, creating or removing one output
 //!   directory, and one `posix_spawn`.
 //! - `process.cancel` is `Ready` when the answer is already known (a rejected
 //!   request or a terminal record) and otherwise [`Reply::Later`]. The TERM,
@@ -16,17 +16,20 @@
 //!   executor and keeps running if the `Pending` is dropped.
 //! - [`Custody::shutdown`] always completes later.
 //!
-//! Waiting never holds a thread or the ledger lock. Exit notices from the
-//! platform observer are queued to one task that claims and reaps; reaping a
-//! child whose exit has been observed does not block. Timers come from the
-//! [`Clock`]. The only thread custody may start is for a child whose exit
-//! observation failed: the leader may still be running, so it is reaped on a
-//! dedicated thread and the failure is retained as a wait anomaly.
+//! No call waits while holding the ledger lock, and no task is submitted while
+//! it is held. Waiting never holds a thread: exit notices from the platform
+//! observer are queued to one task that claims and reaps, and reaping an
+//! observed exit does not block. Timers come from the [`Clock`]. If the
+//! observer fails for a child, the child stays cancellable and its exit is
+//! polled without blocking until it can be reaped. Group scans and signals are
+//! synchronous system calls on the executor, so it must not be the JavaScript
+//! thread.
 //!
 //! A panic inside custody is contained at [`Custody::call`],
 //! [`Custody::shutdown`] and in every task. It faults the instance: launches
 //! are refused and [`Custody::fault`] reports it. Existing children are left
-//! running and remain observable and cancellable.
+//! running and stay observable and cancellable; an interrupted cleanup hands
+//! its unreaped leader back to the ledger.
 mod clock;
 mod record;
 mod spec;
@@ -58,7 +61,6 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::task::{Context, Poll};
-use std::thread;
 use std::time::Duration;
 
 /// The supervisor's environment, passed on every launch because JavaScript's
@@ -68,8 +70,11 @@ pub type Env = BTreeMap<OsString, OsString>;
 const GRACE: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(10);
 const SETTLE: Duration = Duration::from_secs(5);
+/// How often a child whose exit observation failed is checked for exit.
+const UNOBSERVED_POLL: Duration = Duration::from_millis(100);
 const OWNER_REASON: &str = "cancelled by owner";
 const SHUTDOWN_REASON: &str = "Botlake shutdown";
+const ABANDONED: &str = "process-tree cleanup was abandoned";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorKind {
@@ -259,16 +264,18 @@ struct Row<A> {
     notice: Option<io::Result<()>>,
     cancel: Option<Cancel>,
     anomalies: Vec<String>,
-    done: Event,
+    /// Fired at terminal publication with the anomalies, so waiters keep them
+    /// even if the record is acknowledged first.
+    done: Event<Vec<String>>,
 }
 
 /// Whoever holds the anchor is the only party that may signal, scan or reap,
 /// so a PGID is never used after its anchor is released.
 enum Leader<A> {
     Held(A),
-    /// Lent to the process-tree cleanup.
+    /// Lent to the process-tree cleanup, which always hands it back.
     Signalling,
-    /// Claimed to collect the wait status; cancel waits for `done`.
+    /// Claimed to collect the wait status; nothing may signal any more.
     Reaping,
     /// Reaped, lost or never spawned.
     Released,
@@ -277,8 +284,8 @@ enum Leader<A> {
 struct Cancel {
     reason: String,
     outcome: Option<Outcome>,
-    /// Resolves when the cleanup task reports, or is dropped by a panic.
-    cleaned: SharedFuture<oneshot::Receiver<()>>,
+    /// Fired when the cleanup hands the leader back, with its error if any.
+    cleaned: Event<Option<String>>,
 }
 
 struct Outcome {
@@ -286,19 +293,21 @@ struct Outcome {
     error: Option<String>,
 }
 
-/// After the ledger lock is released: reap this anchor. `observed` means the
-/// exit was seen, so reaping cannot block.
+/// Work to start once the ledger lock is released.
 enum Next<A> {
     Nothing,
-    Reap(String, A, bool),
+    /// Collect the observed exit; this cannot block.
+    Reap(String, A),
+    /// The observer failed: poll for exit without reaping.
+    Watch(String),
 }
 
-struct Event {
-    tx: Option<oneshot::Sender<()>>,
-    rx: SharedFuture<oneshot::Receiver<()>>,
+struct Event<T> {
+    tx: Option<oneshot::Sender<T>>,
+    rx: SharedFuture<oneshot::Receiver<T>>,
 }
 
-impl Event {
+impl<T: Clone + Send + Sync + 'static> Event<T> {
     fn new() -> Self {
         let (tx, rx) = oneshot::channel();
         Self {
@@ -307,14 +316,40 @@ impl Event {
         }
     }
 
-    fn fire(&mut self) {
+    fn fire(&mut self, value: T) {
         if let Some(tx) = self.tx.take() {
-            let _ = tx.send(());
+            let _ = tx.send(value);
         }
     }
 
-    fn wait(&self) -> impl Future<Output = ()> + Send + 'static {
-        self.rx.clone().map(|_| ())
+    /// `None` only if the event was dropped unfired.
+    fn wait(&self) -> impl Future<Output = Option<T>> + Send + 'static {
+        self.rx.clone().map(Result::ok)
+    }
+}
+
+/// The cleanup task's loan of the leader. Dropped without being returned (a
+/// panic, or an executor that refused or discarded the task), it hands the
+/// still-unreaped leader back with an abandoned cleanup.
+struct Loan<P: Platform + Send + Sync + 'static>
+where
+    P::Anchor: Send + 'static,
+{
+    shared: Arc<Shared<P>>,
+    handle: String,
+    anchor: Option<P::Anchor>,
+}
+
+impl<P: Platform + Send + Sync + 'static> Drop for Loan<P>
+where
+    P::Anchor: Send + 'static,
+{
+    fn drop(&mut self) {
+        if let Some(anchor) = self.anchor.take() {
+            let abandoned = Err(io::Error::other(ABANDONED));
+            let next = self.shared.cleaned(&self.handle, anchor, abandoned);
+            self.shared.run(next);
+        }
     }
 }
 
@@ -350,7 +385,7 @@ impl<A> Row<A> {
             }
             None => self.record.exit = Some(exit),
         }
-        self.done.fire();
+        self.done.fire(self.anomalies.clone());
     }
 
     /// Fence the handle: without the wait status nothing may be signalled.
@@ -402,6 +437,8 @@ where
         catch_unwind(AssertUnwindSafe(f)).map_err(|panic| self.faulted(&*panic))
     }
 
+    /// Never call with the ledger lock held: a refused task is dropped here,
+    /// and dropping a cleanup task takes the lock.
     fn spawn(self: &Arc<Self>, task: impl Future<Output = ()> + Send + 'static) {
         // Weak, so the long-lived pump does not keep the ledger alive.
         let shared: Weak<Self> = Arc::downgrade(self);
@@ -480,13 +517,14 @@ where
                 ));
             }
         }
+        let mut ledger = self.ledger();
+        // Checked under the lock, so no launch slips in behind a faulting one.
         if let Some(fault) = self.fault() {
             return Err(Error::new(
                 ErrorKind::Faulted,
                 format!("custody refuses launches: {fault}"),
             ));
         }
-        let mut ledger = self.ledger();
         if ledger.closed {
             return Err(Error::new(ErrorKind::Closed, "custody service is closed"));
         }
@@ -572,7 +610,7 @@ where
                 record.launch_failure = Some(LaunchFailure {
                     message: e.to_string(),
                 });
-                done.fire();
+                done.fire(Vec::new());
                 (Leader::Released, record.clone())
             }
         };
@@ -622,12 +660,13 @@ where
                 None => Ok(go::json(&row.record)),
             });
         }
+        let done = row.done.wait();
         let shared = Arc::clone(self);
-        if matches!(row.leader, Leader::Reaping) {
+        if row.cancel.is_none() && matches!(row.leader, Leader::Reaping) {
             // Ordinary exit won: wait for that fact instead of signalling.
-            let done = row.done.wait();
+            drop(ledger);
             return Reply::Later(self.reply(async move {
-                if !within(&*shared.clock, SETTLE, done).await {
+                if within(&*shared.clock, SETTLE, done).await.is_none() {
                     return Err(Error::new(
                         ErrorKind::Cleanup,
                         format!(
@@ -640,32 +679,35 @@ where
             }));
         }
         let joined = row.cancel.is_some();
-        if !joined {
-            self.start_cancel(&handle, row, OWNER_REASON);
-        }
+        let loan = (!joined).then(|| self.start_cancel(&handle, row, OWNER_REASON));
         let cleaned = row
             .cancel
             .as_ref()
-            .map(|cancel| cancel.cleaned.clone().map(drop));
-        let done = row.done.wait();
+            .map(|cancel| cancel.cleaned.wait())
+            .expect("a cancelled row records its cancellation");
         drop(ledger);
+        if let Some(loan) = loan {
+            self.escalate(loan);
+        }
         Reply::Later(self.reply(async move {
-            let cleaned = cleaned.expect("a cancelled row records its cancellation");
-            if !joined {
-                cleaned.await;
-            } else if !within(&*shared.clock, SETTLE, cleaned).await {
-                return Err(Error::new(
-                    ErrorKind::Cleanup,
-                    format!(
-                        "cancel custody process group for handle {} did not finish",
-                        go::quote(&handle)
-                    ),
-                ));
-            }
-            if let Some(error) = shared.cleanup_error(&handle) {
+            let cleaned = if joined {
+                let Some(cleaned) = within(&*shared.clock, SETTLE, cleaned).await else {
+                    return Err(Error::new(
+                        ErrorKind::Cleanup,
+                        format!(
+                            "cancel custody process group for handle {} did not finish",
+                            go::quote(&handle)
+                        ),
+                    ));
+                };
+                cleaned
+            } else {
+                cleaned.await
+            };
+            if let Some(error) = cleaned.unwrap_or_else(|| Some(ABANDONED.into())) {
                 return Err(cleanup_failed(&handle, &error));
             }
-            if !within(&*shared.clock, SETTLE, done).await {
+            if within(&*shared.clock, SETTLE, done).await.is_none() {
                 return Err(Error::new(
                     ErrorKind::Cleanup,
                     format!(
@@ -678,22 +720,36 @@ where
         }))
     }
 
-    /// Lend the leader to a TERM-then-KILL task. The caller holds the lock.
-    fn start_cancel(self: &Arc<Self>, handle: &str, row: &mut Row<P::Anchor>, reason: &str) {
-        let (cleaned, reported) = oneshot::channel();
+    /// Mark the row cancelled and take its leader. The caller holds the lock
+    /// and passes the loan to `escalate` after releasing it.
+    fn start_cancel(
+        self: &Arc<Self>,
+        handle: &str,
+        row: &mut Row<P::Anchor>,
+        reason: &str,
+    ) -> Loan<P> {
         row.cancel = Some(Cancel {
             reason: reason.into(),
             outcome: None,
-            cleaned: reported.shared(),
+            cleaned: Event::new(),
         });
-        let Leader::Held(mut anchor) = mem::replace(&mut row.leader, Leader::Signalling) else {
+        let Leader::Held(anchor) = mem::replace(&mut row.leader, Leader::Signalling) else {
             unreachable!("an uncancelled, unclaimed nonterminal row holds its leader");
         };
+        Loan {
+            shared: Arc::clone(self),
+            handle: handle.into(),
+            anchor: Some(anchor),
+        }
+    }
+
+    fn escalate(self: &Arc<Self>, mut loan: Loan<P>) {
         let shared = Arc::clone(self);
-        let handle = handle.to_owned();
         self.spawn(async move {
-            let stopped = escalate(&shared.platform, &*shared.clock, &mut anchor).await;
-            let next = shared.cleaned(&handle, anchor, stopped, cleaned);
+            let anchor = loan.anchor.as_mut().expect("a fresh loan holds its anchor");
+            let stopped = escalate(&shared.platform, &*shared.clock, anchor).await;
+            let anchor = loan.anchor.take().expect("returned once");
+            let next = shared.cleaned(&loan.handle, anchor, stopped);
             shared.run(next);
         });
     }
@@ -703,7 +759,6 @@ where
         handle: &str,
         anchor: P::Anchor,
         stopped: io::Result<Stop>,
-        cleaned: oneshot::Sender<()>,
     ) -> Next<P::Anchor> {
         let mut ledger = self.ledger();
         let row = ledger
@@ -718,33 +773,30 @@ where
             Ok(stop) => (stop, None),
             Err(e) => (Stop::Uncertain, Some(e)),
         };
+        let message = error.as_ref().map(ToString::to_string);
         cancel.outcome = Some(Outcome {
             stop,
-            error: error.as_ref().map(ToString::to_string),
+            error: message.clone(),
         });
-        let _ = cleaned.send(());
+        cancel.cleaned.fire(message);
         let lost = error
             .iter()
             .chain(row.notice.as_ref().and_then(|n| n.as_ref().err()))
             .find(|e| is_lost(e))
-            .map(|e| io::Error::new(e.kind(), e.to_string()));
+            .map(copy);
         if let Some(lost) = lost {
             drop(anchor);
             row.lose(&lost);
             return Next::Nothing;
         }
-        match &row.notice {
-            // Still running after an uncertain stop: its exit notice reaps.
-            None => {
-                row.leader = Leader::Held(anchor);
-                Next::Nothing
-            }
-            Some(observed) => {
-                let observed = observed.is_ok();
-                row.leader = Leader::Reaping;
-                Next::Reap(handle.into(), anchor, observed)
-            }
+        if let Some(Ok(())) = row.notice {
+            row.leader = Leader::Reaping;
+            return Next::Reap(handle.into(), anchor);
         }
+        // Still running after an uncertain stop, or unobserved: the exit
+        // notice or the unobserved-exit watch reaps it.
+        row.leader = Leader::Held(anchor);
+        Next::Nothing
     }
 
     fn observed(&self, handle: &str, result: io::Result<()>) -> Next<P::Anchor> {
@@ -755,59 +807,90 @@ where
         if row.record.phase == Phase::Terminal {
             return Next::Nothing;
         }
-        let lost = match &result {
-            Err(e) if is_lost(e) => Some(io::Error::new(e.kind(), e.to_string())),
-            Err(e) => {
-                row.anomalies.push(format!("exit observation failed: {e}"));
-                None
-            }
-            Ok(()) => None,
-        };
-        let observed = result.is_ok();
+        let failure = result.as_ref().err().map(copy);
         row.notice = Some(result);
-        match mem::replace(&mut row.leader, Leader::Released) {
-            Leader::Held(anchor) => match lost {
-                Some(lost) => {
+        match failure {
+            Some(lost) if is_lost(&lost) => match mem::replace(&mut row.leader, Leader::Released) {
+                Leader::Held(anchor) => {
                     drop(anchor);
                     row.lose(&lost);
                     Next::Nothing
                 }
-                // Claim the reap under the lock, also after an observer
-                // failure, so no cancel can signal a group being released.
-                None => {
-                    row.leader = Leader::Reaping;
-                    Next::Reap(handle.into(), anchor, observed)
+                // The cleanup fences the handle when it hands the leader back.
+                other => {
+                    row.leader = other;
+                    Next::Nothing
                 }
             },
-            // The cleanup reaps (or fences) when it hands the leader back.
-            other => {
-                row.leader = other;
-                Next::Nothing
+            Some(failed) => {
+                row.anomalies
+                    .push(format!("exit observation failed: {failed}"));
+                Next::Watch(handle.into())
             }
+            None => match mem::replace(&mut row.leader, Leader::Released) {
+                // Claim the reap under the lock so no cancel can signal a
+                // group whose leader is being released.
+                Leader::Held(anchor) => {
+                    row.leader = Leader::Reaping;
+                    Next::Reap(handle.into(), anchor)
+                }
+                // The cleanup reaps when it hands the leader back.
+                other => {
+                    row.leader = other;
+                    Next::Nothing
+                }
+            },
+        }
+    }
+
+    /// Poll a child whose exit notice failed. Only the anchor holder may peek,
+    /// so a cleanup in flight just defers the check.
+    fn unobserved(&self, handle: &str) -> Option<Next<P::Anchor>> {
+        let mut ledger = self.ledger();
+        let Some(row) = ledger.rows.get_mut(handle) else {
+            return Some(Next::Nothing);
+        };
+        let Leader::Held(anchor) = &row.leader else {
+            let settled = !matches!(row.leader, Leader::Signalling);
+            return settled.then_some(Next::Nothing);
+        };
+        match self.platform.exited(anchor) {
+            Ok(false) => None,
+            Ok(true) => {
+                let Leader::Held(anchor) = mem::replace(&mut row.leader, Leader::Reaping) else {
+                    unreachable!("matched above");
+                };
+                Some(Next::Reap(handle.into(), anchor))
+            }
+            Err(e) if is_lost(&e) => {
+                row.leader = Leader::Released;
+                row.lose(&e);
+                Some(Next::Nothing)
+            }
+            Err(_) => None,
         }
     }
 
     fn run(self: &Arc<Self>, next: Next<P::Anchor>) {
-        let Next::Reap(handle, anchor, observed) = next else {
-            return;
-        };
-        if observed {
-            let exit = self.platform.reap(anchor);
-            self.reaped(&handle, exit);
-            return;
-        }
-        let shared = Arc::clone(self);
-        let reaping = handle.clone();
-        let spawned = thread::Builder::new()
-            .name("custody-reap".into())
-            .spawn(move || {
-                let _ = shared.contain(|| {
-                    let exit = shared.platform.reap(anchor);
-                    shared.reaped(&reaping, exit);
+        match next {
+            Next::Nothing => {}
+            Next::Reap(handle, anchor) => {
+                let exit = catch_unwind(AssertUnwindSafe(|| self.platform.reap(anchor)))
+                    .unwrap_or_else(|panic| Err(io::Error::other(self.faulted(&*panic).message)));
+                self.reaped(&handle, exit);
+            }
+            Next::Watch(handle) => {
+                let shared = Arc::clone(self);
+                self.spawn(async move {
+                    loop {
+                        shared.clock.sleep(UNOBSERVED_POLL).await;
+                        if let Some(next) = shared.unobserved(&handle) {
+                            shared.run(next);
+                            break;
+                        }
+                    }
                 });
-            });
-        if let Err(e) = spawned {
-            self.reaped(&handle, Err(e));
+            }
         }
     }
 
@@ -824,15 +907,6 @@ where
                 row.anomalies.push(format!("reap failed: {e}"));
                 row.terminalize(ExitResult::unknown(), true);
             }
-        }
-    }
-
-    /// Read once `cleaned` resolved; a missing outcome means the task died.
-    fn cleanup_error(&self, handle: &str) -> Option<String> {
-        let ledger = self.ledger();
-        match &ledger.rows.get(handle)?.cancel.as_ref()?.outcome {
-            Some(outcome) => outcome.error.clone(),
-            None => Some("process-tree cleanup was abandoned".into()),
         }
     }
 
@@ -871,26 +945,28 @@ where
             .map(|(handle, _)| handle.clone())
             .collect();
         live.sort();
+        let mut loans = Vec::new();
         let mut trees = Vec::new();
         let mut settles = Vec::new();
         for handle in live {
             let row = ledger.rows.get_mut(&handle).expect("listed above");
-            if !matches!(row.leader, Leader::Reaping) {
-                if row.cancel.is_none() {
-                    self.start_cancel(&handle, row, SHUTDOWN_REASON);
-                }
-                let cancel = row.cancel.as_ref().expect("cancelled above");
-                trees.push((handle.clone(), cancel.cleaned.clone().map(drop)));
+            if row.cancel.is_none() && !matches!(row.leader, Leader::Reaping) {
+                loans.push(self.start_cancel(&handle, row, SHUTDOWN_REASON));
+            }
+            if let Some(cancel) = &row.cancel {
+                trees.push((handle.clone(), cancel.cleaned.wait()));
             }
             settles.push((handle, row.done.wait()));
         }
         drop(ledger);
+        for loan in loans {
+            self.escalate(loan);
+        }
         let shared = Arc::clone(self);
         self.reply(async move {
             let mut failures = Vec::new();
             for (handle, cleaned) in trees {
-                cleaned.await;
-                if let Some(error) = shared.cleanup_error(&handle) {
+                if let Some(error) = cleaned.await.unwrap_or_else(|| Some(ABANDONED.into())) {
                     failures.push(format!(
                         "custody handle {} process-tree cleanup failed: {error}",
                         go::quote(&handle)
@@ -900,24 +976,17 @@ where
             let deadline = shared.clock.now() + SETTLE;
             for (handle, done) in settles {
                 let remaining = deadline.saturating_duration_since(shared.clock.now());
-                if !within(&*shared.clock, remaining, done).await {
-                    failures.push(format!(
+                match within(&*shared.clock, remaining, done).await.flatten() {
+                    None => failures.push(format!(
                         "custody handle {} did not terminalize before shutdown deadline",
                         go::quote(&handle)
-                    ));
-                    continue;
-                }
-                let anomalies = shared
-                    .ledger()
-                    .rows
-                    .get(&handle)
-                    .map(|row| row.anomalies.join("; "))
-                    .unwrap_or_default();
-                if !anomalies.is_empty() {
-                    failures.push(format!(
-                        "custody handle {} wait failed: {anomalies}",
-                        go::quote(&handle)
-                    ));
+                    )),
+                    Some(anomalies) if !anomalies.is_empty() => failures.push(format!(
+                        "custody handle {} wait failed: {}",
+                        go::quote(&handle),
+                        anomalies.join("; ")
+                    )),
+                    Some(_) => {}
                 }
             }
             if failures.is_empty() {
@@ -966,11 +1035,24 @@ async fn escalate<P: Platform>(
     Err(io::Error::other("process group survived SIGKILL"))
 }
 
-async fn within(clock: &dyn Clock, limit: Duration, event: impl Future<Output = ()>) -> bool {
+/// `None` if `limit` passed first.
+async fn within<T>(
+    clock: &dyn Clock,
+    limit: Duration,
+    event: impl Future<Output = T>,
+) -> Option<T> {
     let timeout = clock.sleep(limit);
     select_biased! {
-        () = event.fuse() => true,
-        () = timeout.fuse() => false,
+        value = event.fuse() => Some(value),
+        () = timeout.fuse() => None,
+    }
+}
+
+/// io::Error is not Clone; keep the errno so `is_lost` still applies.
+fn copy(error: &io::Error) -> io::Error {
+    match error.raw_os_error() {
+        Some(code) => io::Error::from_raw_os_error(code),
+        None => io::Error::new(error.kind(), error.to_string()),
     }
 }
 

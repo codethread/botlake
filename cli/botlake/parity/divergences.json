@@ -181,7 +181,7 @@
     "area": "Custody exit-observation failure",
     "case": "custody/observer-failure-cancel",
     "field": "/signalledWhileReaping",
-    "reason": "Claim the reap under the lock after an observer failure too, so no cancel can signal a group whose leader is being reaped.",
+    "reason": "After an observer failure the child stays cancellable; its exit is polled without blocking and the reap is claimed under the lock, so no cancel signals a group whose leader is being reaped.",
     "component": "supervisor",
     "compare": "transition",
     "go": true,
@@ -208,6 +208,28 @@
     "compare": "transition",
     "go": true,
     "bun": false,
+    "reserved": true
+  },
+  {
+    "area": "Child environment entries",
+    "case": "custody/env-name-with-equals",
+    "field": "/launched",
+    "reason": "A variable name containing '=' has no faithful meaning, so the launch fails instead of passing the entry through.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": true,
+    "bun": false,
+    "reserved": true
+  },
+  {
+    "area": "Child environment entries",
+    "case": "custody/env-value-with-nul",
+    "field": "/launchFailure/message",
+    "reason": "The spawn layer reports the NUL byte in its own words; both refuse the launch.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": "exec: environment variable contains NUL",
+    "bun": "data provided contains a nul byte",
     "reserved": true
   },
   {

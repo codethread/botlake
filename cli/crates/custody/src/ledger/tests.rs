@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::os::fd::{BorrowedFd, RawFd};
 use std::os::unix::fs::PermissionsExt;
 use std::sync::Condvar;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -155,6 +156,16 @@ impl Platform for Fake {
         Ok(c.stubborn + c.unkillable + usize::from(c.leader == Life::Alive))
     }
 
+    fn exited(&self, child: &Pid) -> io::Result<bool> {
+        let world = self.world();
+        let c = &world.children[child.0];
+        if c.stolen {
+            return Err(io::Error::from_raw_os_error(libc::ECHILD));
+        }
+        assert_ne!(c.leader, Life::Reaped, "peeked at a released anchor");
+        Ok(c.leader != Life::Alive)
+    }
+
     fn reap(&self, child: Pid) -> io::Result<Exit> {
         let (lock, exited) = &*self.0;
         let mut world = lock.lock().unwrap_or_else(PoisonError::into_inner);
@@ -215,10 +226,13 @@ impl Clock for ManualClock {
 }
 
 #[derive(Default)]
-struct Queue(Mutex<Vec<FutureObj<'static, ()>>>);
+struct Queue(Mutex<Vec<FutureObj<'static, ()>>>, AtomicBool);
 
 impl Spawn for Queue {
     fn spawn_obj(&self, task: FutureObj<'static, ()>) -> Result<(), SpawnError> {
+        if self.1.load(Ordering::Relaxed) {
+            return Err(SpawnError::shutdown());
+        }
         self.0.lock().unwrap().push(task);
         Ok(())
     }
@@ -708,29 +722,67 @@ fn a_lost_wait_status_fences_the_handle() {
 }
 
 #[test]
-fn an_observer_failure_claims_the_reap_before_any_cancel() {
+fn an_observer_failure_keeps_the_child_cancellable_and_polls_for_its_exit() {
     let mut h = Harness::new();
-    let handle = h.launch("k");
+    // Ordinary exit: no notice arrives, so the exit is found by polling and
+    // reaped only then.
+    let exits = h.launch("exits");
     h.fake.notify(0, Err(io::Error::other("kqueue failed")));
     h.settle();
-    let mut pending = h.cancel_later(&handle);
-    assert_eq!(kind(h.acknowledge(OWNER, &handle)), ErrorKind::NotTerminal);
-    assert!(resolved(&mut pending).is_none());
-    h.fake.exit(0, 7, None);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let record = loop {
-        h.settle();
-        if let Some(result) = resolved(&mut pending) {
-            break result.unwrap();
-        }
-        assert!(Instant::now() < deadline, "the reap thread never published");
-        thread::yield_now();
-    };
-    assert_eq!(record["exit"], json!({ "code": 7, "signal": null }));
-    assert!(
-        h.fake.signals().is_empty(),
-        "never signalled a group being reaped"
+    h.fake.child(0, |c| c.leader = Life::Zombie(7, None));
+    assert_eq!(h.get(&exits).unwrap()["phase"], "running");
+    h.advance(UNOBSERVED_POLL);
+    assert_eq!(
+        h.get(&exits).unwrap()["exit"],
+        json!({ "code": 7, "signal": null })
     );
+
+    // Cancel still signals: the leader stays held and unreaped until the
+    // poll sees it exit after the group emptied.
+    let cancelled = h.launch("cancelled");
+    h.fake.notify(1, Err(io::Error::other("kqueue failed")));
+    h.settle();
+    let mut pending = h.cancel_later(&cancelled);
+    assert!(
+        resolved(&mut pending).is_none(),
+        "waits for the unobserved exit"
+    );
+    h.advance(UNOBSERVED_POLL);
+    let record = resolved(&mut pending).unwrap().unwrap();
+    assert_eq!(record["cancellation"]["stop"], "graceful");
+    assert_eq!(
+        record["cancellation"]["observed_exit"]["signal"],
+        "terminated"
+    );
+    assert_eq!(h.fake.signals(), vec![(1, TERM)]);
+    assert_eq!(h.fake.reaps(), vec![0, 1]);
+}
+
+#[test]
+fn an_interrupted_cleanup_hands_the_leader_back() {
+    // The executor refuses the cleanup and the reply: the unreaped leader
+    // returns to the ledger and its later exit is still reaped.
+    let mut h = Harness::new();
+    let handle = h.launch("k");
+    h.queue.1.store(true, Ordering::Relaxed);
+    let mut pending = h.cancel_later(&handle);
+    h.queue.1.store(false, Ordering::Relaxed);
+    assert_eq!(
+        resolved(&mut pending).unwrap().unwrap_err().kind,
+        ErrorKind::Faulted
+    );
+    assert!(h.custody.fault().unwrap().contains("executor refused"));
+    h.fake.exit(0, 0, None);
+    h.settle();
+    let record = h.get(&handle).unwrap();
+    assert_eq!(record["cancellation"]["stop"], "uncertain");
+    assert_eq!(record["cancellation"]["observed_exit"]["code"], 0);
+    assert!(h.fake.signals().is_empty());
+    assert_eq!(h.fake.reaps(), vec![0]);
+    let Reply::Ready(repeat) = h.cancel(&handle) else {
+        panic!("terminal")
+    };
+    assert!(repeat.unwrap_err().message.ends_with(ABANDONED));
 }
 
 #[test]
@@ -762,11 +814,11 @@ fn a_panic_faults_launches_but_leaves_existing_children_cancellable() {
     h.fake.world().panic_on_signal = true;
     let mut pending = h.cancel_later(&handle);
     let error = resolved(&mut pending).unwrap().unwrap_err();
-    assert!(
-        error
-            .message
-            .ends_with("process-tree cleanup was abandoned"),
-        "{error}"
-    );
+    assert!(error.message.ends_with(ABANDONED), "{error}");
     assert!(h.custody.fault().unwrap().contains("fake signal panicked"));
+    h.fake.world().panic_on_signal = false;
+    h.fake.exit(0, 0, None);
+    h.settle();
+    assert_eq!(h.get(&handle).unwrap()["cancellation"]["stop"], "uncertain");
+    assert_eq!(h.fake.reaps(), vec![0], "the returned leader was reaped");
 }

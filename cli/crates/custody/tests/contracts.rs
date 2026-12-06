@@ -311,6 +311,24 @@ fn immediate_children_notify_without_losing_exit_status() {
 }
 
 #[test]
+fn exited_peeks_without_reaping() {
+    let fixture = Fixture::new();
+    let platform = Native::new().unwrap();
+    let null = quiet();
+    let fds = [(null.as_fd(), 1), (null.as_fd(), 2)];
+    let (anchor, rx) = spawn(&platform, &fixture.spec(&["hold"]), &fds);
+    assert!(!platform.exited(&anchor).unwrap());
+    platform.signal(&anchor, libc::SIGKILL).unwrap();
+    observed(&anchor, rx);
+    assert!(platform.exited(&anchor).unwrap());
+    assert!(
+        platform.exited(&anchor).unwrap(),
+        "peeking left it waitable"
+    );
+    exit_is(platform.reap(anchor).unwrap(), -1, Some("killed"));
+}
+
+#[test]
 fn ignores_term_then_force_kills_without_waiting_for_stdin_reader() {
     let fixture = Fixture::new();
     let platform = Native::new().unwrap();
@@ -470,6 +488,10 @@ impl Platform for CheckedKill {
 
     fn members(&self, anchor: &Anchor) -> io::Result<usize> {
         self.native.members(anchor)
+    }
+
+    fn exited(&self, anchor: &Anchor) -> io::Result<bool> {
+        self.native.exited(anchor)
     }
 
     fn reap(&self, anchor: Anchor) -> io::Result<Exit> {
