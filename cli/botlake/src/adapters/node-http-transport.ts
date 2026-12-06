@@ -19,8 +19,10 @@ const goTrim = new RegExp(`^${goSpace}+|${goSpace}+$`, "gu");
  * caller; `node:http` has no such queue. See test/contract/transport/saturation-probe.ts.
  */
 export const nodeHttpTransport: LakeTransport = {
-  post: (socket, body) =>
+  post: (socket, body, observeBuffer) =>
     Effect.gen(function* () {
+      let incoming: IncomingMessage | undefined;
+      let rejectedBytes = 0;
       const abort = new AbortController();
       const cancel = Effect.sync(() => {
         abort.abort();
@@ -37,8 +39,12 @@ export const nodeHttpTransport: LakeTransport = {
             signal: abort.signal,
           },
           (response) => {
+            incoming = response;
             resume(Effect.succeed(response));
           },
+        );
+        observeBuffer?.(
+          () => call.writableLength + (incoming?.readableLength ?? 0) + rejectedBytes,
         );
         const fail = (cause: unknown) => {
           resume(
@@ -68,7 +74,12 @@ export const nodeHttpTransport: LakeTransport = {
         return cancel;
       });
       if (reply.statusCode !== 200) {
-        const raw = yield* Effect.promise(() => readAtMost(reply, rejectedReplyLimit));
+        const raw = yield* Effect.promise(() =>
+          readAtMost(reply, rejectedReplyLimit, (length) => {
+            rejectedBytes = length;
+          }),
+        );
+        rejectedBytes = 0;
         return yield* new LakeRequestFailed({
           message: `lake rejected invocation: ${raw.replaceAll(goTrim, "")}`,
           status: reply.statusCode ?? 0,
@@ -121,13 +132,18 @@ function chunks(reply: IncomingMessage): AsyncGenerator<Uint8Array> {
   })();
 }
 
-async function readAtMost(reply: IncomingMessage, limit: number): Promise<string> {
+async function readAtMost(
+  reply: IncomingMessage,
+  limit: number,
+  buffered: (size: number) => void,
+): Promise<string> {
   const read: Uint8Array[] = [];
   let length = 0;
   try {
     for await (const chunk of chunks(reply)) {
       read.push(chunk.subarray(0, limit - length));
       length += Math.min(chunk.byteLength, limit - length);
+      buffered(length);
       if (length === limit) break;
     }
   } catch {

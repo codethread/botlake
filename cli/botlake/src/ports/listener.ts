@@ -4,8 +4,9 @@ export interface Reply {
   readonly readEOF: AbortSignal;
   /** Transport closed, a write failed, or the listener shut down. */
   readonly disconnected: AbortSignal;
-  /** One writer: await each write before producing the next frame. Rejects on disconnect. */
-  write(bytes: Uint8Array): Promise<void>;
+  /** One writer: await each write before producing the next frame. Rejects on disconnect.
+   * `backpressure` observes when the write starts or stops waiting on the reader. */
+  write(bytes: Uint8Array, backpressure?: (blocked: boolean) => void): Promise<void>;
 }
 
 /** Owns the reply until it returns. Do not detach writes or abandon custody work on disconnect. */

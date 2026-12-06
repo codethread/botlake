@@ -1,13 +1,25 @@
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
-import type { JobSpec, JobsPort } from "../ports/jobs.ts";
+import type { JobSpec, JobsPort, ObserveUncertainExit } from "../ports/jobs.ts";
+import { UncertainJobExit } from "../ports/uncertain-job-exit.ts";
 import { asError } from "./io.ts";
 import { type Native, loadNative } from "./native.ts";
 
-function start(native: Pick<Native, "newJobCancel" | "runOwnedJob">, spec: JobSpec) {
+function start(
+  native: Pick<Native, "newJobCancel" | "runOwnedJob">,
+  spec: JobSpec,
+  observeUncertainExit: ObserveUncertainExit | undefined,
+) {
   const cancel = native.newJobCancel();
-  const exit = native.runOwnedJob(spec, cancel);
+  const exit = native.runOwnedJob(spec, cancel).catch((cause: unknown) => {
+    const error = asError(cause);
+    if (!cancel.started) throw error;
+    const uncertain = new UncertainJobExit(error);
+    // Runs before all JS waiters, including an interrupted caller's cleanup.
+    observeUncertainExit?.(uncertain);
+    throw uncertain;
+  });
   let done = false;
   // A second observer, so a rejection nobody is awaiting yet is never unhandled.
   const settled = exit.then(
@@ -36,9 +48,9 @@ export function nativeJobs(
   load: () => Pick<Native, "newJobCancel" | "runOwnedJob"> = loadNative,
 ): JobsPort {
   return {
-    run: (spec) =>
+    run: (spec, observeUncertainExit) =>
       Effect.acquireUseRelease(
-        Effect.try({ try: () => start(load(), spec), catch: asError }),
+        Effect.try({ try: () => start(load(), spec, observeUncertainExit), catch: asError }),
         (job) => Effect.tryPromise({ try: () => job.exit, catch: asError }),
         // Uninterruptible. A job that completed or failed on its own has nothing left to stop and
         // already reported; an interrupted one must be killed and its failure to stop reported.

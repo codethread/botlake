@@ -91,10 +91,32 @@
     "reserved": true
   },
   {
+    "area": "Unconfirmed install exit",
+    "case": "lifecycle/install-wait-fault",
+    "field": "/workspaceStartFenced",
+    "reason": "If an owned installer spawned but its exit is unknown, a later start cannot safely use or reinstall that workspace. A pre-spawn failure does not fence starts.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": false,
+    "bun": true,
+    "reserved": true
+  },
+  {
+    "area": "Install output",
+    "case": "lifecycle/verbose-install",
+    "field": "/diagnosticsElided",
+    "reason": "For combined install output over 1 MiB, drain all bytes but retain bounded diagnostics and mark the elision. Keep the install exit verdict.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": false,
+    "bun": true,
+    "reserved": true
+  },
+  {
     "area": "Install locking",
     "case": "lifecycle/unrelated-lake-during-install",
     "field": "/recoveredBeforeInstallCompleted",
-    "reason": "An install may lock its own workspace, not an unrelated recovery.",
+    "reason": "Starts serialize by canonical path across the install and handshake; crash recovery of a different workspace no longer waits for bun install.",
     "component": "supervisor",
     "compare": "transition",
     "go": false,
@@ -116,7 +138,7 @@
     "area": "Supervisor-fatal exit",
     "case": "lifecycle/fatal",
     "field": "/orphanReportEmitted",
-    "reason": "Report live custody for diagnosis before nonzero exit.",
+    "reason": "Report each live handle with owner, key, PID, PGID and output paths before nonzero exit without orderly custody shutdown.",
     "component": "supervisor",
     "compare": "transition",
     "go": false,
@@ -247,12 +269,11 @@
     "area": "Inspection",
     "case": "wire/inspect",
     "field": "/inspectSupported",
-    "reason": "Expose supervisor diagnostics.",
+    "reason": "Read the bounded supervisor snapshot without taking the lifecycle lock; the Go supervisor reports an unknown operation.",
     "component": "supervisor",
     "compare": "transition",
     "go": false,
-    "bun": true,
-    "reserved": true
+    "bun": true
   },
   {
     "area": "Inspection",
@@ -522,6 +543,17 @@
     "compare": "transition",
     "go": false,
     "bun": true,
+    "reserved": true
+  },
+  {
+    "area": "Lost instance lock",
+    "case": "lifecycle/lock-replaced",
+    "field": "/remainedReady",
+    "reason": "If the instance lock no longer names the held file, fail fatally without unlinking the socket or stopping custody; Go does not monitor replacement.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": true,
+    "bun": false,
     "reserved": true
   },
   {

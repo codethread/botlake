@@ -44,7 +44,7 @@ export function createRun(home: string, workspace: string) {
     rmSync(runDir, { recursive: true });
     return path;
   }
-  function spawn(lease: LeasePort, env: Env) {
+  function spawn(lease: LeasePort, env: Env, childEnv: () => Readonly<Record<string, string>>) {
     // The process exists before Effect closes the parent log and lease. Keep its handle
     // through that handoff, even if a close fails and the scoped effect cannot return it.
     let child: Bun.Subprocess<"pipe", number, number> | undefined;
@@ -62,14 +62,15 @@ export function createRun(home: string, workspace: string) {
           }),
       );
       return yield* io(() => {
-        const path = process.env["PATH"];
+        const supervisorEnv = childEnv();
+        const path = supervisorEnv["PATH"];
         const bun = path === undefined || path === "" ? null : Bun.which("bun", { PATH: path });
         if (bun === null) throw new Error("bun executable not found in supervisor PATH");
         child = Bun.spawn([bun, runner(workspace)], {
           cwd,
           stdio: ["pipe", output, output, "socket-fd", fd],
           env: {
-            ...process.env,
+            ...supervisorEnv,
             BOTLAKE_LAUNCH: encodeLaunch({
               workspace,
               generation,

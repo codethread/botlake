@@ -8,6 +8,7 @@ import { isAbsolute, join } from "node:path";
 
 import * as Result from "effect/Result";
 
+import type { CustodySnapshot } from "../custody-status.ts";
 import { protocolVersion } from "../wire/client.ts";
 import { type GoJson, Struct } from "../wire/encode.ts";
 import { goValue } from "../wire/go-value.ts";
@@ -84,6 +85,14 @@ export function published(registry: Registry): readonly Member[] {
   return visible(registry).toSorted((a, b) => compareBytes(a.path, b.path));
 }
 
+/** Go keeps exited lakes in the restart snapshot until their recovery takes the lifecycle lock. */
+export function hostRestartMembers(registry: Registry): readonly Pick<Member, "path" | "env">[] {
+  return [...registry.members.values()]
+    .filter((snapshot) => isPublished(snapshot) || snapshot.value === "recovering")
+    .map(({ context: { path, env } }) => ({ path, env }))
+    .toSorted((a, b) => compareBytes(a.path, b.path));
+}
+
 /**
  * Go's route rule. A target that is not path-like names a published member; otherwise, or when
  * no name matches, it is a path resolved against `cwd` and canonicalised by `canonical`, which
@@ -146,12 +155,10 @@ export function hostStatus(registry: Registry): GoJson {
   return { coreVersion: members[0]?.coreVersion ?? "", members: members.length };
 }
 
-export interface SupervisorFacts {
+export interface SupervisorFacts extends CustodySnapshot {
   readonly pid: number;
   readonly botlakeVersion: string;
   readonly supervisorBuildId: string;
-  /** Active custody processes by workspace, as custody reports them. */
-  readonly activeProcesses: GoJson;
 }
 
 /** `status`, including the placeholder fields of the retired Bun host. */
@@ -167,7 +174,13 @@ export function status(registry: Registry, facts: SupervisorFacts): GoJson {
     hostError: "",
     lakePids: Object.fromEntries(members.map((found) => [found.path, found.pid])),
     members: members.map((found) => memberResult(found)),
-    activeProcesses: facts.activeProcesses,
+    activeProcesses: Object.fromEntries(
+      Object.entries(facts.activeProcesses).map(([path, processes]) => [
+        path,
+        processes.map(({ handle, owner, key }) => new Struct({ handle, owner, key })),
+      ]),
+    ),
+    ...(Object.keys(facts.custodyFaults).length > 0 ? { custodyFaults: facts.custodyFaults } : {}),
   };
 }
 

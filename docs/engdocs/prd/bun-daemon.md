@@ -112,6 +112,8 @@ No stream has an idle timeout. A lake restart ends the streams that lake was ser
 
 ### Lake host
 
+`SupervisorEnv` owns the environment for future runner and custody launches. `env-add` and `env-remove` replace that snapshot, not the caller environment captured for a lake or install.
+
 `LakeHost` starts a member and hands back its control channel, reply channel and exit. The standalone adapter spawns `bun runner.ts` with the control pipe on stdin, replies on descriptor 3 and the locked database lease on descriptor 4, resolving `bun` through the supervisor's current `PATH`.
 
 Two changes from Go:
@@ -119,7 +121,7 @@ Two changes from Go:
 - After `stopped`, end-of-file or `failed`, Go waits for the process to exit with no bound. A runner that hangs there pins the lease and blocks all later lifecycle work. The standalone adapter grants two seconds for exit, then kills and reaps. Its exit record includes the phase, generation and whether a fresh descriptor could acquire the lease after reap. No replacement is published on an assumed exit.
 - Go deletes a lake's run directory, and with it `runtime.log`, when the process exits. The standalone adapter keeps the three most recent crash logs under `<home>/lake-crashes/` and logs every unintentional exit with generation, status and uptime.
 
-`lake start --install` runs the install under a per-workspace lock outside the global lifecycle lock, then rechecks membership. In Go a two-minute install blocks crash recovery of every other lake.
+`lake start --install` runs the install under a per-workspace lock outside the global lifecycle lock, then rechecks membership. In Go a two-minute install blocks crash recovery of every other lake. Capture stdout and stderr together. Keep at most 1 MiB of diagnostic bytes and mark any elision; continue draining so output volume alone does not change the exit verdict. After the leader exits, wait up to two seconds for EOF, as Go does. If the native wait fails after spawning and cannot confirm exit, the workspace cannot be started again in this supervisor: the install may still be modifying it. Other workspaces remain available.
 
 ### Custody
 
@@ -180,6 +182,8 @@ Any supervisor exit is expensive. Lake membership is in memory, so a restarted s
 
 Orderly teardown of custody happens only on `stop` and on the first termination signal. Shutdown has one idempotent owner: acknowledge, refuse new starts and recovery, drain lakes in parallel while `process.*` stays available, then stop custody, end accepted sockets, unlink the socket and release the lock last. A second signal logs the current state and exits at once.
 
+Fatal reporting closes admission without invoking orderly shutdown. If custody cannot report within two seconds, log the incomplete report and still exit non-zero.
+
 Expected failures are typed errors. Essential fibers are joined or observed, since a forked fiber that fails does not fail its parent.
 
 Logs are JSON lines on stderr, never on the stream that carries the ready line. Every lifecycle transition, relay anomaly and custody anomaly carries the member, generation, request ID and invocation ID that apply.
@@ -187,13 +191,13 @@ Logs are JSON lines on stderr, never on the stream that carries the ready line. 
 A new read-only operation, `inspect`, with a matching `botlake inspect` command, reports for the running supervisor:
 
 - runtime and its version, CLI version, addon path and uptime;
-- each member's state, generation, PID, recovery count, last exit and a bounded list of recent transitions;
-- in-flight invocations from admission to terminal: age, phase, and whether each is streaming, quiet or blocked on a slow reader;
-- open connections, upstream exchanges against the limit, buffered bytes, active custody processes and custody faults, memory.
+- member state, generation, live PID, recovery count, last exit and up to 16 recent transitions per member;
+- in-flight invocations from admission to terminal: age, phase, whether streaming, waiting for upstream data or blocked on client backpressure;
+- open connections, upstream exchanges against the limit, userspace bytes queued at the listener, HTTP transport and relay, active custody processes and custody faults, memory.
 
-It reads a snapshot without taking the lifecycle lock, and holds no environment values, launch specifications or output.
+The snapshot samples at most 64 entries each for members, invocations, active custody processes and faulted workspaces. Invocation samples are retained at admission. Long identifiers are truncated. Inspection does not take the lifecycle lock and holds no environment values, launch specifications or output.
 
-`status` keeps its Go shape.
+`status` keeps its Go shape while custody is healthy. A workspace custody fault adds `custodyFaults`, keyed by canonical workspace path. `inspect` reports affected workspaces but does not include native panic text. Member, invocation and custody samples report totals, so truncation is visible.
 
 ### Shipping
 
@@ -226,8 +230,11 @@ Each is recorded in a machine-readable list that the parity tool uses as its all
 | Caller disconnect | A quiet upstream is not aborted until its next frame | Aborted promptly | Frees lake work nobody is waiting for |
 | Exit after `stopped` | Unbounded wait | Bounded, then kill and reap | A hung runner cannot pin the lease |
 | Crashed lake logs | Deleted on exit | Last few kept; every unintentional exit logged | Diagnosis |
+| Unconfirmed install exit | No workspace fence | Refuse further starts on that workspace for this supervisor’s lifetime | A rejected wait is not proof the installer stopped changing the workspace |
+| Install output | Unbounded combined output | Up to 1 MiB retained, with an explicit elision marker | Install diagnostics cannot exhaust supervisor memory or the temporary volume |
 | Install locking | Holds the global lifecycle lock | Per-workspace lock | Other lakes can recover meanwhile |
 | Redirects from a lake | Followed | Not followed | A lake never redirects |
+| Lost instance lock | Continues serving if the lock path is replaced | Reports live custody and exits without unlinking the socket | The supervisor no longer has exclusive ownership |
 | Supervisor-fatal exit | Panic, exit 2 | Orphan report, non-zero exit | Diagnosis |
 | Child stdin | Supplied string uses a pipe | Nonempty input is staged on a private, unlinked file, read-only and seekable; empty input uses `/dev/null` | Deliver bytes then EOF without holding a feeder per quiet child |
 | Child command lookup | Bare name resolved before setting the child environment | Same lookup rules against the supplied child `PATH` | The supervisor passes its current environment explicitly |

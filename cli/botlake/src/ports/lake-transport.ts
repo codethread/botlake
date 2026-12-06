@@ -15,6 +15,8 @@ export interface LakeTransport {
   readonly post: (
     socket: string,
     body: Uint8Array,
+    /** Registers a synchronous gauge for this exchange's queued bytes, excluding kernel buffers. */
+    observeBuffer?: (read: () => number) => void,
   ) => Effect.Effect<LakeBytes, LakeRequestFailed, Scope.Scope>;
 }
 

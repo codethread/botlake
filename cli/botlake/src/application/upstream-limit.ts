@@ -34,6 +34,8 @@ export interface CountedTransport {
     body: Uint8Array,
   ) => Effect.Effect<LakeBytes, LakeRequestFailed | UpstreamSaturated, Scope.Scope>;
   readonly gauge: () => UpstreamGauge;
+  /** Bytes queued in open transport exchanges, excluding kernel buffers. */
+  readonly bufferedBytes: () => number;
 }
 
 /**
@@ -44,21 +46,37 @@ export function countedTransport(
   transport: LakeTransport,
   limit = defaultUpstreamLimit,
 ): CountedTransport {
-  let open = 0;
+  const exchanges = new Set<{ read?: () => number }>();
   let refused = 0;
   const slot = Effect.acquireRelease(
     Effect.suspend(() => {
-      if (open >= limit) {
+      if (exchanges.size >= limit) {
         refused += 1;
         return Effect.fail(new UpstreamSaturated({ limit }));
       }
-      open += 1;
-      return Effect.void;
+      const exchange: { read?: () => number } = {};
+      exchanges.add(exchange);
+      return Effect.succeed(exchange);
     }),
-    () => Effect.sync(() => (open -= 1)),
+    (exchange) =>
+      Effect.sync(() => {
+        exchanges.delete(exchange);
+      }),
   );
   return {
-    post: (socket, body) => Effect.andThen(slot, transport.post(socket, body)),
-    gauge: () => ({ open, limit, refused }),
+    post: (socket, body) =>
+      slot.pipe(
+        Effect.flatMap((exchange) =>
+          transport.post(socket, body, (read) => {
+            exchange.read = read;
+          }),
+        ),
+      ),
+    gauge: () => ({ open: exchanges.size, limit, refused }),
+    bufferedBytes: () => {
+      let bytes = 0;
+      for (const { read } of exchanges) if (read !== undefined) bytes += read();
+      return bytes;
+    },
   };
 }

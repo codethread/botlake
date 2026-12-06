@@ -23,6 +23,7 @@ import type {
   ExitStatus,
   MemberCommand,
   MemberSnapshot,
+  MemberState,
   Operation,
   Outcome,
   Step,
@@ -40,6 +41,8 @@ import {
 import type { DrainReason } from "../domain/wire/client.ts";
 import type { HostedMember, LakeHostPort } from "../ports/lake-host.ts";
 import type { WorkspaceCustodies } from "../ports/workspace-custodies.ts";
+import { inspectIdentity, inspectPath, inspectionSampleLimit } from "./inspection-limits.ts";
+import { invocationInspection } from "./invocation-inspection.ts";
 
 export interface MembersOptions {
   readonly host: LakeHostPort;
@@ -54,9 +57,42 @@ export interface Settled {
   readonly member: Member | undefined;
 }
 
+type InvocationInspection = ReturnType<typeof invocationInspection>;
+
 export type Admission =
-  | { readonly admitted: true; readonly invocationId: string; readonly socket: string }
+  | {
+      readonly admitted: true;
+      readonly invocationId: string;
+      readonly socket: string;
+      readonly diagnostics: ReturnType<InvocationInspection["admit"]>;
+    }
   | { readonly admitted: false; readonly reason: DrainReason };
+
+const transitionLimit = 16;
+
+type Transition = {
+  readonly at: number;
+  readonly generation: string | null;
+  readonly from: MemberState;
+  readonly to: MemberState;
+  readonly event: RegistryEvent["type"];
+};
+
+type LastExit = Pick<ExitStatus, "code" | "signal"> & {
+  readonly at: number;
+  readonly generation: string;
+};
+
+type MemberInspection = {
+  readonly path: string;
+  readonly name: string | null;
+  readonly state: MemberState;
+  readonly generation: string | null;
+  readonly pid: number | null;
+  readonly recoveries: number;
+  readonly lastExit: LastExit | null;
+  readonly transitions: readonly Transition[];
+};
 
 export type LifecycleRequest = Extract<
   RegistryEvent,
@@ -71,7 +107,11 @@ export interface Members {
    * Applies a lifecycle request and waits for it to settle; undefined when the member's state
    * refuses it. The caller holds the lifecycle lock.
    */
-  readonly request: (path: string, event: LifecycleRequest) => Effect.Effect<Settled | undefined>;
+  readonly request: (
+    path: string,
+    event: LifecycleRequest,
+    requestId?: string,
+  ) => Effect.Effect<Settled | undefined>;
   /**
    * Admits one invocation to a published member, or says why not; undefined when the member is
    * no longer the one resolved. `onDrain` is told, before the drain line is written, that the
@@ -90,6 +130,13 @@ export interface Members {
   readonly stopAll: Effect.Effect<void>;
   /** Each member's state, for logs. */
   readonly describe: () => readonly object[];
+  /** Diagnostic metadata only; does not take the lifecycle lock. */
+  readonly inspect: () => {
+    readonly memberCount: number;
+    readonly membersOmitted: number;
+    readonly members: readonly MemberInspection[];
+    readonly invocations: ReturnType<InvocationInspection["inspect"]>;
+  };
 }
 
 /** One spawned process of a member, from SPAWNED until its release. */
@@ -111,7 +158,9 @@ interface Runtime {
    */
   released: Effect.Effect<void>;
   /** The lifecycle request in progress, answered by the machine's settle command. */
-  pending: Deferred.Deferred<Settled> | undefined;
+  pending:
+    | { readonly verdict: Deferred.Deferred<Settled>; readonly requestId?: string }
+    | undefined;
   /** Relays admitted to the current generation, by invocation ID. */
   readonly relays: Map<string, (reason: DrainReason) => void>;
 }
@@ -127,6 +176,9 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
   let registry = emptyRegistry;
   // One entry per path ever started; `released` must outlive the member's registry entry.
   const runtimes = new Map<string, Runtime>();
+  // Unlike the release fence, diagnostics belong only to members still in the registry.
+  const histories = new Map<string, { transitions: Transition[]; lastExit: LastExit | null }>();
+  const invocationDiagnostics = invocationInspection();
 
   // A supervisor scope that closes with live members, as on a startup failure, discards them.
   yield* Effect.addFinalizer(() =>
@@ -182,7 +234,7 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
   };
 
   /** Applies one event, logs a state change and executes the commands, without yielding. */
-  const feed = (path: string, event: RegistryEvent): Step => {
+  const applyEvent = (path: string, event: RegistryEvent): Step => {
     const before = registry.members.get(path);
     const applied = apply(registry, path, event);
     registry = applied.registry;
@@ -192,16 +244,54 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
     // A generation that ended in this step is still the one its logs are about.
     const generation =
       generationOf(after) ?? (before === undefined ? undefined : generationOf(before));
-    if (before?.value !== after.value)
+    const changed = before?.value !== after.value;
+    const from = before?.value ?? "stopped";
+    if (after.value === "stopped") histories.delete(path);
+    else if (changed || event.type === "EXIT") {
+      const history = histories.get(path) ?? { transitions: [], lastExit: null };
+      const at = Date.now();
+      if (event.type === "EXIT") {
+        history.lastExit = {
+          at,
+          generation: inspectIdentity(event.generation),
+          code: event.status.code,
+          signal: event.status.signal === null ? null : inspectIdentity(event.status.signal),
+        };
+      }
+      if (changed) {
+        if (history.transitions.length === transitionLimit) history.transitions.shift();
+        history.transitions.push({
+          at,
+          generation: generation === undefined ? null : inspectIdentity(generation),
+          from,
+          to: after.value,
+          event: event.type,
+        });
+      }
+      histories.set(path, history);
+    }
+    if (changed)
       log("info", "lake transition", {
+        request_id: runtimes.get(path)?.pending?.requestId,
         member: path,
         generation,
-        from: before?.value ?? "stopped",
+        from,
         to: after.value,
         event: event.type,
       });
     for (const command of step.commands) execute(path, command, generation);
     return step;
+  };
+
+  // A defect during mutation can leave the registry and the running generation out of sync.
+  // Events arrive from both request handlers and supervised fibers; fence either origin.
+  const feed = (path: string, event: RegistryEvent): Step => {
+    try {
+      return applyEvent(path, event);
+    } catch (error) {
+      fatal(Cause.die(error));
+      throw error;
+    }
   };
 
   const feedExit = (path: string, generation: Generation, status: ExitStatus) => {
@@ -216,6 +306,7 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
   const execute = (path: string, command: MemberCommand, current: string | undefined): void => {
     const runtime = runtimeOf(path);
     const fields = {
+      request_id: runtime.pending?.requestId,
       member: path,
       generation: "generation" in command ? command.generation : current,
     };
@@ -347,21 +438,28 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
     );
     fork(
       operation === "recovery" ? "recovery" : "spawn",
-      operation === "recovery" ? recover(path, runtime, attempt) : attempt,
+      operation === "recovery" ? recover(path, runtime, previous, attempt) : attempt,
     );
   };
 
   /** One replacement per unintentional exit, under the lifecycle lock, unless shutdown began. */
-  const recover = (path: string, runtime: Runtime, attempt: Effect.Effect<void>) =>
+  const recover = (
+    path: string,
+    runtime: Runtime,
+    previous: Effect.Effect<void>,
+    attempt: Effect.Effect<void>,
+  ) =>
     lock.withPermit(
       Effect.gen(function* () {
-        if (registry.members.get(path)?.value !== "recovering") return;
+        // A host restart can consume this exit. A later generation's exit has its own release.
+        if (runtime.released !== previous || registry.members.get(path)?.value !== "recovering")
+          return;
         if (registry.stopping) {
           feed(path, { type: "SPAWN_FAILED", message: "supervisor is stopping" });
           return;
         }
         const pending = Deferred.makeUnsafe<Settled>();
-        runtime.pending = pending;
+        runtime.pending = { verdict: pending };
         yield* attempt;
         yield* Deferred.await(pending);
       }),
@@ -448,7 +546,7 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
     outcome: Outcome,
     generation: string | undefined,
   ) => {
-    const fields = { member: path, generation, operation };
+    const fields = { member: path, generation, operation, request_id: runtime.pending?.requestId };
     if (outcome.ok) log("info", `lake ${operation} settled`, fields);
     else if (operation === "recovery" && registry.stopping)
       log("info", "lake recovery abandoned: supervisor is stopping", fields);
@@ -458,14 +556,18 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
     const pending = runtime.pending;
     runtime.pending = undefined;
     if (pending !== undefined)
-      Deferred.doneUnsafe(pending, Effect.succeed({ outcome, member: member(registry, path) }));
+      Deferred.doneUnsafe(
+        pending.verdict,
+        Effect.succeed({ outcome, member: member(registry, path) }),
+      );
   };
 
-  const request = (path: string, event: LifecycleRequest) =>
+  const request = (path: string, event: LifecycleRequest, requestId?: string) =>
     Effect.suspend(() => {
       const runtime = runtimeOf(path);
       const pending = Deferred.makeUnsafe<Settled>();
-      runtime.pending = pending;
+      runtime.pending =
+        requestId === undefined ? { verdict: pending } : { verdict: pending, requestId };
       if (feed(path, event).accepted) return Deferred.await(pending);
       runtime.pending = undefined;
       return Effect.undefined;
@@ -489,7 +591,17 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
       let admission: Admission | undefined;
       for (const command of commands) {
         if (command.type === "admitted" && socket !== undefined)
-          admission = { admitted: true, invocationId, socket };
+          admission = {
+            admitted: true,
+            invocationId,
+            socket,
+            diagnostics: invocationDiagnostics.admit({
+              workspace: found.path,
+              generation: found.generation,
+              requestId,
+              invocationId,
+            }),
+          };
         else if (command.type === "admitted") members.settled(found, invocationId);
         else if (command.type === "refused")
           admission = { admitted: false, reason: command.reason };
@@ -530,6 +642,36 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
         invocations: Object.keys(context.invocations).length,
         recoveries: context.recoveries,
       })),
+    inspect: () => {
+      const sample: MemberInspection[] = [];
+      for (const snapshot of registry.members.values()) {
+        if (sample.length === inspectionSampleLimit) break;
+        const { value, context } = snapshot;
+        const history = histories.get(context.path);
+        if (history === undefined) throw new Error(`missing lifecycle history for ${context.path}`);
+        const current = runtimes.get(context.path)?.current;
+        const generation = generationOf(snapshot);
+        sample.push({
+          path: inspectPath(context.path),
+          name: context.prepared === undefined ? null : inspectIdentity(context.prepared.name),
+          state: value,
+          generation: generation === undefined ? null : inspectIdentity(generation),
+          pid:
+            current === undefined || current.hosted.reaped() !== undefined
+              ? null
+              : current.hosted.pid,
+          recoveries: context.recoveries,
+          lastExit: history.lastExit,
+          transitions: [...history.transitions],
+        });
+      }
+      return {
+        memberCount: registry.members.size,
+        membersOmitted: registry.members.size - sample.length,
+        members: sample,
+        invocations: invocationDiagnostics.inspect(),
+      };
+    },
   };
   return members;
 });

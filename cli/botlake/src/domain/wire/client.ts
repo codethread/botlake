@@ -161,8 +161,8 @@ export function frame(fields: {
 }
 
 /** The supervisor's own error, Go's `errFrame`. */
-export function errorFrame(message: string): Uint8Array {
-  return frame({ ok: false, error: { type: "error", code: "botlake", message } });
+export function errorFrame(message: string, diagnostics = ""): Uint8Array {
+  return frame({ ok: false, error: { type: "error", code: "botlake", message }, diagnostics });
 }
 
 export type DrainReason = "stop" | "restart";

@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 
 import { standaloneLakeHost } from "../src/adapters/standalone-lake-host.ts";
 import type { LeasePort } from "../src/ports/lease.ts";
+import { supervisorEnv } from "../src/ports/supervisor-env.ts";
 
 function fixture(temp: string, script: string) {
   const workspace = join(temp, "ws");
@@ -50,7 +51,7 @@ test("a failure closing the parent's descriptors rolls back even an already-runn
             }),
         ),
     };
-    const host = standaloneLakeHost({ home, lease });
+    const host = standaloneLakeHost({ home, childEnv: supervisorEnv(process.env).snapshot, lease });
     await assert.rejects(
       Effect.runPromise(Effect.scoped(host.start(workspace, {}))),
       /injected release failure/u,
@@ -78,7 +79,7 @@ test("a post-reap probe close failure preserves exit and crash-log evidence", as
             }),
         ),
     };
-    const host = standaloneLakeHost({ home, lease });
+    const host = standaloneLakeHost({ home, childEnv: supervisorEnv(process.env).snapshot, lease });
     const exit = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {

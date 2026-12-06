@@ -39,11 +39,11 @@ function accept(socket: Socket, run: HandleRequest): Connection {
   const reply: Reply = {
     readEOF: eof.signal,
     disconnected: disconnected.signal,
-    async write(bytes) {
+    async write(bytes, backpressure) {
       disconnected.signal.throwIfAborted();
       if (failWrite !== undefined) throw new Error("Concurrent reply writes");
+      let backpressured = false;
       try {
-        let backpressured = false;
         // A true return only means below the high-water mark: even a short write can fail.
         const flushed = new Promise<void>((resolve, reject) => {
           failWrite = reject;
@@ -53,6 +53,7 @@ function accept(socket: Socket, run: HandleRequest): Connection {
           });
         });
         if (backpressured) {
+          backpressure?.(true);
           await Promise.all([flushed, once(socket, "drain", { signal: disconnected.signal })]);
         } else await flushed;
       } catch (error) {
@@ -60,6 +61,7 @@ function accept(socket: Socket, run: HandleRequest): Connection {
         throw new ClientDisconnected(error);
       } finally {
         failWrite = undefined;
+        if (backpressured) backpressure?.(false);
       }
     },
   };

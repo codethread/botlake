@@ -51,14 +51,16 @@ export function memoryListener(
           await handlers.run(line, {
             readEOF: eof.signal,
             disconnected: disconnected.signal,
-            async write(bytes) {
+            async write(bytes, backpressure) {
               disconnected.signal.throwIfAborted();
               if (writing !== undefined) throw new Error("Concurrent reply writes");
               writing = bytes;
               try {
+                backpressure?.(true);
                 await writer.write(new Uint8Array(bytes));
               } finally {
                 writing = undefined;
+                backpressure?.(false);
               }
             },
           });

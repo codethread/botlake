@@ -1,6 +1,6 @@
 import type * as Effect from "effect/Effect";
 
-import type { GoJson } from "../domain/wire/encode.ts";
+import type { CustodySnapshot } from "../domain/custody-status.ts";
 
 /**
  * Process custody: one instance per canonical workspace path, for the supervisor's lifetime, so
@@ -18,7 +18,9 @@ export interface WorkspaceCustodies {
     payload: Uint8Array | undefined,
   ) => Effect.Effect<Uint8Array, Error>;
   /** `status.activeProcesses`: nonterminal processes by canonical path, omitting empty ones. */
-  readonly activeProcesses: Effect.Effect<GoJson>;
+  readonly snapshot: Effect.Effect<CustodySnapshot>;
+  /** Fatal diagnosis only; never terminates or cancels any process. */
+  readonly logLive: Effect.Effect<void>;
   /** Terminates every instance's processes. Only orderly shutdown calls it. */
   readonly shutdown: Effect.Effect<void>;
 }

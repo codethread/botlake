@@ -28,6 +28,8 @@ export interface NativeCustody {
 
 /** Cancels at most one `runOwnedJob`. Cancelling a finished job does nothing. */
 export interface NativeJobCancel {
+  /** Once the promise settles, says whether this job obtained a child to wait on. */
+  readonly started: boolean;
   cancel(): void;
 }
 
@@ -39,6 +41,8 @@ export interface Native {
   tryLock(path: string): number | null;
   openCustody(root: string): Promise<NativeCustody>;
   newJobCancel(): NativeJobCancel;
+  /** One pipe with a nonblocking reader. The caller owns both descriptors. */
+  openCapturePipe(): { readonly readFd: number; readonly writeFd: number };
   /**
    * Fulfils with the reaped leader's exit, so the group is not proven gone after a natural exit.
    * The addon copies `spec` during the call. Rejects when the job could not start or the leader's
@@ -48,12 +52,19 @@ export interface Native {
   runOwnedJob(spec: JobSpec, cancel: NativeJobCancel): Promise<JobExit>;
 }
 
-declare function require(name: "botlake-native.node"): Native;
+/** The loaded module, not a build-machine path baked in by require.resolve. */
+export function addonPath(): string {
+  const native = loadNative();
+  const path = Object.keys(require.cache).find((key) => require.cache[key]?.exports === native);
+  if (path === undefined) throw new Error("cannot locate the loaded botlake native addon");
+  return path;
+}
 
 export function loadNative(): Native {
   try {
     // Keep this literal: bun build --compile resolves and embeds the staged cdylib.
-    return require("botlake-native.node");
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the N-API bridge implements Native.
+    return require("botlake-native.node") as Native;
   } catch (cause) {
     throw new Error(
       `cannot load botlake-native.node: ${String(cause)}; check the native architecture and that the temporary directory is writable`,

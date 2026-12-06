@@ -1,11 +1,8 @@
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 
-export interface ActiveProcess {
-  readonly owner: string;
-  readonly key: string;
-  readonly handle: string;
-}
+import type { ActiveProcess } from "../domain/custody-status.ts";
+export type { ActiveProcess } from "../domain/custody-status.ts";
 
 /**
  * One workspace's process custody. Rust owns every `process.*` schema, record and tree; this

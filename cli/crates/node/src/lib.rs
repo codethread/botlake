@@ -3,6 +3,7 @@ compile_error!("botlake-node requires panic=unwind to contain panics at the Java
 
 mod bridge;
 mod bytes;
+pub mod capture;
 pub mod custody;
 pub mod jobs;
 

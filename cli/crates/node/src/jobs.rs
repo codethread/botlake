@@ -23,7 +23,8 @@ use std::io;
 use std::os::fd::{AsFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// How often a failed job's leader is checked for exit.
@@ -64,10 +65,17 @@ pub struct JobExit {
 pub struct JobCancel {
     trigger: Mutex<Option<oneshot::Sender<()>>>,
     signal: Mutex<Option<oneshot::Receiver<()>>>,
+    started: Arc<AtomicBool>,
 }
 
 #[napi]
 impl JobCancel {
+    /// On a rejected completion this distinguishes failure to spawn from an unconfirmed exit.
+    #[napi(getter, catch_unwind)]
+    pub fn started(&self) -> bool {
+        self.started.load(Ordering::Acquire)
+    }
+
     #[napi(catch_unwind)]
     pub fn cancel(&self) {
         let trigger = lock(&self.trigger).take();
@@ -84,6 +92,7 @@ pub fn new_job_cancel() -> JobCancel {
     JobCancel {
         trigger: Mutex::new(Some(trigger)),
         signal: Mutex::new(Some(signal)),
+        started: Arc::new(AtomicBool::new(false)),
     }
 }
 
@@ -96,9 +105,10 @@ pub fn run_owned_job<'env>(
 ) -> Result<PromiseRaw<'env, JobExit>> {
     let entry = Entry::snapshot(spec, Instant::now());
     let cancel = lock(&handle.signal).take();
+    let started = Arc::clone(&handle.started);
     bridge::promise(env, async move {
         let cancel = cancel.ok_or_else(|| Error::from_reason("job cancel handle already used"))?;
-        run(entry.map_err(to_napi)?, cancel).await
+        run(entry.map_err(to_napi)?, cancel, &started).await
     })
 }
 
@@ -174,7 +184,11 @@ fn duplicate(fd: RawFd) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(copy) })
 }
 
-async fn run(entry: Entry, mut cancel: oneshot::Receiver<()>) -> Result<JobExit> {
+async fn run(
+    entry: Entry,
+    mut cancel: oneshot::Receiver<()>,
+    started: &AtomicBool,
+) -> Result<JobExit> {
     let platform = bridge::platform()?;
     let Entry {
         spec,
@@ -194,6 +208,7 @@ async fn run(entry: Entry, mut cancel: oneshot::Receiver<()>) -> Result<JobExit>
         return Err(Error::from_reason("owned job cancelled before start"));
     }
     let mut job = Job::start(platform, &spec, &mappings).map_err(to_napi)?;
+    started.store(true, Ordering::Release);
     // The child has its own copies. Nothing the caller supplied, stdin included,
     // or any pipe end of ours, should outlive the spawn.
     drop(mappings);

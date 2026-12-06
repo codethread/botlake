@@ -10,6 +10,7 @@ export const unavailableCustody: WorkspaceCustodies = {
   open: () => Effect.void,
   request: () =>
     Effect.fail(new Error("process custody is not available in the Bun supervisor yet")),
-  activeProcesses: Effect.succeed({}),
+  snapshot: Effect.succeed({ activeProcesses: {}, custodyFaults: {} }),
+  logLive: Effect.void,
   shutdown: Effect.void,
 };

@@ -9,7 +9,10 @@ export interface FakeJob {
   /** False once the leader has exited or failed, or a cancel has completed. */
   readonly running: boolean;
   exit(result: Pick<JobExit, "code"> & Partial<JobExit>): void;
+  /** Reject before a child was spawned. */
   fail(message: string): void;
+  /** Reject after a child spawned without being able to confirm its exit. */
+  failWait(message: string): void;
   /** Completes a cancel held by `holdCancel`. */
   finishCancel(): void;
 }
@@ -26,7 +29,7 @@ export function fakeJobs({ holdCancel = false }: { holdCancel?: boolean } = {}):
   const jobs: FakeJob[] = [];
   const port = nativeJobs(() => ({
     newJobCancel() {
-      return { cancel: () => {} };
+      return { started: false, cancel: () => {} };
     },
     runOwnedJob(spec, cancel) {
       const run = Promise.withResolvers<JobExit>();
@@ -48,6 +51,10 @@ export function fakeJobs({ holdCancel = false }: { holdCancel?: boolean } = {}):
         fail(message) {
           running = false;
           run.reject(new Error(message));
+        },
+        failWait(message) {
+          Object.assign(cancel, { started: true });
+          job.fail(message);
         },
         finishCancel() {
           job.exit(killed);

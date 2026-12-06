@@ -196,6 +196,7 @@ async function ownedJobs(dir: string, childPath: string) {
   ];
   const stdin = Uint8Array.of(0, 0xc3, 0xbb, 0xff, 0x0a);
   const expected = Buffer.from(stdin);
+  const unstarted = native.newJobCancel();
   await assert.rejects(
     native.runOwnedJob(
       {
@@ -206,10 +207,11 @@ async function ownedJobs(dir: string, childPath: string) {
         timeoutMs: 0,
         fds,
       },
-      native.newJobCancel(),
+      unstarted,
     ),
     /deadline exceeded before start/u,
   );
+  assert.equal(unstarted.started, false);
   const pendingExit = (() => {
     try {
       const pending = native.runOwnedJob(
@@ -271,6 +273,7 @@ async function ownedJobs(dir: string, childPath: string) {
       ]);
       const elapsed = performance.now() - cancelledAt;
       assert.deepEqual([exit.code, exit.signal, exit.killed], [-1, "killed", true], stop);
+      assert.equal(cancel.started, true);
       assert.ok(
         stop === "deadline" ? elapsed >= 1400 && elapsed < 4500 : elapsed < 1000,
         `owned job ${stop} completed in ${elapsed.toFixed(0)}ms`,

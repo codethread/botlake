@@ -6,13 +6,16 @@ import type { Reply } from "../ports/listener.ts";
 /** A reply write failed: the caller is gone, and the rest of the reply is abandoned. */
 export class CallerGone extends Data.TaggedError("CallerGone")<{ readonly cause: unknown }> {}
 
-export type Writer = (bytes: Uint8Array) => Effect.Effect<void, CallerGone>;
+export type Writer = (
+  bytes: Uint8Array,
+  backpressure?: (blocked: boolean) => void,
+) => Effect.Effect<void, CallerGone>;
 
 /** Writes one frame at a time, honouring the connection's backpressure. */
 export function writer(reply: Reply): Writer {
-  return (bytes) =>
+  return (bytes, backpressure) =>
     Effect.tryPromise({
-      try: () => reply.write(bytes),
+      try: () => reply.write(bytes, backpressure),
       catch: (cause) => new CallerGone({ cause }),
     });
 }

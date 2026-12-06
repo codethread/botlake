@@ -9,6 +9,12 @@
     }
   },
   {
+    "case": "inspect",
+    "observation": {
+      "inspectSupported": false
+    }
+  },
+  {
     "case": "unknown-field",
     "observation": {
       "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"status\",\"extra\":true}\n",

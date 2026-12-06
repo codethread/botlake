@@ -7,6 +7,7 @@ import * as Fiber from "effect/Fiber";
 import { fakeJobs } from "../src/adapters/fake-jobs.ts";
 import { nativeJobs } from "../src/adapters/jobs.ts";
 import type { JobSpec } from "../src/ports/jobs.ts";
+import { UncertainJobExit } from "../src/ports/uncertain-job-exit.ts";
 
 const spec: JobSpec = {
   argv: ["sh", "-c", "cat"],
@@ -66,34 +67,58 @@ test("interruption kills the job and completes only once its leader is reaped", 
 
 test("a failure to stop an interrupted job joins the interruption instead of vanishing", async () => {
   const jobs = fakeJobs({ holdCancel: true });
-  const fiber = Effect.runFork(jobs.run(spec));
+  const observed: UncertainJobExit[] = [];
+  const fiber = Effect.runFork(
+    jobs.run(spec, (error) => {
+      observed.push(error);
+    }),
+  );
   const done = Effect.runPromise(Fiber.interrupt(fiber));
-  jobs.jobs[0]?.fail("could not signal group");
+  jobs.jobs[0]?.failWait("could not signal group");
   await done;
   await settle();
   const exit = await Effect.runPromise(Fiber.await(fiber));
   expect(Exit.hasInterrupts(exit)).toBe(true);
   expect(Exit.hasFails(exit)).toBe(true);
   expect(String(exit)).toContain("could not signal group");
+  expect(observed).toHaveLength(1);
+  expect(observed[0]).toBeInstanceOf(UncertainJobExit);
+  expect(observed[0]?.message).toBe("could not signal group");
   expect(unhandled).toEqual([]);
 });
 
-test("a job that fails on its own is reported once", async () => {
+test("an unconfirmed exit is typed and observed once", async () => {
   const jobs = fakeJobs();
-  const run = Effect.runPromiseExit(jobs.run(spec));
-  jobs.jobs[0]?.fail("wait failed");
-  const exit = await run;
-  expect(Exit.isFailure(exit) ? exit.cause.reasons : []).toHaveLength(1);
+  const observed: UncertainJobExit[] = [];
+  const run = Effect.runPromise(
+    Effect.flip(
+      jobs.run(spec, (error) => {
+        observed.push(error);
+      }),
+    ),
+  );
+  jobs.jobs[0]?.failWait("wait failed");
+  const result = await run;
+  expect(result).toBeInstanceOf(UncertainJobExit);
+  expect(observed).toEqual([result]);
 });
 
 test("the adapter preserves spawn and validation errors", async () => {
   const jobs = fakeJobs();
-  const run = Effect.runPromise(Effect.flip(jobs.run(spec)));
+  const run = Effect.runPromise(
+    Effect.flip(
+      jobs.run(spec, () => {
+        throw new Error("unexpected observer call");
+      }),
+    ),
+  );
   jobs.jobs[0]?.fail("spawn sh: no such file");
-  expect((await run).message).toBe("spawn sh: no such file");
+  const failure = await run;
+  expect(failure.message).toBe("spawn sh: no such file");
+  expect(failure).not.toBeInstanceOf(UncertainJobExit);
 
   const throwing = nativeJobs(() => ({
-    newJobCancel: () => ({ cancel() {} }),
+    newJobCancel: () => ({ started: false, cancel() {} }),
     runOwnedJob() {
       throw new Error("invalid job spec");
     },

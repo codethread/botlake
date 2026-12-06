@@ -265,6 +265,7 @@ describe("wire projections", () => {
     botlakeVersion: "0.3.4",
     supervisorBuildId: "@parity:build",
     activeProcesses: {},
+    custodyFaults: {},
   };
   const state = lake();
   feed(state, path, startEvents(path, "wire", "g", 2, { coreVersion: "0.7.6" }).slice(0, 4));

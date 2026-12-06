@@ -259,6 +259,7 @@ const recordExit = assign({
   lastExit: ({ event }: Args) => as(event, "EXIT").status,
   exit: ({ event }: Args) => as(event, "EXIT").status,
 });
+const stopOperation = assign({ operation: "stop" as const });
 
 // Guards and messages.
 const deadlineIs =
@@ -412,7 +413,21 @@ const machine = machineSetup.createMachine({
     failed: { on: startOn },
     spawning: { on: spawnOutcome },
     /** Spawning the one replacement an unintentional exit earns. */
-    recovering: { on: spawnOutcome },
+    recovering: {
+      on: {
+        ...spawnOutcome,
+        // A restart-host snapshot may have caught this member before it exited. The restart
+        // owns the lifecycle lock, so recovery has not started; use the exit as the stop verdict.
+        STOP: [
+          {
+            guard: (args: Args) => uncleanExit(recoveryExit(args)),
+            target: "failed",
+            actions: [stopOperation, failWith((args) => stopExitMessage(recoveryExit(args))), fail],
+          },
+          { target: "stopped", actions: [stopOperation, succeed] },
+        ],
+      },
+    },
     awaitingPrepared: {
       on: {
         REPLY: [
@@ -702,9 +717,20 @@ function readInfo(info: Uint8Array): Readonly<Record<string, unknown>> {
 function stopFailure(context: MemberContext): string | undefined {
   if (context.failure !== undefined) return context.failure;
   const exit = context.exit;
-  if (exit !== undefined && (exit.code !== 0 || exit.signal !== null))
-    return `lake exited during stop: ${describeExit(exit)}`;
-  return undefined;
+  return exit !== undefined && uncleanExit(exit) ? stopExitMessage(exit) : undefined;
+}
+
+function recoveryExit({ context }: Args): ExitStatus {
+  if (context.lastExit === undefined) throw new Error("recovering lake has no recorded exit");
+  return context.lastExit;
+}
+
+function uncleanExit(exit: ExitStatus): boolean {
+  return exit.code !== 0 || exit.signal !== null;
+}
+
+function stopExitMessage(exit: ExitStatus): string {
+  return `lake exited during stop: ${describeExit(exit)}`;
 }
 
 /** Go's `syscall.Signal` text for the signals a lake usually dies of, the same on every platform. */

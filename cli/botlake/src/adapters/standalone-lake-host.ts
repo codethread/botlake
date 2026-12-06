@@ -12,6 +12,7 @@ import { nativeLease, probeLease } from "./lease.ts";
 
 interface Options {
   readonly home: string;
+  readonly childEnv: () => Readonly<Record<string, string>>;
   /** Separate from the machine's deadline for receiving the stop reply. */
   readonly exitGraceMs?: number;
   readonly lease?: LeasePort;
@@ -19,6 +20,7 @@ interface Options {
 
 export function standaloneLakeHost({
   home,
+  childEnv,
   exitGraceMs = 2_000,
   lease = nativeLease,
 }: Options): LakeHostPort {
@@ -27,7 +29,7 @@ export function standaloneLakeHost({
   const start = Effect.fnUntraced(function* (workspace: string, env: Env) {
     const queue = yield* makeReplyQueue;
     const run = yield* io(() => createRun(home, workspace));
-    const { child, process } = yield* run.spawn(lease, env);
+    const { child, process } = yield* run.spawn(lease, env, childEnv);
     const { generation, socket } = run;
     const { wait, forceAndReap, kill } = process;
     let draining = false;

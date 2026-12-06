@@ -42,8 +42,8 @@ function reply(name: string): string {
 describe("client protocol against Go", () => {
   // Go reads one line, decodes it strictly, checks the version and request ID, then dispatches.
   for (const { case: name, observation } of wireGo) {
-    // Transport timing observations are not codec transcripts.
-    if (observation.returnedStatusReply !== undefined) continue;
+    // Timings and feature probes do not record codec transcripts.
+    if (observation.reply === undefined) continue;
     test(`request ${name}`, () => {
       const padding =
         "padWithSpacesTo" in observation

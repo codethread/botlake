@@ -12,7 +12,7 @@ import * as Stream from "effect/Stream";
 import type { Member } from "../domain/lake/registry.ts";
 import { notAdmitted, openRelay, relay, type RelayInput } from "../domain/lake/relay.ts";
 import { type DrainReason, errorFrame, type Request } from "../domain/wire/client.ts";
-import { invokeFrameLimit, lineFramer } from "../domain/wire/framer.ts";
+import { invokeFrameLimit, lineFramer, type Framed } from "../domain/wire/framer.ts";
 import { buildInvocation, readInvokePayload } from "../domain/wire/invocation.ts";
 import { LakeStreamLost } from "../ports/lake-stream-lost.ts";
 import type { Reply } from "../ports/listener.ts";
@@ -49,7 +49,7 @@ export const invoke = Effect.fnUntraced(function* (
   });
   if (admission === undefined) return yield* write(errorFrame("workspace is not running"));
   if (!admission.admitted) return yield* write(notAdmitted(target.path, admission.reason));
-  const { invocationId, socket } = admission;
+  const { invocationId, socket, diagnostics } = admission;
 
   const exchange = Effect.gen(function* () {
     let state = openRelay({ requestId: request.requestId, invocationId, workspace: target.path });
@@ -63,13 +63,16 @@ export const invoke = Effect.fnUntraced(function* (
         const was = state.phase;
         const result = relay(state, next);
         state = result.state;
-        if (was === "awaiting" && state.phase === "streaming")
+        if (was === "awaiting" && state.phase === "streaming") {
           deps.members.streaming(target, invocationId);
+          diagnostics.streaming();
+        }
+        if (state.phase === "done") diagnostics.phase("terminal");
         if (result.anomaly !== undefined)
           yield* Effect.logWarning("relay anomaly; response ended without a terminal frame").pipe(
             Effect.annotateLogs({ anomaly: result.anomaly }),
           );
-        for (const frame of result.frames) yield* write(frame);
+        for (const frame of result.frames) yield* write(frame, diagnostics.backpressure);
       }
     });
 
@@ -79,12 +82,15 @@ export const invoke = Effect.fnUntraced(function* (
       generation: target.generation,
       invocationId,
     });
+    diagnostics.phase("awaiting-response");
     const posted = yield* Effect.result(deps.transport.post(socket, body));
+    diagnostics.phase("relaying");
     if (Result.isFailure(posted)) {
       const error = posted.failure;
       if (error instanceof UpstreamSaturated) {
+        diagnostics.phase("terminal");
         yield* Effect.logWarning(error.message);
-        return yield* write(errorFrame(error.message));
+        return yield* write(errorFrame(error.message), diagnostics.backpressure);
       }
       yield* Effect.logWarning("lake invocation failed before a reply").pipe(
         Effect.annotateLogs({ error: error.message }),
@@ -98,16 +104,28 @@ export const invoke = Effect.fnUntraced(function* (
 
     const pull = yield* Stream.toPull(posted.success);
     const framer = lineFramer(invokeFrameLimit);
+    const forward = Effect.fnUntraced(function* ({ lines, error }: Framed) {
+      let buffered = framer.buffered + lines.reduce((total, line) => total + line.byteLength, 0);
+      diagnostics.buffered(buffered);
+      for (const line of lines) {
+        yield* step({ type: "frame", line });
+        buffered -= line.byteLength;
+        diagnostics.buffered(buffered);
+      }
+      if (error !== undefined) yield* step({ type: "end", error: error.message });
+    });
     const lakeChunks = Effect.result(pull);
     const drainSignal = Deferred.await(drained).pipe(
       Effect.map((reason) => ({ drain: reason }) as const),
     );
     while (state.phase !== "done") {
       // Only an open stream is interrupted by a drain; a pending unary reply is still read.
+      diagnostics.phase("awaiting-frame");
       const next =
         state.phase === "streaming"
           ? yield* Effect.raceFirst(lakeChunks, drainSignal)
           : yield* lakeChunks;
+      diagnostics.phase("relaying");
       if ("drain" in next) {
         yield* step({ type: "drain", reason: next.drain });
         continue;
@@ -118,15 +136,11 @@ export const invoke = Effect.fnUntraced(function* (
           yield* step({ type: "end", error: failure.message });
           continue;
         }
-        for (const line of framer.end().lines) yield* step({ type: "frame", line });
+        yield* forward(framer.end());
         yield* step({ type: "end", error: undefined });
         continue;
       }
-      for (const chunk of next.success) {
-        const { lines, error } = framer.push(chunk);
-        for (const line of lines) yield* step({ type: "frame", line });
-        if (error !== undefined) yield* step({ type: "end", error: error.message });
-      }
+      for (const chunk of next.success) yield* forward(framer.push(chunk));
     }
   }).pipe(Effect.scoped);
 
@@ -136,6 +150,7 @@ export const invoke = Effect.fnUntraced(function* (
   yield* Effect.raceFirst(exchange, callerGone).pipe(
     Effect.ensuring(
       Effect.sync(() => {
+        diagnostics.finish();
         deps.members.settled(target, invocationId);
       }),
     ),

@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 import type { Host, Trace } from "./trace.ts";
 
 export async function capture(host: Host, trace: Trace): Promise<void> {
@@ -14,6 +16,27 @@ export async function capture(host: Host, trace: Trace): Promise<void> {
     });
   }
   await record("status-empty", status + "\n");
+  const inspected = z
+    .discriminatedUnion("ok", [
+      z.object({
+        ok: z.literal(true),
+        result: z.object({
+          runtime: z.literal("bun"),
+          runtimeVersion: z.string().min(1),
+          addonPath: z.string().min(1),
+          members: z.tuple([]),
+        }),
+      }),
+      z.object({
+        ok: z.literal(false),
+        error: z.object({
+          code: z.literal("botlake"),
+          message: z.literal("unknown Botlake operation: inspect"),
+        }),
+      }),
+    ])
+    .parse(JSON.parse(await host.wire(JSON.stringify({ ...base, operation: "inspect" }) + "\n")));
+  trace.add("inspect", { inspectSupported: inspected.ok });
   await record("unknown-field", JSON.stringify({ ...base, extra: true }) + "\n");
   await record("trailing-value", status + " {}\n");
   await record("bad-syntax", "{oops\n");
