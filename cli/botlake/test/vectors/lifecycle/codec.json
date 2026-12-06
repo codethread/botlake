@@ -1,0 +1,26 @@
+{
+  "source": "Go supervisor through scripts/capture-codec-vectors.ts",
+  "launches": [
+    {
+      "env": {
+        "Z": "<&>",
+        "A": "line sep ",
+        "é": "accent",
+        "😀": "astral",
+        "ﬀ": "above the surrogates",
+        "B": "\b\f\t\n\r\u0001\u001f\"\\/"
+      },
+      "value": "{\"botlakeSocket\":\"/tmp/claude/codec-vectors-0N9DCn/home/botlake.sock\",\"env\":{\"A\":\"line\\u2028sep\\u2029\",\"B\":\"\\b\\f\\t\\n\\r\\u0001\\u001f\\\"\\\\/\",\"Z\":\"\\u003c\\u0026\\u003e\",\"é\":\"accent\",\"ﬀ\":\"above the surrogates\",\"😀\":\"astral\"},\"generation\":\"461039703a228899c14906d7841b7c25\",\"socket\":\"/tmp/claude/codec-vectors-0N9DCn/home/l-46103970.sock\",\"workspace\":\"/private/tmp/claude/codec-vectors-0N9DCn/codec\"}"
+    },
+    {
+      "env": {},
+      "value": "{\"botlakeSocket\":\"/tmp/claude/codec-vectors-0N9DCn/home/botlake.sock\",\"env\":{},\"generation\":\"b076ebdc17d05d6b97368010308a11cd\",\"socket\":\"/tmp/claude/codec-vectors-0N9DCn/home/l-b076ebdc.sock\",\"workspace\":\"/private/tmp/claude/codec-vectors-0N9DCn/codec\"}"
+    }
+  ],
+  "controls": [
+    "{\"generation\":\"461039703a228899c14906d7841b7c25\",\"kind\":\"activate\",\"v\":1}\n",
+    "{\"finish_ms\":5000,\"generation\":\"461039703a228899c14906d7841b7c25\",\"kind\":\"drain\",\"reason\":\"restart\",\"v\":1}\n",
+    "{\"generation\":\"b076ebdc17d05d6b97368010308a11cd\",\"kind\":\"activate\",\"v\":1}\n",
+    "{\"finish_ms\":5000,\"generation\":\"b076ebdc17d05d6b97368010308a11cd\",\"kind\":\"drain\",\"reason\":\"stop\",\"v\":1}\n"
+  ]
+}

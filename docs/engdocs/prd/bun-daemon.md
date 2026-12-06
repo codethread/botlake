@@ -224,7 +224,9 @@ Each is recorded in a machine-readable list that the parity tool uses as its all
 | Supervisor-fatal exit | Panic, exit 2 | Orphan report, non-zero exit | Diagnosis |
 | Launch idempotence | Missing and empty variables compare equal | Structural comparison | Correctness |
 | Inspection | None | `inspect` operation and command | Diagnosis |
-| Decoder messages | Go's JSON error prose | Schema errors with the same frame shape and code | No consumer depends on the prose |
+| Decoder messages | Go's JSON error prose | Bun's decoder prose with the same frame shape and code | No consumer depends on the prose |
+| Member names in strictly decoded JSON (request envelope, typed payloads, lake replies, invocation frames) | Matched case-insensitively; a repeated member keeps the last value | Matched exactly; a repeated member is refused | No consumer relies on either; an ambiguous message fails loudly |
+| Malformed UTF-8 inside a JSON string | Replaced with U+FFFD | Refused as malformed JSON | Raw values are forwarded, so they must be valid as received |
 | Legacy host | Dead code remains | Not ported | Unreachable since the standalone cutover |
 
 ## Parity

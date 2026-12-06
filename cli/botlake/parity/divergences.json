@@ -244,5 +244,27 @@
     "compare": "nonzero-exit",
     "go": 2,
     "reserved": true
+  },
+  {
+    "area": "Member names in strictly decoded JSON",
+    "case": "wire/case-fold",
+    "field": "/reply",
+    "reason": "Bun matches envelope member names exactly and refuses a repeated member; Go folds case and keeps the last duplicate. Same rejection frame and code.",
+    "component": "supervisor",
+    "compare": "member-transition",
+    "member": ["error", "message"],
+    "go": "unknown Botlake operation: codec-probe",
+    "bun": "json: unknown field \"Operation\""
+  },
+  {
+    "area": "Member names in strictly decoded JSON",
+    "case": "wire/duplicate-key",
+    "field": "/reply",
+    "reason": "Bun matches envelope member names exactly and refuses a repeated member; Go folds case and keeps the last duplicate. Same rejection frame and code.",
+    "component": "supervisor",
+    "compare": "member-transition",
+    "member": ["error", "message"],
+    "go": "unknown Botlake operation: codec-probe",
+    "bun": "json: duplicate field \"operation\""
   }
 ]
