@@ -354,6 +354,75 @@ describe("deadlines", () => {
     ));
 });
 
+describe("replies racing deadlines and exits", () => {
+  test("a ready reply 1 ms before the startup deadline publishes", () =>
+    run(() =>
+      Effect.gen(function* () {
+        const h = yield* harness;
+        const started = h.call({ operation: "lake-start", workspace: "/w/alpha", payload: {} });
+        const runner = yield* h.nextRunner;
+        yield* runner.reply(prepared(runner.generation, "alpha"));
+        expect(yield* runner.control).toEqual({ kind: "activate" });
+        yield* TestClock.adjust(14_999);
+        yield* runner.reply(ready(runner.generation, "alpha", "/w/alpha"));
+        yield* tick;
+        yield* TestClock.adjust(1);
+        expect((yield* started.finished)[0]).toMatchObject({ ok: true });
+      }),
+    ));
+
+  test("a stopped reply 1 ms before the stop deadline wins, even if the exit comes after it", () =>
+    run(() =>
+      Effect.gen(function* () {
+        const h = yield* harness;
+        const runner = yield* h.start("/w/alpha");
+        const stopped = h.call({ operation: "lake-stop", workspace: "alpha", payload: {} });
+        expect(yield* runner.control).toMatchObject({ kind: "drain" });
+        yield* TestClock.adjust(9_999);
+        yield* runner.reply(reply({ kind: "stopped", generation: runner.generation }));
+        yield* tick;
+        yield* TestClock.adjust(2);
+        yield* tick;
+        expect(stopped.done).toBe(false);
+        yield* runner.exit(clean);
+        expect((yield* stopped.finished)[0]).toMatchObject({ ok: true });
+      }),
+    ));
+
+  test("a ready reply buffered before an observed exit never publishes", () =>
+    run(() =>
+      Effect.gen(function* () {
+        const h = yield* harness;
+        const started = h.call({ operation: "lake-start", workspace: "/w/alpha", payload: {} });
+        const runner = yield* h.nextRunner;
+        yield* runner.reply(prepared(runner.generation, "alpha"));
+        expect(yield* runner.control).toEqual({ kind: "activate" });
+        yield* runner.reply(ready(runner.generation, "alpha", "/w/alpha"));
+        yield* runner.exit(crashed);
+        expect(yield* started.finished).toEqual([
+          botlakeError("lake exited before ready: exit status 1"),
+        ]);
+      }),
+    ));
+
+  test("a failed reply buffered before an observed exit keeps its diagnostic", () =>
+    run(() =>
+      Effect.gen(function* () {
+        const h = yield* harness;
+        const started = h.call({ operation: "lake-start", workspace: "/w/alpha", payload: {} });
+        const runner = yield* h.nextRunner;
+        yield* runner.reply(prepared(runner.generation, "alpha"));
+        expect(yield* runner.control).toEqual({ kind: "activate" });
+        const error = bytes('"boom"');
+        yield* runner.reply(
+          reply({ kind: "failed", generation: runner.generation, phase: "activate", error }),
+        );
+        yield* runner.exit(crashed);
+        expect(yield* started.finished).toEqual([botlakeError("lake activate failed: boom")]);
+      }),
+    ));
+});
+
 describe("lifecycle", () => {
   test("a name collision is refused between prepared and activate", () =>
     run(() =>
@@ -534,7 +603,7 @@ describe("drain", () => {
       }),
     ));
 
-  test("a stream that ends before the drain completes normally", () =>
+  test("a stream end is its success terminal", () =>
     run(() =>
       Effect.gen(function* () {
         const h = yield* harness;
@@ -591,7 +660,7 @@ describe("disconnect", () => {
       }),
     ));
 
-  test("a failed write ends a stream and aborts its exchange", () =>
+  test("a disconnect during a stream aborts its exchange", () =>
     run(() =>
       Effect.gen(function* () {
         const h = yield* harness;
@@ -661,19 +730,43 @@ describe("shutdown", () => {
       }),
     ));
 
-  test("an exit during shutdown is not recovered", () =>
+  test("a crash after the shutdown gate closes is not recovered", () =>
     run((logs) =>
       Effect.gen(function* () {
         const h = yield* harness;
         const alpha = yield* h.start("/w/alpha");
+        // A start in progress holds the lifecycle lock, so shutdown waits with its gate closed.
+        const started = h.call({ operation: "lake-start", workspace: "/w/beta", payload: {} });
+        const beta = yield* h.nextRunner;
         const shutdown = yield* Effect.forkChild(h.supervisor.shutdown);
-        expect(yield* alpha.control).toMatchObject({ kind: "drain" });
+        yield* tick;
         yield* alpha.exit(crashed);
+        yield* tick;
+        yield* h.handshake(beta, "/w/beta");
+        expect((yield* started.finished)[0]).toMatchObject({ ok: true });
+        yield* h.answerDrain(beta);
         yield* Fiber.join(shutdown);
         expect(messages(logs)).not.toContain("lake recovery settled");
         expect(yield* h.call({ operation: "lake-list" }).finished).toEqual([
           { ok: true, result: [] },
         ]);
+      }),
+    ));
+
+  test("a restart in progress does not start its replacement once shutdown begins", () =>
+    run(() =>
+      Effect.gen(function* () {
+        const h = yield* harness;
+        const alpha = yield* h.start("/w/alpha");
+        const restarted = h.call({ operation: "lake-restart", workspace: "alpha", payload: {} });
+        expect(yield* alpha.control).toMatchObject({ kind: "drain", reason: "restart" });
+        const shutdown = yield* Effect.forkChild(h.supervisor.shutdown);
+        yield* tick;
+        yield* alpha.reply(reply({ kind: "stopped", generation: alpha.generation }));
+        yield* alpha.exit(clean);
+        expect(yield* restarted.finished).toEqual([botlakeError("supervisor is stopping")]);
+        yield* Fiber.join(shutdown);
+        expect(h.custodyEvents).toEqual(["open /w/alpha", "open /w/alpha", "shutdown"]);
       }),
     ));
 });

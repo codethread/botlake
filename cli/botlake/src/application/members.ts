@@ -116,6 +116,9 @@ interface Runtime {
   readonly relays: Map<string, (reason: DrainReason) => void>;
 }
 
+/** How long an observed exit waits for replies the runner wrote before it. */
+const exitReplyGraceMs = 1000;
+
 export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions) {
   const { host, custody, fatal } = options;
   const runFork = yield* FiberSet.makeRuntime();
@@ -124,6 +127,16 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
   let registry = emptyRegistry;
   // One entry per path ever started; `released` must outlive the member's registry entry.
   const runtimes = new Map<string, Runtime>();
+
+  // A supervisor scope that closes with live members, as on a startup failure, discards them.
+  yield* Effect.addFinalizer(() =>
+    Effect.forEach(
+      runtimes.values(),
+      (runtime) =>
+        runtime.current === undefined ? Effect.void : Scope.close(runtime.current.scope, Exit.void),
+      { concurrency: "unbounded", discard: true },
+    ),
+  );
 
   const log = (level: "info" | "warning" | "error", message: string, fields: object) => {
     runSync(
@@ -283,14 +296,9 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
       case "kill": {
         const generation = live(runtime, command.generation);
         if (generation === undefined) return;
-        fork(
-          "kill",
-          generation.hosted.kill.pipe(
-            Effect.catch((error) =>
-              Effect.logError("lake kill failed", error).pipe(Effect.annotateLogs(fields)),
-            ),
-          ),
-        );
+        // A runner we cannot signal never proves its exit and would hold the lifecycle lock
+        // forever, so a failed kill is fatal rather than a logged anomaly.
+        fork("kill", generation.hosted.kill.pipe(Effect.annotateLogs(fields)));
         break;
       }
       case "discard":
@@ -316,6 +324,11 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
       // Activation may launch processes, so custody exists before the lake does.
       yield* custody.open(path);
       const scope = yield* Scope.make();
+      // Checked at the handoff: shutdown may have begun while the predecessor was released.
+      if (registry.stopping) {
+        yield* Scope.close(scope, Exit.void);
+        return yield* Effect.fail(new Error("supervisor is stopping"));
+      }
       const started = yield* Effect.exit(Scope.provide(scope)(host.start(path, env)));
       if (Exit.isFailure(started)) {
         yield* Scope.close(scope, started);
@@ -364,6 +377,7 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
     };
     runtime.current = generation;
     feed(path, { type: "SPAWNED", generation: generation.id, pid: hosted.pid });
+    const repliesEnded = Deferred.makeUnsafe<void>();
     fork(
       "lake replies",
       Effect.gen(function* () {
@@ -381,16 +395,23 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
             feed(path, { type: "REPLY_END", generation: generation.id, error: undefined });
             return;
           }
-          // A reply buffered before an exit we have already observed must not publish.
-          const reaped = hosted.reaped();
+          // A ready reply buffered before an exit we have already observed must not publish.
+          // Other replies keep their own diagnostic, such as a runner's failed phase.
+          const reaped = next.success.kind === "ready" ? hosted.reaped() : undefined;
           if (reaped !== undefined) feedExit(path, generation, reaped);
           feed(path, { type: "REPLY", generation: generation.id, reply: next.success });
         }
-      }),
+      }).pipe(Effect.ensuring(Deferred.done(repliesEnded, Exit.void))),
     );
+    // Replies written before the exit are applied first, as Go reads them: a runner's failed
+    // phase is its diagnostic. The reply channel closes with the process, unless a descendant
+    // inherited it, so the wait is bounded.
     fork(
       "lake exit",
       hosted.exited.pipe(
+        Effect.tap(() =>
+          Effect.raceFirst(Deferred.await(repliesEnded), Effect.sleep(exitReplyGraceMs)),
+        ),
         Effect.flatMap((exit) =>
           Effect.sync(() => {
             feedExit(path, generation, { code: exit.code, signal: exit.signal });
@@ -491,6 +512,13 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
         published(registry),
         (found) => request(found.path, { type: "STOP", reason: "stop" }).pipe(Effect.asVoid),
         { concurrency: "unbounded", discard: true },
+      ),
+    ).pipe(
+      // A stop settles on its verdict; wait for every generation's lease probe and cleanup too.
+      Effect.andThen(
+        Effect.suspend(() =>
+          Effect.forEach(runtimes.values(), (runtime) => runtime.released, { discard: true }),
+        ),
       ),
     ),
     describe: () =>

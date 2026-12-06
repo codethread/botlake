@@ -39,6 +39,8 @@ export const invoke = Effect.fnUntraced(function* (
   const found = deps.resolve(payload.success.workspace ?? request.workspace, request.cwd);
   if (Result.isFailure(found)) return yield* write(errorFrame(found.failure));
   const target = found.success;
+  // Nobody is waiting for a caller that has already gone; do not admit or post its call.
+  if (reply.readEOF.aborted || reply.disconnected.aborted) return;
   let drain: DrainReason | undefined;
   const drained = Deferred.makeUnsafe<DrainReason>();
   const admission = deps.members.admit(target, request.requestId, (reason) => {

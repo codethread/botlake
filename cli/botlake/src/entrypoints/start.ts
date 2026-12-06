@@ -25,6 +25,15 @@ type Ending =
   | { readonly kind: "fatal"; readonly cause: Cause.Cause<unknown> };
 
 /**
+ * The supervisor can no longer vouch for its state. Exit at once, without draining lakes or
+ * stopping custody; runners see their control input close when this process ends.
+ */
+const abandon = (cause: Cause.Cause<unknown>) =>
+  Effect.logFatal("supervisor failed; exiting without draining lakes", cause).pipe(
+    Effect.andThen(Effect.sync(() => process.exit(1))),
+  );
+
+/**
  * Runs the foreground supervisor; the only entrypoint that loads the supervisor graph. A failure
  * before the ready line is thrown for the caller to print, as Go's `Serve` returns it. Afterwards
  * the exit code says whether the supervisor stopped in order.
@@ -54,11 +63,16 @@ export async function start(): Promise<number> {
 
     const ended = Deferred.makeUnsafe<Ending>();
     const end = (ending: Ending) => Deferred.doneUnsafe(ended, Effect.succeed(ending));
+    const listenerFailed = Deferred.makeUnsafe<Cause.Cause<unknown>>();
+    // Observed for the supervisor's whole life, shutdown included.
+    const fatal = Effect.raceFirst(Deferred.await(listenerFailed), supervisor.fatal).pipe(
+      Effect.map((cause): Ending => ({ kind: "fatal", cause })),
+    );
     yield* Effect.acquireRelease(
       Effect.tryPromise({
         try: () =>
           listenUnix(socket, supervisor.handle, (error) => {
-            end({ kind: "fatal", cause: Cause.die(error) });
+            Deferred.doneUnsafe(listenerFailed, Effect.succeed(Cause.die(error)));
           }),
         catch: asError,
       }),
@@ -108,16 +122,17 @@ export async function start(): Promise<number> {
     const ending = yield* Effect.raceAll([
       Deferred.await(ended),
       supervisor.stopRequested.pipe(Effect.as<Ending>({ kind: "stop" })),
-      supervisor.fatal.pipe(Effect.map((cause): Ending => ({ kind: "fatal", cause }))),
+      fatal,
     ]);
-    if (ending.kind === "fatal") {
-      yield* Effect.logFatal("supervisor failed; exiting without draining lakes", ending.cause);
-      return 1;
-    }
+    if (ending.kind === "fatal") return yield* abandon(ending.cause);
     yield* Effect.logInfo("supervisor shutdown requested").pipe(
       Effect.annotateLogs(ending.kind === "signal" ? { signal: ending.signal } : { by: "stop" }),
     );
-    yield* supervisor.shutdown;
+    const done = yield* Effect.raceFirst(
+      supervisor.shutdown.pipe(Effect.as<Ending>({ kind: "stop" })),
+      fatal,
+    );
+    if (done.kind === "fatal") return yield* abandon(done.cause);
     return 0;
   });
   const exit = await Effect.runPromiseExit(
@@ -125,8 +140,5 @@ export async function start(): Promise<number> {
   );
   if (Exit.isSuccess(exit)) return exit.value;
   if (!ready) throw Cause.squash(exit.cause);
-  await Effect.runPromise(
-    Effect.logFatal("supervisor exited", exit.cause).pipe(Effect.provide(stderrLogging)),
-  );
-  return 1;
+  return Effect.runPromise(abandon(exit.cause).pipe(Effect.provide(stderrLogging)));
 }
