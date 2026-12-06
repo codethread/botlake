@@ -38,6 +38,7 @@ struct World {
     spawn_error: Option<i32>,
     panic_on_spawn: bool,
     panic_on_signal: bool,
+    fault: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -89,6 +90,10 @@ impl Fake {
 
 impl Platform for Fake {
     type Anchor = Pid;
+
+    fn fault(&self) -> Option<String> {
+        self.world().fault.clone()
+    }
 
     fn spawn(
         &self,
@@ -870,4 +875,22 @@ fn detached_handle_reaps_without_cancelling_or_pinning_an_idle_ledger() {
     assert_eq!(h.fake.reaps(), vec![0, 1]);
     assert!(h.fake.signals().is_empty());
     assert!(weak.upgrade().is_none());
+}
+
+#[test]
+fn shared_observer_fault_is_visible_and_refuses_new_launches() {
+    let mut h = Harness::new();
+    h.launch("before");
+    let reason = "custody exit observer panicked";
+    h.fake.world().fault = Some(reason.into());
+    assert_eq!(h.custody.fault().as_deref(), Some(reason));
+    assert_eq!(
+        h.launch_spec("after", h.spec("/bin/true"))
+            .unwrap_err()
+            .kind,
+        ErrorKind::Faulted
+    );
+    h.fake.exit(0, 3, None);
+    h.settle();
+    assert_eq!(h.fake.reaps(), vec![0]);
 }

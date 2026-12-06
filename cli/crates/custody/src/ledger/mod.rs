@@ -469,11 +469,14 @@ where
 
     fn fault(&self) -> Option<String> {
         let fault = self.fault.lock().unwrap_or_else(PoisonError::into_inner);
-        fault.clone().or_else(|| {
-            self.ledger
-                .is_poisoned()
-                .then(|| "custody ledger lock poisoned".into())
-        })
+        fault
+            .clone()
+            .or_else(|| {
+                self.ledger
+                    .is_poisoned()
+                    .then(|| "custody ledger lock poisoned".into())
+            })
+            .or_else(|| self.platform.fault())
     }
 
     fn faulted(&self, panic: &(dyn Any + Send)) -> Error {

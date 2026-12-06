@@ -31,6 +31,12 @@ pub type ExitNotice = Box<dyn FnOnce(io::Result<()>) + Send>;
 pub trait Platform {
     type Anchor;
 
+    /// A failed shared observer cannot accept new work. Failures to observe an
+    /// individual child do not fault its siblings.
+    fn fault(&self) -> Option<String> {
+        None
+    }
+
     fn spawn(
         &self,
         spec: &SpawnSpec,
@@ -124,12 +130,21 @@ impl Native {
 impl Platform for Native {
     type Anchor = Anchor;
 
+    fn fault(&self) -> Option<String> {
+        self.observer
+            .failure()
+            .map(|e| format!("custody exit observer failed: {e}"))
+    }
+
     fn spawn(
         &self,
         spec: &SpawnSpec,
         fds: &[(BorrowedFd<'_>, RawFd)],
         notify: ExitNotice,
     ) -> io::Result<Anchor> {
+        if let Some(error) = self.fault() {
+            return Err(io::Error::other(error));
+        }
         let pid = spawn::spawn(spec, fds)?;
         let (done, observed) = mpsc::channel();
         let lost = Arc::new(AtomicBool::new(false));

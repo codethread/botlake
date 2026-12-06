@@ -158,7 +158,7 @@ An N-API addon built with napi-rs. Calls are coarse: resolve a workspace, take a
 
 Admin commands load the addon only when they need it: for Git discovery when no workspace is given, and for `lake eval`. If measurement shows that loading it costs more than 5 ms warm, or it cannot be made reliable from a clean install, discovery is ported to TypeScript instead and both implementations run one shared corpus of cases.
 
-Custody requests and jobs use a shared native executor and exit observer. Parked completions hold no worker thread. Only the promise settlement belongs to the calling N-API environment. Run `bun cli/botlake/test/contract/custody/run.ts` for the source and embedded-addon contracts (including teardown); on Linux use a non-root container with a reaping init.
+Custody requests and jobs use a shared native executor and exit observer. A terminal failure of that shared observer is visible in every instance’s fault state and refuses new launches and jobs; failure to observe one PID is local to that handle. Parked completions hold no worker thread. Only the promise settlement belongs to the calling N-API environment. Run `bun cli/botlake/test/contract/custody/run.ts` for the source and embedded-addon contracts (including teardown); on Linux use a non-root container with a reaping init.
 
 If the addon fails to load, the command says which file it tried and why, and exits non-zero.
 
@@ -233,6 +233,7 @@ Each is recorded in a machine-readable list that the parity tool uses as its all
 | Child command lookup | Bare name resolved before setting the child environment | Same lookup rules against the supplied child `PATH` | The supervisor passes its current environment explicitly |
 | Launch idempotence | Missing and empty variables compare equal | Structural comparison | Correctness |
 | Custody exit-observation failure | A blocking reap starts unclaimed, so a cancel can signal while the leader is reaped | The child stays cancellable; its exit is polled without blocking and the reap is claimed under the lock | A PGID is never signalled after its anchor is released, and no thread waits per child |
+| Shared custody observer exit | Waiters are per child; a panic exits the supervisor | A failed shared observer is visible on each custody and new launches are refused; existing waits retain their anchors | The shared backend fault must not masquerade as healthy per-workspace custody |
 | Lost custody wait status | Escalation continues and the stop reflects the group scan | The handle is fenced from signals and the stop is uncertain | Nothing proves which process a later signal would reach |
 | Panic in custody | The supervisor exits | That workspace's custody refuses launches and reports the fault | The failure stays in the smallest safe scope |
 | Child environment entries | A NUL byte fails the start with `exec`'s message; a name containing `=` is passed through | Either is a launch failure from the spawn layer | Neither entry has one faithful meaning |

@@ -53,6 +53,14 @@ impl Observer {
         })
     }
 
+    /// A terminal queue/worker failure, as distinct from failure to watch one PID.
+    pub fn failure(&self) -> Option<io::Error> {
+        match &*self.state.lock().unwrap_or_else(|error| error.into_inner()) {
+            State::Running(_) => None,
+            State::Failed(error) => Some(copy_error(error)),
+        }
+    }
+
     /// Registers an owned child. A registration failure is also sent to the
     /// notifier, so callers that already spawned a child can retain its anchor.
     /// Callbacks must only enqueue; delivery can occur before this returns.
