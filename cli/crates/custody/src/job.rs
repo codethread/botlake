@@ -1,0 +1,94 @@
+//! Reservation-free eval/install jobs. A future waits on a single shared timer
+//! service, an explicit cancel and the native exit notice; no sleeping thread
+//! or bounded executor slot is needed for a quiet job.
+use crate::platform::{Exit, Platform, SpawnSpec};
+use futures_channel::oneshot;
+use futures_timer::Delay;
+use futures_util::{FutureExt, select_biased};
+use std::future::Future;
+use std::io;
+use std::os::fd::{BorrowedFd, RawFd};
+use std::time::Instant;
+
+#[derive(Debug)]
+pub struct JobExit {
+    pub exit: Exit,
+    pub killed: bool,
+}
+
+#[must_use = "a started owned job must be finished"]
+pub struct Job<A> {
+    child: A,
+    observed: oneshot::Receiver<io::Result<()>>,
+    killed: bool,
+}
+
+impl<A> Job<A> {
+    pub fn start(
+        platform: &impl Platform<Anchor = A>,
+        spec: &SpawnSpec,
+        fds: &[(BorrowedFd<'_>, RawFd)],
+    ) -> io::Result<Self> {
+        let (tx, observed) = oneshot::channel();
+        let child = platform.spawn(
+            spec,
+            fds,
+            Box::new(move |r| {
+                let _ = tx.send(r);
+            }),
+        )?;
+        Ok(Self {
+            child,
+            observed,
+            killed: false,
+        })
+    }
+
+    /// Stop and ordinary exit race under one owner. An already-ready stop
+    /// takes precedence: even a zombie leader still anchors a live subtree.
+    /// An error (or dropping the waiting future) never consumes the anchor.
+    pub async fn wait(
+        &mut self,
+        platform: &impl Platform<Anchor = A>,
+        deadline: Instant,
+        cancel: impl Future<Output = ()>,
+    ) -> io::Result<()> {
+        if let Some(remaining) = deadline.checked_duration_since(Instant::now()) {
+            let timeout = Delay::new(remaining);
+            select_biased! {
+                _ = cancel.fuse() => (),
+                _ = timeout.fuse() => (),
+                result = (&mut self.observed).fuse() => {
+                    notice(result)?;
+                    // The timer worker may not yet have delivered its wakeup.
+                    if Instant::now() >= deadline { self.kill(platform)?; }
+                    return Ok(());
+                }
+            }
+        }
+        self.kill(platform)?;
+        notice((&mut self.observed).await)
+    }
+
+    /// Never interpret permission denial or a missing group as a successful kill.
+    pub fn kill(&mut self, platform: &impl Platform<Anchor = A>) -> io::Result<()> {
+        if !self.killed {
+            platform.signal(&self.child, libc::SIGKILL)?;
+            self.killed = true;
+        }
+        Ok(())
+    }
+
+    /// After successful wait, release the anchor and collect the leader status.
+    /// May also be used after a failed wait, but can then block until real exit.
+    pub fn finish(self, platform: &impl Platform<Anchor = A>) -> io::Result<JobExit> {
+        Ok(JobExit {
+            exit: platform.reap(self.child)?,
+            killed: self.killed,
+        })
+    }
+}
+
+fn notice(result: Result<io::Result<()>, oneshot::Canceled>) -> io::Result<()> {
+    result.map_err(|_| io::Error::other("owned job observer disconnected"))?
+}

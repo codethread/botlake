@@ -1,6 +1,8 @@
 #[cfg(not(panic = "unwind"))]
 compile_error!("botlake-node requires panic=unwind to contain panics at the JavaScript boundary");
 
+#[cfg(all(feature = "custody-probe", not(test)))]
+mod custody_probe;
 mod lock;
 
 use napi::{Error, Result};

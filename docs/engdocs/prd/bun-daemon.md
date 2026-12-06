@@ -130,11 +130,13 @@ The crate has two layers. The platform layer owns spawn, observation, signals, g
 - Its API is message-shaped and takes the `process.*` payload bytes as they arrive. Rust decodes them strictly and returns the result. TypeScript relays and holds no process state or second schema.
 - No call blocks the JavaScript thread, and no thread or task slot is held per live child. One native observer serves all children. Cancel and shutdown complete asynchronously.
 - Panics are contained at entrypoints and in native threads, and the addon is always built with unwinding. A poisoned ledger faults that workspace's custody: launches are refused loudly and `status` and `inspect` say so.
-- The supervisor passes its environment explicitly on each launch, because `env add` and `env remove` change JavaScript's view and may not change the C environment. A bare command name resolves against that environment's `PATH`, as in Go.
+- The supervisor passes its environment explicitly on each launch, because `env add` and `env remove` change JavaScript's view and may not change the C environment. A bare command name resolves against that environment's `PATH`, with Go's executable and relative-path (`ErrDot`) rules. Go's `exec.Command` actually does lookup before applying the child environment.
 - Exit facts keep Go's shape, including signal names, from per-platform tables.
 - Launch idempotence compares specifications structurally and keys reservations by the owner and key pair. Go's comparison conflates a missing variable with an empty one.
 
-Wait ownership is a precondition, not something to detect afterwards. Nothing else in the process may reap custody's children. A contract test proves that under Bun child churn on each supported platform. If it fails on a platform, custody is not shipped there in-process. At runtime a lost wait status fences that handle from further signals and reports the stop as uncertain; it cannot make an earlier signal safe.
+The Linux backend needs glibc 2.34+ (`posix_spawn_file_actions_addclosefrom_np`), Linux 5.4+ (`waitid(P_PIDFD)`) and a visible `/proc` process table. Run the real-process contracts with `cargo test --manifest-path cli/Cargo.toml -p botlake-custody` and the interpreted/compiled wait proof with `bun cli/crates/custody/proof/run.ts`. In a container use a reaping init and a non-root user.
+
+Wait ownership is a precondition, not something to detect afterwards. Nothing else in the process may reap custody's children. Launch Bun in its default mode with `BUN_FEATURE_FLAG_NO_ORPHANS` unset; the opt-in Linux watchdog has a wait-any path and is not supported for in-process custody. A contract test proves that under Bun child churn on each supported platform. If it fails on a platform, custody is not shipped there in-process. At runtime a lost wait status fences that handle from further signals and reports the stop as uncertain; it cannot make an earlier signal safe.
 
 Custody still lasts for the supervisor's lifetime and survives lake restarts.
 
@@ -222,6 +224,8 @@ Each is recorded in a machine-readable list that the parity tool uses as its all
 | Install locking | Holds the global lifecycle lock | Per-workspace lock | Other lakes can recover meanwhile |
 | Redirects from a lake | Followed | Not followed | A lake never redirects |
 | Supervisor-fatal exit | Panic, exit 2 | Orphan report, non-zero exit | Diagnosis |
+| Child stdin | Supplied string uses a pipe | Nonempty input is staged on a private, unlinked file, read-only and seekable; empty input uses `/dev/null` | Deliver bytes then EOF without holding a feeder per quiet child |
+| Child command lookup | Bare name resolved before setting the child environment | Same lookup rules against the supplied child `PATH` | The supervisor passes its current environment explicitly |
 | Launch idempotence | Missing and empty variables compare equal | Structural comparison | Correctness |
 | Inspection | None | `inspect` operation and command | Diagnosis |
 | Decoder messages | Go's JSON error prose | Bun's decoder prose with the same frame shape and code | No consumer depends on the prose |

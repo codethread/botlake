@@ -114,6 +114,50 @@
     "reserved": true
   },
   {
+    "area": "Linux group scan",
+    "case": "custody/proc-stat-vanished-after-open",
+    "field": "/scanFailed",
+    "reason": "ESRCH during stat read, like ENOENT during open, means the enumerated PID vanished, not that the table is unreadable.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": true,
+    "bun": false,
+    "reserved": true
+  },
+  {
+    "area": "Child stdin",
+    "case": "custody/nonempty-stdin",
+    "field": "/seekable",
+    "reason": "Stage input on a read-only unlinked file without blocking on the child's consumption or keeping a feeder per job.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": false,
+    "bun": true,
+    "reserved": true
+  },
+  {
+    "area": "Child stdin",
+    "case": "custody/explicit-empty-stdin",
+    "field": "/isPipe",
+    "reason": "Zero input is immediate EOF on /dev/null, including when the empty string was supplied explicitly.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": true,
+    "bun": false,
+    "reserved": true
+  },
+  {
+    "area": "Child command lookup",
+    "case": "custody/overlaid-path",
+    "field": "/usesChildPath",
+    "reason": "Resolve a bare executable using the PATH in the supplied launch environment, not a potentially stale native process environment.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": false,
+    "bun": true,
+    "reserved": true
+  },
+  {
     "area": "Launch idempotence",
     "case": "custody/missing-versus-empty-env",
     "field": "/sameLaunchAccepted",
