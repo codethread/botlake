@@ -17,6 +17,7 @@ import {
 import { join, resolve } from "node:path";
 
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import type * as Scope from "effect/Scope";
 
 import { loadNative } from "../src/adapters/native.ts";
@@ -126,6 +127,9 @@ function realHandshake(home: string, workspace: string) {
       assert.equal(statSync(join(runDir, "runtime.log")).mode & 0o777, 0o600);
       assert.equal(parentHoldsLease(workspace), false, "parent still has a lease descriptor");
       assert.equal(leaseIsFree(workspace), false, "child must hold the lease on fd 4");
+      // Abandoning a request waiting on exit must not cancel the member-owned observer.
+      const abandoned = yield* Effect.forkChild(member.exited, { startImmediately: true });
+      yield* Fiber.interrupt(abandoned);
       yield* member.drain("stop", 25);
       yield* next(member, "stopped");
       const exit = yield* member.exited;
