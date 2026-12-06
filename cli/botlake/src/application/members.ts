@@ -18,15 +18,16 @@ import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 
-import type {
-  Env,
-  ExitStatus,
-  MemberCommand,
-  MemberSnapshot,
-  MemberState,
-  Operation,
-  Outcome,
-  Step,
+import {
+  admittance,
+  type Env,
+  type ExitStatus,
+  type MemberCommand,
+  type MemberSnapshot,
+  type MemberState,
+  type Operation,
+  type Outcome,
+  type Step,
 } from "../domain/lake/member.ts";
 import {
   apply,
@@ -122,7 +123,6 @@ export interface Members {
     requestId: string,
     onDrain: (reason: DrainReason) => void,
   ) => Admission | undefined;
-  readonly streaming: (found: Member, invocationId: string) => void;
   readonly settled: (found: Member, invocationId: string) => void;
   /** Refuses later starts and recoveries, and lets exits remove their members. */
   readonly beginShutdown: () => void;
@@ -161,7 +161,11 @@ interface Runtime {
   pending:
     | { readonly verdict: Deferred.Deferred<Settled>; readonly requestId?: string }
     | undefined;
-  /** Relays admitted to the current generation, by invocation ID. */
+  /**
+   * Relays admitted to the current generation, by invocation ID. Admission is a read of the
+   * machine's state, not an event: this map and the invocation inspection are the only record, and
+   * releasing the generation drops it.
+   */
   readonly relays: Map<string, (reason: DrainReason) => void>;
 }
 
@@ -357,8 +361,7 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
         log("info", "lake withdrawn", fields);
         break;
       case "closeAdmission":
-        for (const invocationId of command.invocations)
-          runtime.relays.get(invocationId)?.(command.reason);
+        for (const onDrain of runtime.relays.values()) onDrain(command.reason);
         break;
       case "drain": {
         const generation = live(runtime, command.generation);
@@ -388,10 +391,6 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
       }
       case "discard":
         release(path, runtime, command.generation);
-        break;
-      case "admitted":
-      case "refused":
-        // The admitting caller reads these from the step.
         break;
       case "settle":
         settle(path, runtime, command.operation, command.outcome, current);
@@ -517,6 +516,7 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
     const generation = live(runtime, id);
     if (generation === undefined) return;
     runtime.current = undefined;
+    runtime.relays.clear();
     const done = Deferred.makeUnsafe<void>();
     runtime.released = Deferred.await(done);
     fork(
@@ -572,43 +572,28 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
     locked: (effect) => lock.withPermit(effect),
     request,
     admit(found, requestId, onDrain) {
+      const snapshot = registry.members.get(found.path);
+      const door = snapshot === undefined ? undefined : admittance(snapshot, found.generation);
+      if (door === undefined || !door.admitted) return door;
       const runtime = runtimeOf(found.path);
+      const socket = live(runtime, found.generation)?.hosted.socket;
+      if (socket === undefined) return;
       const invocationId = randomId();
       runtime.relays.set(invocationId, onDrain);
-      const { commands } = feed(found.path, {
-        type: "ADMIT",
-        generation: found.generation,
+      return {
+        admitted: true,
         invocationId,
-        requestId,
-      });
-      const socket = live(runtime, found.generation)?.hosted.socket;
-      let admission: Admission | undefined;
-      for (const command of commands) {
-        if (command.type === "admitted" && socket !== undefined)
-          admission = {
-            admitted: true,
-            invocationId,
-            socket,
-            diagnostics: invocationDiagnostics.admit({
-              workspace: found.path,
-              generation: found.generation,
-              requestId,
-              invocationId,
-            }),
-          };
-        else if (command.type === "admitted") members.settled(found, invocationId);
-        else if (command.type === "refused")
-          admission = { admitted: false, reason: command.reason };
-      }
-      if (admission?.admitted !== true) runtime.relays.delete(invocationId);
-      return admission;
-    },
-    streaming(found, invocationId) {
-      feed(found.path, { type: "STREAMING", generation: found.generation, invocationId });
+        socket,
+        diagnostics: invocationDiagnostics.admit({
+          workspace: found.path,
+          generation: found.generation,
+          requestId,
+          invocationId,
+        }),
+      };
     },
     settled(found, invocationId) {
       runtimeOf(found.path).relays.delete(invocationId);
-      feed(found.path, { type: "SETTLED", generation: found.generation, invocationId });
     },
     beginShutdown() {
       registry = beginShutdown(registry);
@@ -633,7 +618,7 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
         state: value,
         generation: context.generation,
         pid: context.pid,
-        invocations: Object.keys(context.invocations).length,
+        invocations: runtimes.get(context.path)?.relays.size ?? 0,
         recoveries: context.recoveries,
       })),
     inspect: () => {

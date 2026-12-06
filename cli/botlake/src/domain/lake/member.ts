@@ -37,11 +37,6 @@ export type Operation = "start" | "restart" | "recovery" | "stop";
 
 export type Outcome = { readonly ok: true } | { readonly ok: false; readonly message: string };
 
-export interface Invocation {
-  readonly requestId: string;
-  readonly phase: "admitted" | "streaming";
-}
-
 export type MemberEvent =
   // Lifecycle requests, serialised by the interpreter's lifecycle lock.
   | { readonly type: "START"; readonly env: Env }
@@ -70,16 +65,7 @@ export type MemberEvent =
       readonly status: ExitStatus;
       readonly recover: boolean;
     }
-  | { readonly type: "DEADLINE"; readonly generation: string; readonly deadline: Deadline }
-  // Invocations. Admission is decided by the state the ADMIT lands in.
-  | {
-      readonly type: "ADMIT";
-      readonly generation: string;
-      readonly invocationId: string;
-      readonly requestId: string;
-    }
-  | { readonly type: "STREAMING"; readonly generation: string; readonly invocationId: string }
-  | { readonly type: "SETTLED"; readonly generation: string; readonly invocationId: string };
+  | { readonly type: "DEADLINE"; readonly generation: string; readonly deadline: Deadline };
 
 export type MemberCommand =
   /** Start a process for this member; the host mints the generation. */
@@ -96,13 +82,8 @@ export type MemberCommand =
   | { readonly type: "publish"; readonly path: string }
   /** The member is no longer visible. */
   | { readonly type: "withdraw"; readonly path: string }
-  /** Admission is closed. Tell these in-flight relays before the drain is written. */
-  | {
-      readonly type: "closeAdmission";
-      readonly generation: string;
-      readonly reason: DrainReason;
-      readonly invocations: readonly string[];
-    }
+  /** Admission is closed. Tell the generation's in-flight relays before the drain is written. */
+  | { readonly type: "closeAdmission"; readonly generation: string; readonly reason: DrainReason }
   /** Write the drain control line, then close the control channel. */
   | {
       readonly type: "drain";
@@ -113,8 +94,6 @@ export type MemberCommand =
   | { readonly type: "kill"; readonly generation: string }
   /** Release what the exited generation held. */
   | { readonly type: "discard"; readonly generation: string }
-  | { readonly type: "admitted"; readonly generation: string; readonly invocationId: string }
-  | { readonly type: "refused"; readonly invocationId: string; readonly reason: DrainReason }
   /** Answer the lifecycle request in progress. */
   | { readonly type: "settle"; readonly operation: Operation; readonly outcome: Outcome }
   /** Something the lake did that the protocol does not expect; log it. */
@@ -147,7 +126,6 @@ export interface MemberContext {
   readonly exit: ExitStatus | undefined;
   /** The reply channel ended while ready; Go reads that verdict when a drain begins. */
   readonly replyEnded: { readonly error: string | undefined } | undefined;
-  readonly invocations: Readonly<Record<string, Invocation>>;
   readonly recoveries: number;
   readonly lastExit: ExitStatus | undefined;
 }
@@ -207,7 +185,6 @@ const closeAdmission = command(({ context }) => ({
   type: "closeAdmission",
   generation: context.generation,
   reason: context.drain ?? "stop",
-  invocations: Object.keys(context.invocations),
 }));
 const writeDrain = command(({ context }) => ({
   type: "drain",
@@ -220,16 +197,6 @@ const armStop = command(({ context }) => ({
   generation: context.generation,
   deadline: "stop",
   ms: stopBudgetMs,
-}));
-const admitted = command(({ context, event }) => ({
-  type: "admitted",
-  generation: context.generation,
-  invocationId: as(event, "ADMIT").invocationId,
-}));
-const refused = command(({ context, event }) => ({
-  type: "refused",
-  invocationId: as(event, "ADMIT").invocationId,
-  reason: context.drain ?? "stop",
 }));
 const unexpectedReply = command(({ context, event }) => ({
   type: "anomaly",
@@ -250,7 +217,6 @@ const fresh = (operation: Operation) =>
     failure: undefined,
     exit: undefined,
     replyEnded: undefined,
-    invocations: {},
     recoveries: context.recoveries,
   }));
 const failWith = (message: (args: Args) => string) =>
@@ -322,30 +288,6 @@ const readyReply = {
   DEADLINE: { guard: deadlineIs("startup"), ...abort(() => "lake startup timed out before ready") },
   EXIT: startupExit("ready"),
 } as const;
-const invocationProgress = {
-  STREAMING: {
-    actions: assign({
-      invocations: ({ context, event }: Args) => {
-        const { invocationId } = as(event, "STREAMING");
-        const invocation = context.invocations[invocationId];
-        return invocation === undefined
-          ? context.invocations
-          : {
-              ...context.invocations,
-              [invocationId]: { ...invocation, phase: "streaming" as const },
-            };
-      },
-    }),
-  },
-  SETTLED: {
-    actions: assign({
-      invocations: ({ context, event }: Args) => {
-        const { [as(event, "SETTLED").invocationId]: _settled, ...rest } = context.invocations;
-        return rest;
-      },
-    }),
-  },
-} as const;
 /** Admission closes before the drain line is written. */
 const drainCommands = [closeAdmission, writeDrain, armStop] as const;
 /** After the drain line: the first reply-channel verdict, then the exit. */
@@ -386,7 +328,6 @@ const stopTimeout = {
     actions: [failWith(() => "lake shutdown timed out"), kill],
   },
 } as const;
-const refuse = { ADMIT: { actions: refused } } as const;
 
 const machine = machineSetup.createMachine({
   id: "member",
@@ -403,7 +344,6 @@ const machine = machineSetup.createMachine({
     failure: undefined,
     exit: undefined,
     replyEnded: undefined,
-    invocations: {},
     recoveries: 0,
     lastExit: undefined,
   }),
@@ -473,21 +413,6 @@ const machine = machineSetup.createMachine({
     ready: {
       tags: ["published", "admitting"],
       on: {
-        ADMIT: {
-          actions: [
-            assign({
-              invocations: ({ context, event }: Args) => {
-                const { invocationId, requestId } = as(event, "ADMIT");
-                return {
-                  ...context.invocations,
-                  [invocationId]: { requestId, phase: "admitted" as const },
-                };
-              },
-            }),
-            admitted,
-          ],
-        },
-        ...invocationProgress,
         STOP: {
           target: "draining",
           actions: [
@@ -555,8 +480,6 @@ const machine = machineSetup.createMachine({
         },
       ],
       on: {
-        ...refuse,
-        ...invocationProgress,
         ...stopVerdict,
         ...stopTimeout,
         EXIT: { actions: recordExit },
@@ -570,8 +493,6 @@ const machine = machineSetup.createMachine({
       tags: ["published"],
       always: { guard: ({ context }: Args) => context.exit !== undefined, target: "settlingStop" },
       on: {
-        ...refuse,
-        ...invocationProgress,
         EXIT: { target: "settlingStop", actions: recordExit },
       },
     },
@@ -580,8 +501,6 @@ const machine = machineSetup.createMachine({
       tags: ["published"],
       always: { guard: ({ context }: Args) => context.exit !== undefined, target: "settlingStop" },
       on: {
-        ...refuse,
-        ...invocationProgress,
         EXIT: { target: "settlingStop", actions: recordExit },
       },
     },
@@ -590,14 +509,7 @@ const machine = machineSetup.createMachine({
         {
           guard: (args: Args) => stopFailure(args.context) !== undefined,
           target: "failed",
-          actions: [
-            failWith(({ context }) => stopFailure(context) ?? ""),
-            // Relays of a withdrawn generation settle unseen; keep none for inspection.
-            assign({ invocations: {} }),
-            withdraw,
-            discard,
-            fail,
-          ],
+          actions: [failWith(({ context }) => stopFailure(context) ?? ""), withdraw, discard, fail],
         },
         {
           guard: ({ context }: Args) => context.replace,
@@ -624,10 +536,7 @@ export function createMember(path: string): MemberSnapshot {
   return initialTransition(machine, { path })[0];
 }
 
-/**
- * Applies one event. Facts about another generation, and invocation events for unknown
- * invocations, are dropped before the machine sees them.
- */
+/** Applies one event. Facts about another generation are dropped before the machine sees them. */
 export function step(snapshot: MemberSnapshot, event: MemberEvent): Step {
   if (isStale(snapshot.context, event)) return { snapshot, commands: [], accepted: false };
   const [next, actions] = transition(machine, snapshot, event);
@@ -645,6 +554,25 @@ export function isPublished(snapshot: MemberSnapshot): boolean {
 
 export function isAdmitting(snapshot: MemberSnapshot): boolean {
   return snapshot.hasTag("admitting");
+}
+
+/** The door's answer for a member resolved at `generation`. */
+export type Admittance =
+  | { readonly admitted: true }
+  | { readonly admitted: false; readonly reason: DrainReason };
+
+/**
+ * Whether a call may enter the member resolved at `generation`: `ready` admits; a published
+ * member that is draining refuses with the drain's reason, so the caller sees `not-admitted`.
+ * Undefined when the member has moved to another generation or is not published. Admission is a
+ * read of the current state, not an event, so it never transitions the machine.
+ */
+export function admittance(snapshot: MemberSnapshot, generation: string): Admittance | undefined {
+  if (generation === "" || generation !== snapshot.context.generation) return undefined;
+  if (isAdmitting(snapshot)) return { admitted: true };
+  return isPublished(snapshot)
+    ? { admitted: false, reason: snapshot.context.drain ?? "stop" }
+    : undefined;
 }
 
 /** `%w` of a Go `exec.ExitError`. */
@@ -665,10 +593,7 @@ function as<T extends MemberEvent["type"]>(event: MemberEvent, type: T): Event<T
 function isStale(context: MemberContext, event: MemberEvent): boolean {
   // Requests, and spawn outcomes that introduce a generation, are never stale.
   if (!("generation" in event) || event.type === "SPAWNED") return false;
-  if (event.generation === "" || event.generation !== context.generation) return true;
-  return "invocationId" in event && event.type !== "ADMIT"
-    ? !(event.invocationId in context.invocations)
-    : false;
+  return event.generation === "" || event.generation !== context.generation;
 }
 
 function lakeFailure(reply: LakeReply): string {

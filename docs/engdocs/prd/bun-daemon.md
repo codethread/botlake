@@ -69,7 +69,9 @@ cli/
 
 One pure XState machine per member models spawning, awaiting prepared, activating, awaiting ready, ready, draining for stop or restart, stopped, failed and recovering. Tests use `initialTransition` and `transition`; no actor runs in production. The machine alone chooses the next command. A single Effect interpreter executes commands and feeds results back, so the handshake order is written once and deadlines have one owner.
 
-A transition, the registry change it implies and the registration of an in-flight invocation happen without yielding. Asynchronous results carry the member's generation and are dropped if it has moved on.
+A transition and the registry change it implies happen without yielding. Asynchronous results carry the member's generation and are dropped if it has moved on.
+
+Invocations are not machine events: a profile showed the per-call transitions costing more than the relay they guarded. The machine still owns the door through two tags. `published` marks the states visible to routing; `admitting` marks the one that admits, `ready`. The interpreter reads the snapshot at admission: for the resolved generation, `admitting` admits, and a state that is `published` but not `admitting` (draining, awaiting the stop exit, forcing the stop) refuses with the drain's reason. It registers the call's relay in the generation's relay map in the same synchronous step, so a drain always reaches every admitted call, and the `closeAdmission` command tells exactly those relays before the drain line is written. The relay map and the invocation inspection are the only record of in-flight calls; releasing the generation drops the map. Only the lifecycle events remain transitions.
 
 Go behaviour that the port keeps:
 

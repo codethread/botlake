@@ -2,6 +2,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  admittance,
   createMember,
   isAdmitting,
   isPublished,
@@ -28,12 +29,6 @@ const spawned = (generation = "g1", pid = 101): MemberEvent => ({
   pid,
 });
 const activated = (generation = "g1"): MemberEvent => ({ type: "ACTIVATED", generation });
-const admit = (invocationId: string, generation = "g1"): MemberEvent => ({
-  type: "ADMIT",
-  generation,
-  invocationId,
-  requestId: `request-${invocationId}`,
-});
 
 describe("startup", () => {
   test("handshake commands, in order, publish only on ready", () => {
@@ -277,12 +272,13 @@ describe("failed recovery is not retried", () => {
 });
 
 describe("admission and drain", () => {
-  test("admission then drain: the in-flight call is told before the drain is written", () => {
-    const driven = drive([admit("i1"), { type: "STOP", reason: "stop" }], readyMember());
+  test("ready admits; the drain closes admission before it is written", () => {
+    const idle = readyMember();
+    expect(admittance(idle, "g1")).toEqual({ admitted: true });
+    const driven = drive([{ type: "STOP", reason: "stop" }], idle);
     expect(driven.steps).toEqual([
-      [{ type: "admitted", generation: "g1", invocationId: "i1" }],
       [
-        { type: "closeAdmission", generation: "g1", reason: "stop", invocations: ["i1"] },
+        { type: "closeAdmission", generation: "g1", reason: "stop" },
         { type: "drain", generation: "g1", reason: "stop", finishMs: 5000 },
         { type: "arm", generation: "g1", deadline: "stop", ms: 10_000 },
       ],
@@ -291,40 +287,32 @@ describe("admission and drain", () => {
     expect(isPublished(driven.snapshot)).toBe(true);
   });
 
-  test("drain then admission: refused as not admitted", () => {
-    const driven = drive([{ type: "RESTART", env: null }, admit("i1")], readyMember());
-    expect(driven.steps[0]?.[0]).toEqual({
-      type: "closeAdmission",
-      generation: "g1",
-      reason: "restart",
-      invocations: [],
-    });
-    expect(driven.steps[1]).toEqual([{ type: "refused", invocationId: "i1", reason: "restart" }]);
-    expect(driven.snapshot.context.invocations).toEqual({});
+  test.each([
+    ["stop", { type: "STOP", reason: "stop" }],
+    ["restart", { type: "RESTART", env: null }],
+  ] as const)("every published draining state refuses with the %s reason", (reason, request) => {
+    const states = [
+      ["draining", [request]],
+      ["awaitingStopExit", [request, lakeReply("g1", { kind: "stopped" })]],
+      ["forcingStop", [request, { type: "DEADLINE", generation: "g1", deadline: "stop" } as const]],
+    ] as const;
+    for (const [state, events] of states) {
+      const driven = drive([...events], readyMember());
+      expect(driven.snapshot.value).toBe(state);
+      expect(admittance(driven.snapshot, "g1")).toEqual({ admitted: false, reason });
+    }
   });
 
-  test("invocations are tracked with their phase until settled", () => {
-    const driven = drive(
-      [
-        admit("i1"),
-        admit("i2"),
-        { type: "STREAMING", generation: "g1", invocationId: "i2" },
-        { type: "SETTLED", generation: "g1", invocationId: "i1" },
-        { type: "SETTLED", generation: "g1", invocationId: "i1" },
-        { type: "STREAMING", generation: "g0", invocationId: "i2" },
-      ],
+  test("a generation that is not the current one, or an unpublished member, has no door", () => {
+    expect(admittance(readyMember(), "g0")).toBeUndefined();
+    expect(admittance(readyMember(), "")).toBeUndefined();
+    const starting = drive([start, spawned()]);
+    expect(admittance(starting.snapshot, "g1")).toBeUndefined();
+    const stopped = drive(
+      [{ type: "STOP", reason: "stop" }, lakeReply("g1", { kind: "stopped" }), exit()],
       readyMember(),
     );
-    expect(driven.snapshot.context.invocations).toEqual({
-      i2: { requestId: "request-i2", phase: "streaming" },
-    });
-    expect(driven.accepted).toEqual([true, true, true, true, false, false]);
-  });
-
-  test("admission is refused outside ready and draining", () => {
-    const driven = drive([start, spawned(), admit("i1")]);
-    expect(driven.accepted.at(-1)).toBe(false);
-    expect(driven.steps.at(-1)).toEqual([]);
+    expect(admittance(stopped.snapshot, "g1")).toBeUndefined();
   });
 });
 
@@ -424,20 +412,6 @@ describe("stop", () => {
       "arm",
     ]);
     expect(settled(driven)).toMatchObject({ outcome: { ok: true } });
-  });
-
-  test("a failed stop keeps no in-flight invocations", () => {
-    const driven = drive(
-      [
-        admit("i1"),
-        stop,
-        { type: "DEADLINE", generation: "g1", deadline: "stop" },
-        exit("g1", { code: null, signal: "SIGKILL" }),
-      ],
-      readyMember(),
-    );
-    expect(driven.snapshot.value).toBe("failed");
-    expect(driven.snapshot.context.invocations).toEqual({});
   });
 
   test("a restart whose drain fails starts no replacement", () => {
