@@ -21,7 +21,7 @@ import type * as Scope from "effect/Scope";
 
 import { loadNative } from "../src/adapters/native.ts";
 import { standaloneLakeHost } from "../src/adapters/standalone-lake-host.ts";
-import { supervisorEnv } from "../src/ports/supervisor-env.ts";
+import { supervisorEnv } from "../src/adapters/supervisor-env.ts";
 
 type Member = Effect.Success<ReturnType<ReturnType<typeof standaloneLakeHost>["start"]>>;
 

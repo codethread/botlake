@@ -1,4 +1,5 @@
 /* oxlint-disable import/max-dependencies -- the composition root wires every adapter. */
+import { randomBytes } from "node:crypto";
 import { fstatSync, mkdirSync, rmSync, statSync, writeSync } from "node:fs";
 import { join } from "node:path";
 
@@ -18,11 +19,11 @@ import { addonPath } from "../adapters/native.ts";
 import { nodeHttpTransport } from "../adapters/node-http-transport.ts";
 import { standaloneLakeHost } from "../adapters/standalone-lake-host.ts";
 import { stderrLogging } from "../adapters/stderr-logging.ts";
+import { supervisorEnv } from "../adapters/supervisor-env.ts";
 import { makeSupervisor, type Supervisor } from "../application/supervisor.ts";
 import { workspaceCustodies } from "../application/workspace-custodies.ts";
 import type { LeasePort } from "../ports/lease.ts";
 import type { Listen, Listener, ListenerStats } from "../ports/listener.ts";
-import { supervisorEnv } from "../ports/supervisor-env.ts";
 import { botlakeHome } from "./client.ts";
 import { printFailure } from "./output.ts";
 import { cliBuildId, cliVersion } from "./version.ts";
@@ -42,7 +43,7 @@ export async function start(
       (home, listenerStats) =>
         Effect.gen(function* () {
           const env = supervisorEnv(process.env);
-          const custody = workspaceCustodies(home, nativeCustody(), env.snapshot);
+          const custody = workspaceCustodies(nativeCustody(home), env.snapshot);
           const supervisor = yield* makeSupervisor({
             env,
             logging: logging.inspect,
@@ -55,8 +56,14 @@ export async function start(
             facts: {
               addonPath: addonPath(),
               pid: process.pid,
+              runtimeVersion: Bun.version,
               botlakeVersion: cliVersion,
               supervisorBuildId: cliBuildId,
+            },
+            randomId: () => randomBytes(16).toString("hex"),
+            memory: () => {
+              const { rss, heapTotal, heapUsed, external, arrayBuffers } = process.memoryUsage();
+              return { rss, heapTotal, heapUsed, external, arrayBuffers };
             },
           });
           return { supervisor, logLive: custody.logLive };

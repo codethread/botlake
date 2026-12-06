@@ -263,10 +263,11 @@ describe("wire projections", () => {
   const facts = {
     pid: 1,
     botlakeVersion: "0.3.4",
+    runtimeVersion: "1.0.0-test",
     supervisorBuildId: "@parity:build",
-    activeProcesses: {},
-    custodyFaults: {},
+    addonPath: "/addon.node",
   };
+  const custody = { activeProcesses: {}, custodyFaults: {} };
   const state = lake();
   feed(state, path, startEvents(path, "wire", "g", 2, { coreVersion: "0.7.6" }).slice(0, 4));
   feed(state, path, [
@@ -285,10 +286,10 @@ describe("wire projections", () => {
   ]);
 
   test("status-empty", () => {
-    expect(ok(status(emptyRegistry, facts))).toBe(wireReply("status-empty"));
+    expect(ok(status(emptyRegistry, facts, custody))).toBe(wireReply("status-empty"));
   });
   test("status", () => {
-    expect(ok(status(state.registry, facts))).toBe(wireReply("status"));
+    expect(ok(status(state.registry, facts, custody))).toBe(wireReply("status"));
   });
   test("lake-list", () => {
     expect(ok(lakeList(state.registry))).toBe(wireReply("lake-list"));

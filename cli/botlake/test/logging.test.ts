@@ -4,8 +4,8 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
 
-import { stderrLogging, WriteFailure } from "../src/adapters/stderr-logging.ts";
-import { jsonLines, withLogContext } from "../src/application/logging.ts";
+import { jsonLines, stderrLogging, WriteFailure } from "../src/adapters/stderr-logging.ts";
+import { withLogContext } from "../src/application/logging.ts";
 
 class Refused extends Data.TaggedError("Refused")<{ readonly message: string }> {}
 

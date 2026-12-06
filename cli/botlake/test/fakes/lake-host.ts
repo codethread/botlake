@@ -3,10 +3,10 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 
-import type { Env, ExitStatus } from "../domain/lake/member.ts";
-import type { DrainReason } from "../domain/wire/client.ts";
-import type { LakeReply } from "../domain/wire/lake.ts";
-import type { LakeHostPort, MemberExit } from "../ports/lake-host.ts";
+import type { Env, ExitStatus } from "../../src/domain/lake/member.ts";
+import type { DrainReason } from "../../src/domain/wire/client.ts";
+import type { LakeReply } from "../../src/domain/wire/lake.ts";
+import type { LakeHostPort, MemberExit } from "../../src/ports/lake-host.ts";
 
 type Control = { kind: "activate" } | { kind: "drain"; reason: DrainReason; finishMs: number };
 

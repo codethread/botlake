@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 
 import * as Effect from "effect/Effect";
 
-import { makeFakeLakeHost } from "../src/adapters/fake-lake-host.ts";
+import { makeFakeLakeHost } from "./fakes/lake-host.ts";
 
 test("a scripted runner can close replies independently of control and exit", async () => {
   await Effect.runPromise(

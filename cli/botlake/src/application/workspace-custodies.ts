@@ -1,6 +1,3 @@
-import { createHash } from "node:crypto";
-import { join } from "node:path";
-
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 
@@ -9,7 +6,6 @@ import type { WorkspaceCustodies } from "../ports/workspace-custodies.ts";
 
 /** The supervisor owns these ledgers, not the individual lake generations. */
 export function workspaceCustodies(
-  home: string,
   custody: CustodyPort,
   environment: () => Readonly<Record<string, string>>,
 ): WorkspaceCustodies {
@@ -49,8 +45,7 @@ export function workspaceCustodies(
       Effect.gen(function* () {
         if (sealed) return yield* refusing();
         if (ledgers.has(workspace)) return;
-        const root = join(home, "processes", createHash("sha256").update(workspace).digest("hex"));
-        const ledger = yield* custody.open(root);
+        const ledger = yield* custody.open(workspace);
         if (sealed) return yield* refusing();
         ledgers.set(workspace, ledger);
       }),

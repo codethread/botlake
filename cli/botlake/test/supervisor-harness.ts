@@ -4,6 +4,7 @@
  * memory listener, the fake host plays each runner and the fake transport plays each lake.
  */
 import { expect } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { basename } from "node:path";
 
 import * as Effect from "effect/Effect";
@@ -11,14 +12,14 @@ import * as Logger from "effect/Logger";
 import type * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
-import { makeFakeLakeHost } from "../src/adapters/fake-lake-host.ts";
-import { fakeLakeTransport, type FakeExchange } from "../src/adapters/fake-lake-transport.ts";
-import { memoryListener } from "../src/adapters/memory-listener.ts";
-import { jsonLines } from "../src/application/logging.ts";
+import { jsonLines } from "../src/adapters/stderr-logging.ts";
+import { supervisorEnv } from "../src/adapters/supervisor-env.ts";
 import { makeSupervisor, type SupervisorOptions } from "../src/application/supervisor.ts";
 import type { MemberExit } from "../src/ports/lake-host.ts";
-import { supervisorEnv } from "../src/ports/supervisor-env.ts";
 import type { WorkspaceCustodies } from "../src/ports/workspace-custodies.ts";
+import { makeFakeLakeHost } from "./fakes/lake-host.ts";
+import { fakeLakeTransport, type FakeExchange } from "./fakes/lake-transport.ts";
+import { memoryListener } from "./fakes/memory-listener.ts";
 import { bytes, coreVersion, reply, text } from "./lake/support.ts";
 
 export const clean: MemberExit = {
@@ -95,9 +96,12 @@ export const makeHarness = (options: Partial<SupervisorOptions> = {}) =>
       facts: {
         addonPath: "/test/botlake-native.node",
         pid: 7,
+        runtimeVersion: "1.0.0-test",
         botlakeVersion: "0.0.0-test",
         supervisorBuildId: "test",
       },
+      randomId: () => randomBytes(16).toString("hex"),
+      memory: () => ({ rss: 1, heapTotal: 1, heapUsed: 1, external: 1, arrayBuffers: 1 }),
       ...options,
     });
     listener = memoryListener(supervisor.handle, (error) => {

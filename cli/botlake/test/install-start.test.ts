@@ -4,8 +4,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 
-import { fakeJobs } from "../src/adapters/fake-jobs.ts";
 import type { CapturedJobsPort } from "../src/ports/jobs.ts";
+import { fakeJobs } from "./fakes/jobs.ts";
 import { bytes, coreVersion, reply } from "./lake/support.ts";
 import { botlakeError, crashed, makeHarness, run, tick, until } from "./supervisor-harness.ts";
 

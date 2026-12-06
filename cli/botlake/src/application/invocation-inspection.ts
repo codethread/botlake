@@ -1,3 +1,5 @@
+import type * as Clock from "effect/Clock";
+
 import { inspectIdentity, inspectPath, inspectionSampleLimit } from "./inspection-limits.ts";
 
 type Phase = "admitted" | "awaiting-response" | "awaiting-frame" | "relaying" | "terminal";
@@ -17,7 +19,7 @@ interface Sample extends Identity {
 }
 
 /** Keep totals across all relays, but retain metadata for only a bounded sample. */
-export function invocationInspection() {
+export function invocationInspection(clock: Clock.Clock) {
   const samples = new Map<string, Sample>();
   let inFlight = 0;
   let bufferedBytes = 0;
@@ -32,7 +34,7 @@ export function invocationInspection() {
               generation: inspectIdentity(generation),
               requestId: inspectIdentity(requestId),
               invocationId: inspectIdentity(invocationId),
-              started: performance.now(),
+              started: clock.currentTimeMillisUnsafe(),
               phase: "admitted",
               streaming: false,
               blockedOnReader: false,
@@ -61,7 +63,7 @@ export function invocationInspection() {
       };
     },
     inspect() {
-      const now = performance.now();
+      const now = clock.currentTimeMillisUnsafe();
       return {
         inFlight,
         omitted: inFlight - samples.size,
@@ -71,7 +73,7 @@ export function invocationInspection() {
           generation: item.generation,
           requestId: item.requestId,
           invocationId: item.invocationId,
-          ageMs: Math.floor(now - item.started),
+          ageMs: now - item.started,
           phase: item.phase,
           streaming: item.streaming,
           // Waiting for upstream data, not a test of liveness or a timeout.

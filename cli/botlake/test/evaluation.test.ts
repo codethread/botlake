@@ -2,9 +2,9 @@ import { expect, test } from "bun:test";
 
 import * as Effect from "effect/Effect";
 
-import { fakeJobs } from "../src/adapters/fake-jobs.ts";
 import { runEvaluator } from "../src/application/evaluation.ts";
 import { Jobs, type JobSpec } from "../src/ports/jobs.ts";
+import { fakeJobs } from "./fakes/jobs.ts";
 
 const spec: JobSpec = {
   argv: ["bun", "/ws/eval.ts"],

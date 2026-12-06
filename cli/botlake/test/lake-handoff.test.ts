@@ -16,8 +16,8 @@ import { join } from "node:path";
 import * as Effect from "effect/Effect";
 
 import { standaloneLakeHost } from "../src/adapters/standalone-lake-host.ts";
+import { supervisorEnv } from "../src/adapters/supervisor-env.ts";
 import type { LeasePort } from "../src/ports/lease.ts";
-import { supervisorEnv } from "../src/ports/supervisor-env.ts";
 
 function fixture(temp: string, script: string) {
   const workspace = join(temp, "ws");

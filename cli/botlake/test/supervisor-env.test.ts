@@ -14,7 +14,7 @@ import { join } from "node:path";
 import * as Effect from "effect/Effect";
 
 import { standaloneLakeHost } from "../src/adapters/standalone-lake-host.ts";
-import { supervisorEnv } from "../src/ports/supervisor-env.ts";
+import { supervisorEnv } from "../src/adapters/supervisor-env.ts";
 import { makeHarness, run } from "./supervisor-harness.ts";
 
 // Exercise both sides of the port. The fake runner records its actual inherited environment,

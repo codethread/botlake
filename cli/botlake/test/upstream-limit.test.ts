@@ -6,9 +6,9 @@ import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
-import { fakeLakeTransport } from "../src/adapters/fake-lake-transport.ts";
 import { countedTransport, UpstreamSaturated } from "../src/application/upstream-limit.ts";
 import { LakeRequestFailed } from "../src/ports/lake-transport.ts";
+import { fakeLakeTransport } from "./fakes/lake-transport.ts";
 
 const body = new TextEncoder().encode("{}");
 

@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { once } from "node:events";
 
-import { memoryListener } from "../src/adapters/memory-listener.ts";
 import { ClientDisconnected } from "../src/ports/listener.ts";
+import { memoryListener } from "./fakes/memory-listener.ts";
 
 test("memory peer can finish sending, read one frame, then disconnect during the next write", async () => {
   const errors: unknown[] = [];

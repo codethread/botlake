@@ -1,6 +1,9 @@
-import type { ActiveProcess, CustodyPort, LiveHandle } from "../ports/custody.ts";
-import { nativeCustody } from "./custody.ts";
-import type { NativeCustody } from "./native.ts";
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+
+import { nativeCustody } from "../../src/adapters/custody.ts";
+import type { NativeCustody } from "../../src/adapters/native.ts";
+import type { ActiveProcess, CustodyPort, LiveHandle } from "../../src/ports/custody.ts";
 
 /** One call the fake received. The test plays custody through it, under its own clock. */
 export interface FakeCustodyRequest {
@@ -28,14 +31,16 @@ export interface FakeCustodyWorkspace {
 export interface FakeCustody extends CustodyPort {
   /** One per `open`, in order: like the addon, every open starts a fresh ledger. */
   readonly workspaces: readonly (FakeCustodyWorkspace & { readonly root: string })[];
-  /** The most recently opened workspace for `root`. */
-  workspace(root: string): FakeCustodyWorkspace;
+  /** The most recently opened ledger for a canonical workspace path. */
+  workspace(path: string): FakeCustodyWorkspace;
 }
 
 /**
  * In-memory `CustodyPort`: the real adapter over a scripted addon, so interruption and error
  * behaviour match production. A request waits for the test unless `answer` replies at once.
  */
+const home = "/home";
+
 export function fakeCustody(
   answer?: (request: Pick<FakeCustodyRequest, "op" | "payload" | "env">) => Uint8Array,
 ): FakeCustody {
@@ -110,7 +115,7 @@ export function fakeCustody(
     return { state, native };
   }
 
-  const port = nativeCustody(() => ({
+  const port = nativeCustody(home, () => ({
     async openCustody(root) {
       const { state, native } = create(root);
       workspaces.push(state);
@@ -120,9 +125,10 @@ export function fakeCustody(
   return {
     ...port,
     workspaces,
-    workspace(root) {
+    workspace(path) {
+      const root = join(home, "processes", createHash("sha256").update(path).digest("hex"));
       const workspace = workspaces.findLast((candidate) => candidate.root === root);
-      if (workspace === undefined) throw new Error(`custody not opened for ${root}`);
+      if (workspace === undefined) throw new Error(`custody not opened for ${path}`);
       return workspace;
     },
   };

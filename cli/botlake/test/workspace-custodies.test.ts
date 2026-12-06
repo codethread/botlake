@@ -3,9 +3,9 @@ import { expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
 
-import { fakeCustody } from "../src/adapters/fake-custody.ts";
-import { jsonLines } from "../src/application/logging.ts";
+import { jsonLines } from "../src/adapters/stderr-logging.ts";
 import { workspaceCustodies } from "../src/application/workspace-custodies.ts";
+import { fakeCustody } from "./fakes/custody.ts";
 
 const alpha = "/workspace/alpha";
 const beta = "/workspace/beta";
@@ -14,7 +14,7 @@ const root = "/home/processes/a468657b2a0450e746e8e729d5e307985c208c73881831525f
 test("reopening a canonical workspace keeps its ledger; launches use the current environment", async () => {
   const native = fakeCustody(({ payload }) => payload);
   let env = { PATH: "/first" };
-  const custody = workspaceCustodies("/home", native, () => env);
+  const custody = workspaceCustodies(native, () => env);
   const request = (operation: string, bytes?: Uint8Array) =>
     custody.request(alpha, operation, bytes);
   const payload = new TextEncoder().encode('{ "owner": "<&", "key": 9007199254740993 }');
@@ -29,7 +29,7 @@ test("reopening a canonical workspace keeps its ledger; launches use the current
       yield* request("process.launch", payload);
       yield* request("process.get");
       expect(native.workspaces.map((w) => w.root)).toEqual([root]);
-      const requests = native.workspace(root).requests;
+      const requests = native.workspace(alpha).requests;
       expect(requests.map((r) => r.env)).toEqual([{ PATH: "/first" }, { PATH: "/later" }, {}]);
       expect(requests[2]?.payload).toHaveLength(0);
     }),
@@ -38,13 +38,13 @@ test("reopening a canonical workspace keeps its ledger; launches use the current
 
 test("a fault is workspace-local and does not hide active processes; fatal reporting does not stop them", async () => {
   const native = fakeCustody();
-  const custody = workspaceCustodies("/home", native, () => ({}));
+  const custody = workspaceCustodies(native, () => ({}));
   const lines: string[] = [];
   await Effect.runPromise(
     Effect.gen(function* () {
       yield* custody.open(alpha);
       yield* custody.open(beta);
-      const a = native.workspace(root);
+      const a = native.workspace(alpha);
       const active = { owner: "opaque", key: "k", handle: "h" };
       const live = { ...active, pid: 723, pgid: 723, stdoutPath: "/stdout", stderrPath: "/stderr" };
       a.active = [active];
@@ -80,11 +80,10 @@ test("no launch or late opener slips behind an in-progress fatal census", async 
   const reporting = Promise.withResolvers<void>();
   const reported = Promise.withResolvers<void>();
   const custody = workspaceCustodies(
-    "/home",
     {
       open: (path) =>
         Effect.gen(function* () {
-          if (path !== root) {
+          if (path !== alpha) {
             opening.resolve();
             yield* Effect.promise(() => opened.promise);
           }
@@ -129,11 +128,10 @@ test("one failed native inspection or shutdown does not skip a sibling", async (
   const native = fakeCustody();
   const rows = [{ owner: "good", key: "job", handle: "h2" }];
   const custody = workspaceCustodies(
-    "/home",
     {
       open: (path) =>
         Effect.map(native.open(path), (ledger) =>
-          path === root
+          path === alpha
             ? {
                 ...ledger,
                 activeProcesses: Effect.fail(new Error("ledger unreadable")),

@@ -155,14 +155,21 @@ export function hostStatus(registry: Registry): GoJson {
   return { coreVersion: members[0]?.coreVersion ?? "", members: members.length };
 }
 
-export interface SupervisorFacts extends CustodySnapshot {
+/** What the supervisor knows about itself, reported by `status` and `inspect`. */
+export interface SupervisorFacts {
   readonly pid: number;
+  readonly runtimeVersion: string;
   readonly botlakeVersion: string;
   readonly supervisorBuildId: string;
+  readonly addonPath: string;
 }
 
 /** `status`, including the placeholder fields of the retired Bun host. */
-export function status(registry: Registry, facts: SupervisorFacts): GoJson {
+export function status(
+  registry: Registry,
+  facts: SupervisorFacts,
+  custody: CustodySnapshot,
+): GoJson {
   const members = published(registry);
   return {
     pid: facts.pid,
@@ -175,12 +182,14 @@ export function status(registry: Registry, facts: SupervisorFacts): GoJson {
     lakePids: Object.fromEntries(members.map((found) => [found.path, found.pid])),
     members: members.map((found) => memberResult(found)),
     activeProcesses: Object.fromEntries(
-      Object.entries(facts.activeProcesses).map(([path, processes]) => [
+      Object.entries(custody.activeProcesses).map(([path, processes]) => [
         path,
         processes.map(({ handle, owner, key }) => new Struct({ handle, owner, key })),
       ]),
     ),
-    ...(Object.keys(facts.custodyFaults).length > 0 ? { custodyFaults: facts.custodyFaults } : {}),
+    ...(Object.keys(custody.custodyFaults).length > 0
+      ? { custodyFaults: custody.custodyFaults }
+      : {}),
   };
 }
 

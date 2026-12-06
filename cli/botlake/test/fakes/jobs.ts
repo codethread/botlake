@@ -1,5 +1,5 @@
-import type { JobExit, JobSpec, JobsPort } from "../ports/jobs.ts";
-import { nativeJobs } from "./jobs.ts";
+import { nativeJobs } from "../../src/adapters/jobs.ts";
+import type { JobExit, JobSpec, JobsPort } from "../../src/ports/jobs.ts";
 
 /** One job the fake started. The test plays the child and its process group through it. */
 export interface FakeJob {

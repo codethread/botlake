@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 
 import { buildInspectSnapshot } from "../src/application/inspect.ts";
 import { invocationInspection } from "../src/application/invocation-inspection.ts";
@@ -35,8 +37,8 @@ test("inspect reports quiet streams and reader backpressure, and drops disconnec
       };
       exchange.push(frameLine({ kind: "stream", invocation_id: exchange.invocationId }));
       yield* until(() => (h.listener.inspect().bufferedBytes > 0 ? true : undefined));
+      yield* TestClock.adjust("1234 millis");
       const blocked = yield* h.call({ operation: "inspect" }).finished;
-      expect(JSON.stringify(blocked)).toMatch(/"ageMs":\d+/u);
       expect(blocked[0]).toMatchObject({
         ok: true,
         result: {
@@ -47,6 +49,7 @@ test("inspect reports quiet streams and reader backpressure, and drops disconnec
             sample: [
               {
                 ...identity,
+                ageMs: 1234,
                 phase: "relaying",
                 streaming: true,
                 quiet: false,
@@ -164,7 +167,7 @@ test("inspect reports the full member count but samples only 64 members", () =>
   ));
 
 test("inspect limits invocation and custody samples without losing totals or exposing raw records", () => {
-  const invocations = invocationInspection();
+  const invocations = invocationInspection(Effect.runSync(Clock.clockWith(Effect.succeed)));
   const inflight = Array.from({ length: 65 }, (_, i) =>
     invocations.admit({
       workspace,
@@ -183,7 +186,15 @@ test("inspect limits invocation and custody samples without losing totals or exp
   }));
   const snapshot = buildInspectSnapshot({
     logging: { bufferedBytes: 0, droppedLines: 0, lastWriteError: null },
-    facts: { pid: 7, botlakeVersion: "test", supervisorBuildId: "test", addonPath: "/addon.node" },
+    facts: {
+      pid: 7,
+      runtimeVersion: "1.0.0-test",
+      botlakeVersion: "test",
+      supervisorBuildId: "test",
+      addonPath: "/addon.node",
+    },
+    uptimeMs: 5,
+    memory: { rss: 1, heapTotal: 1, heapUsed: 1, external: 1, arrayBuffers: 1 },
     members: {
       inspect: () => ({
         memberCount: 0,
@@ -201,13 +212,13 @@ test("inspect limits invocation and custody samples without losing totals or exp
   });
   expect(snapshot).toMatchObject({
     runtime: "bun",
-    runtimeVersion: Bun.version,
+    runtimeVersion: "1.0.0-test",
+    uptimeMs: 5,
     addonPath: "/addon.node",
     bufferedBytes: 69,
     invocations: { inFlight: 65, omitted: 1 },
     custody: { activeProcesses: 65, processesOmitted: 1, faultedWorkspaces: 65 },
   });
-  expect(snapshot.uptimeMs).toBeGreaterThanOrEqual(0);
   expect(snapshot.invocations.sample).toHaveLength(64);
   expect(snapshot.invocations.sample[0]?.requestId).toHaveLength(128);
   expect(snapshot.custody.processSample).toHaveLength(64);

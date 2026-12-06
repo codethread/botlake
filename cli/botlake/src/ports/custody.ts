@@ -45,7 +45,7 @@ export interface CustodyPort {
    * scope. The application's shutdown owner calls `shutdown`. A supervisor that dies without an
    * orderly stop must not, so nothing here finalizes on its own.
    */
-  readonly open: (root: string) => Effect.Effect<CustodyHandle, Error>;
+  readonly open: (workspace: string) => Effect.Effect<CustodyHandle, Error>;
 }
 
 export class Custody extends Context.Service<Custody, CustodyPort>()("botlake/Custody") {}

@@ -4,8 +4,8 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
-import { LakeStreamLost } from "../ports/lake-stream-lost.ts";
-import { LakeRequestFailed, type LakeTransport } from "../ports/lake-transport.ts";
+import { LakeStreamLost } from "../../src/ports/lake-stream-lost.ts";
+import { LakeRequestFailed, type LakeTransport } from "../../src/ports/lake-transport.ts";
 
 /** One exchange the fake received. The test plays the lake through it. */
 export interface FakeExchange {

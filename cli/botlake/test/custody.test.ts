@@ -5,8 +5,8 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 
 import { nativeCustody } from "../src/adapters/custody.ts";
-import { fakeCustody } from "../src/adapters/fake-custody.ts";
 import type { NativeCustody } from "../src/adapters/native.ts";
+import { fakeCustody } from "./fakes/custody.ts";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -108,21 +108,21 @@ test("status calls pass through", async () => {
     shutdown: async () => {},
   };
   const handle = await Effect.runPromise(
-    nativeCustody(() => ({ openCustody: async () => native })).open("/ws"),
+    nativeCustody("/home", () => ({ openCustody: async () => native })).open("/ws"),
   );
   expect(await Effect.runPromise(handle.activeProcesses)).toEqual(active);
   expect(await Effect.runPromise(handle.fault)).toBe("ledger poisoned");
 });
 
 test("open fails with the loader's or the addon's message", async () => {
-  const load = nativeCustody(() => {
+  const load = nativeCustody("/home", () => {
     throw new Error("cannot load botlake-native.node");
   });
   expect((await Effect.runPromise(Effect.flip(load.open("/ws")))).message).toBe(
     "cannot load botlake-native.node",
   );
 
-  const refused = nativeCustody(() => ({
+  const refused = nativeCustody("/home", () => ({
     openCustody: () => Promise.reject(new Error("root is not writable")),
   }));
   expect((await Effect.runPromise(Effect.flip(refused.open("/ws")))).message).toBe(

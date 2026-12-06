@@ -118,6 +118,7 @@ async function run([command, ...args]: string[]): Promise<void> {
         return;
       }
       if (args.length > 0) throw new Error("usage: botlake start (foreground daemon)");
+      // oxlint-disable-next-line no-restricted-imports -- the one lazy edge into the supervisor graph.
       process.exitCode = await (await import("./start.ts")).start(warnAudience);
       return;
     case "status":

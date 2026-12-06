@@ -4,10 +4,10 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 
-import { fakeJobs } from "../src/adapters/fake-jobs.ts";
 import { nativeJobs } from "../src/adapters/jobs.ts";
 import type { JobSpec } from "../src/ports/jobs.ts";
 import { UncertainJobExit } from "../src/ports/uncertain-job-exit.ts";
+import { fakeJobs } from "./fakes/jobs.ts";
 
 const spec: JobSpec = {
   argv: ["sh", "-c", "cat"],

@@ -9,6 +9,7 @@
  * lifecycle mutex. Recovery takes the same lock. Reads, admission and `process.*` never take it.
  */
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -48,6 +49,8 @@ import { invocationInspection } from "./invocation-inspection.ts";
 export interface MembersOptions {
   readonly host: LakeHostPort;
   readonly custody: WorkspaceCustodies;
+  /** A fresh invocation ID: 32 lowercase hex digits, as Go's `randomGeneration`. */
+  readonly randomId: () => string;
   /** An essential fiber failed. The supervisor cannot vouch for its state any more. */
   readonly fatal: (cause: Cause.Cause<unknown>) => void;
 }
@@ -182,7 +185,8 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
   const runtimes = new Map<string, Runtime>();
   // Unlike the release fence, diagnostics belong only to members still in the registry.
   const histories = new Map<string, { transitions: Transition[]; lastExit: LastExit | null }>();
-  const invocationDiagnostics = invocationInspection();
+  const clock = yield* Clock.Clock;
+  const invocationDiagnostics = invocationInspection(clock);
 
   // A supervisor scope that closes with live members, as on a startup failure, discards them.
   yield* Effect.addFinalizer(() =>
@@ -247,7 +251,7 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
     if (after.value === "stopped") histories.delete(path);
     else if (changed || event.type === "EXIT") {
       const history = histories.get(path) ?? { transitions: [], lastExit: null };
-      const at = Date.now();
+      const at = clock.currentTimeMillisUnsafe();
       if (event.type === "EXIT") {
         history.lastExit = {
           at,
@@ -578,7 +582,7 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
       const runtime = runtimeOf(found.path);
       const socket = live(runtime, found.generation)?.hosted.socket;
       if (socket === undefined) return;
-      const invocationId = randomId();
+      const invocationId = options.randomId();
       runtime.relays.set(invocationId, onDrain);
       return {
         admitted: true,
@@ -662,9 +666,4 @@ function generationOf(snapshot: MemberSnapshot): string | undefined {
 function failureMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
   return error instanceof Error ? error.message : String(error);
-}
-
-/** 32 lowercase hex digits, as Go's `randomGeneration`. */
-function randomId(): string {
-  return Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("hex");
 }

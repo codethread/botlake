@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+
 import * as Effect from "effect/Effect";
 
 import type { CustodyHandle, CustodyPort } from "../ports/custody.ts";
@@ -18,6 +21,16 @@ function handle(native: NativeCustody): CustodyHandle {
   };
 }
 
-export function nativeCustody(load: () => Pick<Native, "openCustody"> = loadNative): CustodyPort {
-  return { open: (root) => call(async () => handle(await load().openCustody(root))) };
+/** Each workspace's ledger lives under `<home>/processes/<sha256 of its canonical path>`. */
+export function nativeCustody(
+  home: string,
+  load: () => Pick<Native, "openCustody"> = loadNative,
+): CustodyPort {
+  return {
+    open: (workspace) =>
+      call(async () => {
+        const root = join(home, "processes", createHash("sha256").update(workspace).digest("hex"));
+        return handle(await load().openCustody(root));
+      }),
+  };
 }

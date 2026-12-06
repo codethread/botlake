@@ -1,19 +1,25 @@
 import type { CustodySnapshot } from "../domain/custody-status.ts";
+import type { SupervisorFacts } from "../domain/lake/registry.ts";
 import type { GoJson } from "../domain/wire/encode.ts";
 import type { ListenerStats } from "../ports/listener.ts";
+import type { LogStats } from "../ports/logging.ts";
 import { inspectIdentity, inspectPath, inspectionSampleLimit } from "./inspection-limits.ts";
-import type { LogStats } from "./logging.ts";
 import type { Members } from "./members.ts";
 import type { CountedTransport } from "./upstream-limit.ts";
 
+export interface MemoryStats {
+  readonly rss: number;
+  readonly heapTotal: number;
+  readonly heapUsed: number;
+  readonly external: number;
+  readonly arrayBuffers: number;
+}
+
 interface InspectOptions {
   readonly logging: LogStats;
-  readonly facts: {
-    readonly pid: number;
-    readonly botlakeVersion: string;
-    readonly supervisorBuildId: string;
-    readonly addonPath: string;
-  };
+  readonly facts: SupervisorFacts;
+  readonly uptimeMs: number;
+  readonly memory: MemoryStats;
   readonly members: Pick<Members, "inspect">;
   readonly transport: Pick<CountedTransport, "gauge" | "bufferedBytes">;
   readonly listener: () => ListenerStats;
@@ -27,15 +33,14 @@ export function buildInspectSnapshot(options: InspectOptions) {
   const { connections, handlers, bufferedBytes: listenerBytes } = listener();
   const { open, limit, refused } = transport.gauge();
   const upstreamBytes = transport.bufferedBytes();
-  const memory = process.memoryUsage();
   return {
     pid: facts.pid,
     runtime: "bun",
-    runtimeVersion: process.versions.bun,
+    runtimeVersion: facts.runtimeVersion,
     botlakeVersion: facts.botlakeVersion,
     supervisorBuildId: facts.supervisorBuildId,
     addonPath: facts.addonPath,
-    uptimeMs: Math.floor(process.uptime() * 1000),
+    uptimeMs: options.uptimeMs,
     memberCount: memberSnapshot.memberCount,
     membersOmitted: memberSnapshot.membersOmitted,
     members: memberSnapshot.members,
@@ -45,13 +50,7 @@ export function buildInspectSnapshot(options: InspectOptions) {
     upstream: { open, limit, refused, bufferedBytes: upstreamBytes },
     bufferedBytes: listenerBytes + upstreamBytes + memberSnapshot.invocations.bufferedBytes,
     custody: inspectCustody(custody),
-    memory: {
-      rss: memory.rss,
-      heapTotal: memory.heapTotal,
-      heapUsed: memory.heapUsed,
-      external: memory.external,
-      arrayBuffers: memory.arrayBuffers,
-    },
+    memory: { ...options.memory },
   } satisfies GoJson;
 }
 

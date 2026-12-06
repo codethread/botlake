@@ -3,7 +3,7 @@ import { fstatSync, write } from "node:fs";
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
 
-import { jsonLines } from "../application/logging.ts";
+import type { LogStats } from "../ports/logging.ts";
 
 const newline = Buffer.from("\n");
 const newlineByte = 0x0a;
@@ -63,6 +63,13 @@ function stderrWriter() {
     }
   };
 }
+
+/** One JSON object per line: time, level, message, then correlation fields and the cause. */
+export const jsonLines = (writeLine: (line: string) => void): Logger.Logger<unknown, void> =>
+  Logger.make((options) => {
+    const { timestamp, level, message, annotations, cause } = Logger.formatStructured.log(options);
+    writeLine(`${JSON.stringify({ time: timestamp, level, message, ...annotations, cause })}\n`);
+  });
 
 interface Entry {
   text: string;
@@ -194,7 +201,7 @@ export function stderrLogging(
     terminal,
     exitLogs: Effect.provideService(Logger.CurrentLoggers, new Set([jsonLines(terminal)])),
     layer: Logger.layer([jsonLines(enqueue)]),
-    inspect: () => ({ bufferedBytes, droppedLines, lastWriteError }),
+    inspect: (): LogStats => ({ bufferedBytes, droppedLines, lastWriteError }),
     /** Call after the final producer. A pending OS write can't be cancelled; the caller owns exit. */
     flush: () => running ?? Promise.resolve(),
   };

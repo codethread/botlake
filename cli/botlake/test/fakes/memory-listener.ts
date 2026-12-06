@@ -5,7 +5,7 @@ import {
   ClientDisconnected,
   type HandleRequest,
   type Listener,
-} from "../ports/listener.ts";
+} from "../../src/ports/listener.ts";
 
 interface Client {
   endInput(): void;

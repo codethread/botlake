@@ -24,6 +24,7 @@ import {
   resolve,
   status,
   type Member,
+  type SupervisorFacts,
 } from "../domain/lake/registry.ts";
 import {
   decodeEnvChange,
@@ -38,13 +39,14 @@ import type { CapturedJobsPort } from "../ports/jobs.ts";
 import type { LakeHostPort } from "../ports/lake-host.ts";
 import type { LakeTransport } from "../ports/lake-transport.ts";
 import type { HandleRequest, Reply, ListenerStats } from "../ports/listener.ts";
+import type { LogStats } from "../ports/logging.ts";
 import type { SupervisorEnv } from "../ports/supervisor-env.ts";
 import type { WorkspaceCustodies } from "../ports/workspace-custodies.ts";
 import { restartHost } from "./host-operations.ts";
-import { buildInspectSnapshot } from "./inspect.ts";
+import { buildInspectSnapshot, type MemoryStats } from "./inspect.ts";
 import { makeInstaller } from "./install.ts";
 import { invoke } from "./invoke.ts";
-import { withLogContext, type LogStats } from "./logging.ts";
+import { withLogContext } from "./logging.ts";
 import { makeMembers, type LifecycleRequest, type Settled } from "./members.ts";
 import { aborted, CallerGone, writer, type Writer } from "./reply.ts";
 import { makeStartLocks } from "./start-locks.ts";
@@ -60,12 +62,9 @@ export interface SupervisorOptions {
   readonly custody: WorkspaceCustodies;
   /** Go's `canonical`: absolute against the supervisor's directory, links followed, Go's errors. */
   readonly canonical: (path: string) => string;
-  readonly facts: {
-    readonly addonPath: string;
-    readonly pid: number;
-    readonly botlakeVersion: string;
-    readonly supervisorBuildId: string;
-  };
+  readonly facts: SupervisorFacts;
+  readonly memory: () => MemoryStats;
+  readonly randomId: () => string;
   readonly upstreamLimit?: number;
 }
 
@@ -88,11 +87,13 @@ export interface Supervisor {
 
 export const makeSupervisor = Effect.fnUntraced(function* (options: SupervisorOptions) {
   const { custody, canonical, facts } = options;
+  const startedAt = yield* Clock.currentTimeMillis;
   const fatal = Deferred.makeUnsafe<Cause.Cause<unknown>>();
   const stopRequested = Deferred.makeUnsafe<void>();
   const members = yield* makeMembers({
     host: options.host,
     custody,
+    randomId: options.randomId,
     fatal: (cause) => {
       Deferred.doneUnsafe(fatal, Effect.succeed(cause));
     },
@@ -201,19 +202,21 @@ export const makeSupervisor = Effect.fnUntraced(function* (options: SupervisorOp
         return Effect.flatMap(restartHost(members, request.requestId), answer);
       case "inspect":
       case "status":
-        return custody.snapshot.pipe(
-          Effect.flatMap((snapshot) => {
+        return Effect.all([custody.snapshot, Clock.currentTimeMillis]).pipe(
+          Effect.flatMap(([snapshot, now]) => {
             const result =
               operation === "inspect"
                 ? buildInspectSnapshot({
                     facts,
+                    uptimeMs: now - startedAt,
+                    memory: options.memory(),
                     members,
                     transport,
                     listener: options.listener,
                     logging: options.logging(),
                     custody: snapshot,
                   })
-                : status(members.registry(), { ...facts, ...snapshot });
+                : status(members.registry(), facts, snapshot);
             return write(frame({ ok: true, result }));
           }),
         );
