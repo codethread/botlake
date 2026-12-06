@@ -369,5 +369,49 @@
     "compare": "transition",
     "go": "panic: $HOME is not defined\n",
     "bun": "error [cli]: $HOME is not defined\n"
+  },
+  {
+    "area": "Relay protocol violations",
+    "case": "lifecycle/relay-result-inside-stream",
+    "field": "/terminalAfterOpener",
+    "reason": "A unary result after a stream opener breaks the one-terminal contract; end the response instead of writing it.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": true,
+    "bun": false,
+    "reserved": true
+  },
+  {
+    "area": "Exit during startup",
+    "case": "lifecycle/exit-before-ready-observed",
+    "field": "/publishedAfterExit",
+    "reason": "Never publish a generation whose exit was already observed, even if its ready reply is still buffered.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": true,
+    "bun": false,
+    "reserved": true
+  },
+  {
+    "area": "Invalid stop reply",
+    "case": "lifecycle/invalid-stop-message",
+    "field": "/killedAndReaped",
+    "reason": "Go returns without waiting for the runner, which may keep the lease; kill and reap it before reporting.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": false,
+    "bun": true,
+    "reserved": true
+  },
+  {
+    "area": "Reply while ready",
+    "case": "lifecycle/reply-while-ready",
+    "field": "/reportedAtNextStop",
+    "reason": "An unexpected reply while ready is logged when it arrives, not reported by the next unrelated stop.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": true,
+    "bun": false,
+    "reserved": true
   }
 ]

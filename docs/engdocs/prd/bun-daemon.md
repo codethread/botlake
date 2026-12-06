@@ -75,7 +75,7 @@ Go behaviour that the port keeps:
 
 - One 15 s budget covers prepared and ready. A stop gets 10 s for the stopped reply.
 - Admission closes before the drain message is written. An admitted unary call may still finish inside the runner's 5 s budget.
-- Only a `ready` member is visible to `status`, `lake list`, `lake status`, name resolution and the name-collision check. Every other state appears only in `inspect`.
+- Only a published member is visible to `status`, `lake list`, `lake status`, name resolution and the name-collision check: one that is `ready`, or draining until its process exits. Go keeps a draining member routable, which is how a request that meets the drain gets `not-admitted` rather than `unknown workspace`. Only `ready` admits. Every other state appears only in `inspect`.
 - A name collision is detected between prepared and activate.
 - An unintentional exit removes the member and starts one replacement with the environment captured at start. A replacement that fails is not retried. An interrupted invocation is never replayed.
 - `restart-host` stops every lake before restoring any, and `host-status` and the placeholder host fields in `status` keep their shapes.
@@ -236,6 +236,10 @@ Each is recorded in a machine-readable list that the parity tool uses as its all
 | Member names in strictly decoded JSON (request envelope, typed payloads, lake replies, invocation frames) | Matched case-insensitively; a repeated member keeps the last value | Matched exactly; a repeated member is refused | No consumer relies on either; an ambiguous message fails loudly |
 | Malformed UTF-8 inside a JSON string | Replaced with U+FFFD | Refused as malformed JSON | Raw values are forwarded, so they must be valid as received |
 | Legacy host | Dead code remains | Not ported | Unreachable since the standalone cutover |
+| Result inside a stream | Written after the opener | Response ended without a terminal | One terminal per response |
+| Exit observed during startup | A buffered ready may still publish, then recovery starts | The start fails; the generation is never published | Never publish an exited process |
+| Invalid stop reply | Returns without waiting for the runner | Kills and reaps, then reports | A runner left behind keeps the lease |
+| Unexpected reply while ready | Reported by the next stop | Logged on arrival | The next stop is unrelated |
 
 ## Parity
 

@@ -14,6 +14,7 @@ import { join } from "node:path";
 
 import * as Effect from "effect/Effect";
 
+import { runtimeScriptCandidates, runtimeScriptUnavailable } from "../domain/lake/workspace.ts";
 import { encodeLaunch } from "../domain/wire/lake.ts";
 import type { LeasePort } from "../ports/lease.ts";
 import { io } from "./io.ts";
@@ -63,7 +64,7 @@ export function createRun(home: string, workspace: string) {
         const path = process.env["PATH"];
         const bun = path === undefined || path === "" ? null : Bun.which("bun", { PATH: path });
         if (bun === null) throw new Error("bun executable not found in supervisor PATH");
-        child = Bun.spawn([bun, runner(cwd, workspace)], {
+        child = Bun.spawn([bun, runner(workspace)], {
           cwd,
           stdio: ["pipe", output, output, "socket-fd", fd],
           env: {
@@ -97,14 +98,12 @@ export function createRun(home: string, workspace: string) {
   return { generation, socket, lock, spawn, finish };
 }
 
-function runner(cwd: string, workspace: string) {
-  for (const base of [cwd, workspace]) {
-    const file = join(base, "node_modules/@botlake/core/src/runtime/runner.ts");
-    if (statSync(file, { throwIfNoEntry: false }) !== undefined) return file;
-  }
-  throw new Error(
-    "lake runner is unavailable from the workspace install: install @botlake/core in .botlake or the workspace root",
+function runner(workspace: string) {
+  const file = runtimeScriptCandidates(workspace, "runner").find(
+    (candidate) => statSync(candidate, { throwIfNoEntry: false }) !== undefined,
   );
+  if (file === undefined) throw new Error(runtimeScriptUnavailable("runner"));
+  return file;
 }
 
 /** Only archived logs are considered for eviction, never another live run. */
