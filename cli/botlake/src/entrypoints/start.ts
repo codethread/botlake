@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
-import { stderrLogging } from "../application/logging.ts";
+import { stderrLogging } from "../adapters/stderr-logging.ts";
 import { NotImplemented } from "../domain/errors.ts";
 
 /** Runs the foreground supervisor; the only entrypoint that loads the supervisor graph. */

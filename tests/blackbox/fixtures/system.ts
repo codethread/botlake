@@ -34,7 +34,7 @@ interface System {
   /** Starts another supervisor, for tests that need a second home. */
   startSupervisor(env: Env): Promise<Supervisor>;
   /** Sends exactly these bytes on one supervisor connection and returns the reply. */
-  wire(bytes: string): Promise<string>;
+  wire(bytes: string | Uint8Array): Promise<string>;
   stopSupervisor(): Promise<void>;
   close(): Promise<void>;
 }
@@ -143,22 +143,23 @@ export async function system(): Promise<System> {
       pid: daemon.pid,
       async stop() {
         // Go allows a lake 10 s to reply stopped, so a stuck lake can hold `stop` that long.
-        let killed = false;
-        const watchdog = setTimeout(() => {
-          killed = true;
+        // On timeout the watchdog kills the supervisor and the admin `stop` alike.
+        const watchdog = new AbortController();
+        const timer = setTimeout(() => {
+          watchdog.abort();
           daemon.kill("SIGKILL");
         }, 20000);
         let failure: Error | undefined;
         try {
           if (daemon.exitCode === null && daemon.signalCode === null)
-            await run(adminBin, ["stop"], true, supervisorEnv);
+            await run(adminBin, ["stop"], true, supervisorEnv, watchdog.signal);
         } catch (error) {
           failure = error instanceof Error ? error : new Error(String(error));
           daemon.kill("SIGKILL");
         }
         await daemon.exited;
-        clearTimeout(watchdog);
-        if (killed)
+        clearTimeout(timer);
+        if (watchdog.signal.aborted)
           throw new Error(`Supervisor ${daemon.pid} did not stop within 20 s:\n${await stderr}`, {
             cause: failure,
           });
@@ -179,10 +180,12 @@ export async function system(): Promise<System> {
     args: string[],
     ok = true,
     runEnv: Env = env,
+    signal?: AbortSignal,
   ): Promise<unknown> {
     const child = Bun.spawn([binary, ...args], {
       cwd: dir,
       env: runEnv,
+      ...(signal === undefined ? {} : { signal, killSignal: "SIGKILL" as const }),
       stdout: "pipe",
       stderr: "pipe",
     });

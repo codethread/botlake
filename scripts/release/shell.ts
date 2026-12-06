@@ -40,6 +40,10 @@ export async function extract(repo: string, commit: string, tree: string): Promi
 export async function install(tree: string): Promise<void> {
   if (await exists(join(tree, ".installed"))) return;
   run([bun, "install", "--frozen-lockfile", "--ignore-scripts"], tree);
+  // build:cli compiles the Bun supervisor, whose package has its own lockfile.
+  const supervisor = join(tree, "cli/botlake");
+  if (await exists(join(supervisor, "bun.lock")))
+    run([bun, "install", "--frozen-lockfile", "--ignore-scripts"], supervisor);
   await writeFile(join(tree, ".installed"), "");
 }
 

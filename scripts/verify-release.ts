@@ -308,6 +308,7 @@ export const workAutoBot = createWorkAutoBot({agents, work});
     }),
   );
   run(join(root, "node_modules/.bin/tsc"), ["--project", join(config, "tsconfig.json")], config);
+  // Verifies the executables that ship: Go `botlake` until the Bun build becomes the default.
   await buildCli(bin);
   const cliVersion = (await readFile(join(root, "cli/internal/app/VERSION"), "utf8")).trim();
   for (const command of ["botlake", "bl"]) {

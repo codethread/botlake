@@ -4,5 +4,6 @@
 registry = "https://registry.npmjs.org"
 linker = "isolated"
 minimumReleaseAge = 604800 # 7 days
-# Pinned exactly and evaluated by the Effect spike before the plan adopted it.
+# effect@4.2.0 was published 2026-12-02 and evaluated by the Effect spike before the plan adopted it.
+# Remove this exclusion once 4.2.0 is a week old, so later upgrades meet the policy again.
 minimumReleaseAgeExcludes = ["effect"]

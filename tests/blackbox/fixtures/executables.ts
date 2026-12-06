@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -44,33 +44,41 @@ export async function builtCli(): Promise<string> {
   const bin = join(dir, "bin");
   const result = join(dir, "result");
   await mkdir(dir, { recursive: true });
-  try {
-    await writeFile(join(dir, "owner"), String(process.pid), { flag: "wx" });
-  } catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
-    return awaitBuild(dir, result, bin);
-  }
+  // Publish both records whole: write a private file, then link or rename it into place.
+  const claim = join(dir, `claim-${process.pid}`);
+  await writeFile(claim, String(process.pid));
+  const claimed = await link(claim, join(dir, "owner")).then(
+    () => true,
+    (error: unknown) => {
+      if (error instanceof Error && "code" in error && error.code === "EEXIST") return false;
+      throw error;
+    },
+  );
+  await rm(claim);
+  if (!claimed) return awaitBuild(dir, result, bin);
+  let outcome = "ok";
   try {
     await pruneFinishedRuns();
     await buildCli(bin, "dev");
   } catch (error) {
-    await writeFile(
-      result,
-      error instanceof Error ? (error.stack ?? error.message) : String(error),
-    );
+    outcome = error instanceof Error ? (error.stack ?? error.message) : String(error);
     throw error;
+  } finally {
+    await writeFile(`${result}.tmp`, outcome);
+    await rename(`${result}.tmp`, result);
   }
-  await writeFile(result, "ok");
   return bin;
 }
 
 async function awaitBuild(dir: string, result: string, bin: string): Promise<string> {
   const owner = Number(await readFile(join(dir, "owner"), "utf8"));
   for (;;) {
+    // Read liveness first so a result published just before the owner exits is still seen.
+    const ownerAlive = alive(owner);
     const outcome = await readFile(result, "utf8").catch(() => null);
     if (outcome === "ok") return bin;
     if (outcome !== null) throw new Error(`CLI build failed in process ${owner}:\n${outcome}`);
-    if (!alive(owner)) throw new Error(`CLI build owner ${owner} exited without a result`);
+    if (!ownerAlive) throw new Error(`CLI build owner ${owner} exited without a result`);
     await Bun.sleep(100);
   }
 }

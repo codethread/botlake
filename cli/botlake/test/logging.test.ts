@@ -12,22 +12,29 @@ test("logs are one JSON object per line carrying the correlation fields and caus
   await Effect.runPromise(
     Effect.fail(failure).pipe(
       Effect.tapCause((cause) => Effect.logError("relay failed", cause)),
-      withLogContext({ member: "/w", generation: 2, request_id: "r", invocation_id: "i" }),
+      withLogContext({ member: "/w", generation: "2", request_id: "r", invocation_id: "i" }),
       Effect.ignore,
-      Effect.provide(Logger.layer([jsonLines((line) => lines.push(line))])),
+      Effect.provide(
+        Logger.layer([
+          jsonLines((line) => {
+            lines.push(line);
+          }),
+        ]),
+      ),
     ),
   );
   expect(lines).toHaveLength(1);
   expect(lines[0]?.endsWith("}\n")).toBe(true);
-  expect(JSON.parse(lines[0] ?? "")).toMatchObject({
+  const entry: unknown = JSON.parse(lines[0] ?? "");
+  expect(entry).toMatchObject({
     level: "ERROR",
     message: "relay failed",
     member: "/w",
-    generation: 2,
+    generation: "2",
     request_id: "r",
     invocation_id: "i",
-    cause: expect.stringContaining("NotImplemented: not yet"),
   });
+  expect(lines[0]).toContain("NotImplemented: not yet");
 });
 
 test("a supervisor error becomes Go's wire error frame", () => {
