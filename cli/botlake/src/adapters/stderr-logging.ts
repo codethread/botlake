@@ -6,6 +6,10 @@ import * as Logger from "effect/Logger";
 import { jsonLines } from "../application/logging.ts";
 
 const newline = Buffer.from("\n");
+const newlineByte = 0x0a;
+
+/** One OS write carries whatever is already queued, up to this many bytes (the first line always goes). */
+const maxBatchBytes = 64 * 1024;
 
 // fs.write runs off the JS thread without changing flags on the inherited file description.
 function writePart(bytes: Buffer, offset: number): Promise<number> {
@@ -18,29 +22,57 @@ function writePart(bytes: Buffer, offset: number): Promise<number> {
   });
 }
 
+/**
+ * A writer takes one buffer of whole lines. If it fails after the OS accepted a prefix, it
+ * rejects with an error carrying `written` (bytes accepted); any other rejection means none.
+ */
 function stderrWriter() {
   let partial = false;
   return async (bytes: Buffer) => {
-    // A nonblocking descriptor can accept a prefix then fail with EAGAIN. Terminate that
-    // fragment before the next line; the fragment is lost, but the recovered line is intact.
+    // A nonblocking descriptor can accept a prefix then fail with EAGAIN. If that left a line
+    // unterminated, terminate it before anything else: the fragment is lost, the next line intact.
     if (partial) {
       await writePart(newline, 0);
       partial = false;
     }
-    for (let offset = 0; offset < bytes.length;) {
-      offset += await writePart(bytes, offset);
-      partial = offset < bytes.length;
+    let offset = 0;
+    try {
+      while (offset < bytes.length) offset += await writePart(bytes, offset);
+    } catch (error) {
+      if (offset > 0) {
+        partial = bytes[offset - 1] !== newlineByte;
+        if (error instanceof Error) Object.assign(error, { written: offset });
+      }
+      throw error;
     }
   };
 }
 
-/** One FIFO per supervisor. The budget includes the line awaiting its OS write. */
+function acceptedBytes(error: unknown): number {
+  return error instanceof Error && "written" in error && typeof error.written === "number"
+    ? error.written
+    : 0;
+}
+
+interface Entry {
+  text: string;
+  readonly size: number;
+}
+
+/**
+ * One FIFO per supervisor. The budget includes the batch awaiting its OS write. Each drain
+ * step writes the lines already queued as a single buffer (no waiting for more), so a slow
+ * descriptor costs one syscall per batch rather than per line.
+ */
 export function stderrLogging(
-  writeLine = stderrWriter(),
+  writeBatch: (bytes: Buffer) => Promise<void> = stderrWriter(),
   limit = 1024 * 1024,
   exitReserve = limit,
 ) {
-  const queue: Buffer[] = [];
+  // The live region is queue[head..]. Lines are encoded once, when their batch is built;
+  // consumed entries release their text immediately and are compacted away in bulk.
+  const queue: Entry[] = [];
+  let head = 0;
   let bufferedBytes = 0;
   let droppedLines = 0;
   let reported = 0;
@@ -49,7 +81,7 @@ export function stderrLogging(
 
   async function attempt(bytes: Buffer) {
     try {
-      await writeLine(bytes);
+      await writeBatch(bytes);
       return true;
     } catch (error) {
       lastWriteError = String(error);
@@ -57,10 +89,61 @@ export function stderrLogging(
     }
   }
 
+  /** The queued lines that fit one write: as many as fit the cap, and always at least one. */
+  function nextBatch() {
+    let end = head;
+    let bytes = 0;
+    for (
+      let entry = queue[end];
+      entry !== undefined && (end === head || bytes + entry.size <= maxBatchBytes);
+      entry = queue[++end]
+    ) {
+      bytes += entry.size;
+    }
+    return queue.slice(head, end);
+  }
+
   async function drain() {
-    for (let bytes = queue.shift(); bytes !== undefined; bytes = queue.shift()) {
-      if (!(await attempt(bytes))) droppedLines++;
-      else if (droppedLines > reported) {
+    for (let batch = nextBatch(); batch.length > 0; batch = nextBatch()) {
+      const batchBytes = batch.reduce((sum, entry) => sum + entry.size, 0);
+      let accepted = batchBytes;
+      let failed = false;
+      try {
+        await writeBatch(Buffer.from(batch.map((entry) => entry.text).join("")));
+      } catch (error) {
+        lastWriteError = String(error);
+        accepted = Math.min(acceptedBytes(error), batchBytes);
+        failed = true;
+      }
+
+      // Lines wholly inside the accepted prefix were delivered. The line the failure cut (or
+      // that never started) is lost; lines behind it keep their own single attempt.
+      let consumed = 0;
+      for (const entry of batch) {
+        if (entry.size > accepted) {
+          if (failed) {
+            droppedLines++;
+            bufferedBytes -= entry.size;
+            entry.text = "";
+            consumed++;
+          }
+          break;
+        }
+        accepted -= entry.size;
+        bufferedBytes -= entry.size;
+        entry.text = "";
+        consumed++;
+      }
+      head += consumed;
+      if (head === queue.length) {
+        queue.length = 0;
+        head = 0;
+      } else if (head >= 1024 && head * 2 >= queue.length) {
+        queue.splice(0, head);
+        head = 0;
+      }
+
+      if (!failed && droppedLines > reported) {
         const through = droppedLines;
         const notice = {
           time: new Date().toISOString(),
@@ -70,7 +153,6 @@ export function stderrLogging(
         };
         if (await attempt(Buffer.from(`${JSON.stringify(notice)}\n`))) reported = through;
       }
-      bufferedBytes -= bytes.length;
     }
     running = undefined;
   }
@@ -82,7 +164,7 @@ export function stderrLogging(
       return;
     }
     bufferedBytes += size;
-    queue.push(Buffer.from(line));
+    queue.push({ text: line, size });
     running ??= drain();
   };
   const enqueue = within(limit);

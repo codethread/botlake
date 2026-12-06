@@ -109,3 +109,78 @@ test("only exit diagnostics can use the FIFO reserve, without jumping the backlo
   expect(output[1]).toContain('"droppedLines":2');
   expect(output[2]).toBe("ok\n");
 });
+
+test("lines queued behind an in-flight write go out as one batch, in order, without waiting", async () => {
+  const held = Promise.withResolvers<void>();
+  const writes: string[] = [];
+  const sink = stderrLogging(async (bytes) => {
+    if (writes.length === 0) await held.promise;
+    writes.push(bytes.toString());
+  });
+  sink.enqueue("a\n");
+  expect(sink.inspect().bufferedBytes).toBe(2);
+  sink.enqueue("b\n");
+  sink.enqueue("c\n");
+  sink.enqueue("d\n");
+  held.resolve();
+  await sink.flush();
+  expect(writes).toEqual(["a\n", "b\nc\nd\n"]);
+  expect(sink.inspect()).toEqual({ bufferedBytes: 0, droppedLines: 0, lastWriteError: null });
+});
+
+test("a batch stays bounded but always carries its first line", async () => {
+  const held = Promise.withResolvers<void>();
+  const sizes: number[] = [];
+  const sink = stderrLogging(async (bytes) => {
+    if (sizes.length === 0) await held.promise;
+    sizes.push(bytes.length);
+  }, 1024 * 1024);
+  const line = `${"x".repeat(31 * 1024)}\n`;
+  sink.enqueue("first\n");
+  for (let i = 0; i < 4; i++) sink.enqueue(line);
+  sink.enqueue(`${"y".repeat(100 * 1024)}\n`);
+  held.resolve();
+  await sink.flush();
+  expect(sizes).toEqual([6, line.length * 2, line.length * 2, 100 * 1024 + 1]);
+  expect(sink.inspect().bufferedBytes).toBe(0);
+});
+
+test("a partial write loses only the cut line; whole lines behind it keep their own attempt", async () => {
+  const held = Promise.withResolvers<void>();
+  const writes: string[] = [];
+  const sink = stderrLogging(async (bytes) => {
+    writes.push(bytes.toString());
+    if (writes.length === 1) return held.promise;
+    // The second write accepts "b1\nb2" ("b2" cut mid-line), then the descriptor is full.
+    if (writes.length === 2) throw Object.assign(new Error("EAGAIN"), { written: 5 });
+  });
+  sink.enqueue("a\n");
+  for (const line of ["b1\n", "b2\n", "b3\n", "b4\n"]) sink.enqueue(line);
+  held.resolve();
+  await sink.flush();
+  // b1 delivered, b2 lost, b3+b4 retried as the next batch, then the drop is reported.
+  expect(writes[1]).toBe("b1\nb2\nb3\nb4\n");
+  expect(writes[2]).toBe("b3\nb4\n");
+  expect(writes[3]).toContain('"droppedLines":1');
+  expect(sink.inspect()).toEqual({
+    bufferedBytes: 0,
+    droppedLines: 1,
+    lastWriteError: "Error: EAGAIN",
+  });
+});
+
+test("a failure with no accepted prefix loses exactly one line per attempt, never the whole batch", async () => {
+  const held = Promise.withResolvers<void>();
+  let calls = 0;
+  const sink = stderrLogging(async (bytes) => {
+    calls++;
+    if (calls === 1) return held.promise;
+    if (bytes.toString().startsWith("b")) throw new Error("EPIPE");
+  });
+  for (const line of ["a\n", "b\n", "c\n"]) sink.enqueue(line);
+  held.resolve();
+  await sink.flush();
+  expect(sink.inspect()).toMatchObject({ droppedLines: 1, lastWriteError: "Error: EPIPE" });
+  // a, [b c] fails, c, notice
+  expect(calls).toBe(4);
+});
