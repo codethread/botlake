@@ -50,7 +50,7 @@
     "area": "Lake rejection diagnostics",
     "case": "lifecycle/rejection-diagnostic",
     "field": "/loggedRejection",
-    "reason": "Go returns the rejected invocation to the client without logging it; Bun also reports the rejection on supervisor stderr. This rule does not exempt any reply difference.",
+    "reason": "Go returns the rejected invocation to the client without logging it; Bun also reports the rejection on supervisor stderr. Task 529 observed 25,770,000 additional regular-file bytes for 30,000 warnings vs zero on Go, with no dropped lines. A drop notice follows the completed file batch; pipe writes stay per-line. This rule does not exempt any reply difference.",
     "component": "supervisor",
     "compare": "transition",
     "go": false,
