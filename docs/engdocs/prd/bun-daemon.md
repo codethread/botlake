@@ -102,6 +102,8 @@ The translator is a pure function from lake frames and drain state to client fra
 
 `node:net` with `allowHalfOpen`. Each connection gets an absolute 10 s deadline and a 4 MiB cap for its request line, then no deadline. Writes honour backpressure. The supervisor tracks accepted connections and ends stragglers explicitly at shutdown, because closing the listener leaves them open.
 
+LF or peer EOF can complete a line. The initial deadline discards any partial line without dispatch; expiry is not peer EOF.
+
 A read end-of-file counts as a caller disconnect for `invoke` and `lake-install-start` only, as in Go. A write error is a disconnect for every operation. A disconnect abandons the reply, never a custody reservation or its cleanup.
 
 The socket is bound under a `0177` umask, restored before the ready line, so there is no window where the socket is world-accessible.
@@ -216,6 +218,7 @@ Each is recorded in a machine-readable list that the parity tool uses as its all
 
 | Area | Go | Bun | Why |
 | --- | --- | --- | --- |
+| Request-line deadline | The scanner emits pending bytes on read timeout as if at EOF | Close without dispatch | A paused sender has not finished the command |
 | Invocation payload | Decoded and re-encoded, rounding integers beyond 2^53 | Forwarded as received with the injected keys replaced | Faithful to the caller |
 | Result and error envelopes | Compacted and HTML-escaped | Forwarded as received | Same JSON value, fewer rewrites |
 | Caller disconnect | A quiet upstream is not aborted until its next frame | Aborted promptly | Frees lake work nobody is waiting for |

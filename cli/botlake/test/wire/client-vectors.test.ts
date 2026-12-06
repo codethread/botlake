@@ -35,13 +35,15 @@ function firstLine(input: Uint8Array): Uint8Array | undefined {
 
 function reply(name: string): string {
   const vector = wireGo.find((candidate) => candidate.case === name);
-  if (vector === undefined) throw new Error(`no wire vector ${name}`);
+  if (vector?.observation.reply === undefined) throw new Error(`no wire reply for ${name}`);
   return vector.observation.reply;
 }
 
 describe("client protocol against Go", () => {
   // Go reads one line, decodes it strictly, checks the version and request ID, then dispatches.
   for (const { case: name, observation } of wireGo) {
+    // Transport timing observations are not codec transcripts.
+    if (observation.returnedStatusReply !== undefined) continue;
     test(`request ${name}`, () => {
       const padding =
         "padWithSpacesTo" in observation

@@ -34,7 +34,7 @@ interface System {
   /** Starts another supervisor, for tests that need a second home. */
   startSupervisor(env: Env): Promise<Supervisor>;
   /** Send exactly these bytes, optionally end the write half, and read UTF-8 through peer EOF. */
-  wire(bytes: string | Uint8Array, halfClose?: boolean): Promise<string>;
+  wire(bytes: string | Uint8Array, halfClose?: boolean, timeoutMs?: number): Promise<string>;
   stopSupervisor(issueStop?: () => Promise<void>): Promise<void>;
   close(): Promise<void>;
 }
@@ -295,11 +295,11 @@ async function setup(dir: string, pairing: Pairing | undefined): Promise<System>
       run(blBin, ["--workspace", workspace, "--input", JSON.stringify(input), op], ok),
     cli: (args, ok) => run(blBin, args, ok),
     startSupervisor,
-    wire(bytes, halfClose = false) {
+    wire(bytes, halfClose = false, timeoutMs = 5000) {
       return new Promise((resolveResult, reject) => {
         const connection = createConnection({ path: join(home, "botlake.sock") });
         const chunks: Buffer[] = [];
-        connection.setTimeout(5000, () => {
+        connection.setTimeout(timeoutMs, () => {
           connection.destroy(new Error("Wire response timed out"));
         });
         connection.on("connect", () => {

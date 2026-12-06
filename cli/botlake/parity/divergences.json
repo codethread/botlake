@@ -1,5 +1,15 @@
 [
   {
+    "area": "Request-line deadline",
+    "case": "wire/request-line-deadline",
+    "field": "/returnedStatusReply",
+    "reason": "Only LF or peer EOF completes a request, not a timeout in the supervisor.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": true,
+    "bun": false
+  },
+  {
     "area": "Invocation payload",
     "case": "lifecycle/invocation-payload",
     "field": "/post/input",

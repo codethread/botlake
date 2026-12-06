@@ -99,6 +99,15 @@
     }
   },
   {
+    "case": "request-line-deadline",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"status\"}",
+      "halfClose": false,
+      "returnedStatusReply": true,
+      "close": "eof"
+    }
+  },
+  {
     "case": "boundary-accepted",
     "observation": {
       "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"status\"}",

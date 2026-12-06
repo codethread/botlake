@@ -23,7 +23,23 @@ export async function capture(host: Host, trace: Trace): Promise<void> {
   await record("missing-id", '{"protocol_version":1,"operation":"status"}\n');
   await record("blank", "\n");
   await record("crlf", status + "\r\n");
-  await record("eof-no-newline", status, true);
+  const eofReply = await host.wire(status, true);
+  trace.add("eof-no-newline", {
+    request: status,
+    halfClose: true,
+    reply: trace.control(eofReply),
+    close: "eof",
+  });
+  // Same bytes, but neither LF nor FIN. Keep the watchdog outside the initial 10 s deadline.
+  const timedOut = await host.wire(status, false, 15_000);
+  if (timedOut !== "" && timedOut !== eofReply)
+    throw new Error(`Unexpected reply at request deadline: ${timedOut}`);
+  trace.add("request-line-deadline", {
+    request: status,
+    halfClose: false,
+    returnedStatusReply: timedOut !== "",
+    close: "eof",
+  });
   await record("boundary-accepted", status, false, 4 * 1024 * 1024);
   await record("boundary-rejected", status, false, 4 * 1024 * 1024 + 1);
   // If Go decoded the key it reaches dispatch for codec-probe. A strict decoder can
