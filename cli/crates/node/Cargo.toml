@@ -11,11 +11,15 @@ crate-type = ["cdylib"]
 # Only for the JS boundary contract test.
 panic-probe = []
 # Only for the custody wait-ownership proof in ../custody/proof.
-custody-probe = ["dep:botlake-custody"]
+custody-probe = []
 
 [dependencies]
 botlake-context = { path = "../context" }
-botlake-custody = { path = "../custody", optional = true }
+botlake-custody = { path = "../custody" }
+futures-channel = "0.3"
+futures-timer = "3"
+futures-executor = { version = "0.3", features = ["thread-pool"] }
+futures-util = "0.3"
 libc = "0.2"
 napi = { version = "3", default-features = false, features = ["napi6"] }
 napi-derive = "3"

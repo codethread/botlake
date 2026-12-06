@@ -1,26 +1,51 @@
+import * as Context from "effect/Context";
+import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 
-import type { GoJson } from "../domain/wire/encode.ts";
+export interface ActiveProcess {
+  readonly owner: string;
+  readonly key: string;
+  readonly handle: string;
+}
+
+/** Custody refused or could not complete a call. `message` is what the wire error frame carries. */
+export class CustodyFailed extends Data.TaggedError("CustodyFailed")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
 
 /**
- * Process custody: one instance per canonical workspace path, for the supervisor's lifetime, so
- * processes outlive lake restarts. Requests carry `process.*` payload bytes as they arrived and
- * return the result's bytes; the adapter owns decoding. A caller that goes away abandons only its
- * reply: reservations, fences and cleanup continue.
- *
- * The supervisor core needs only this much; the custody binding refines it.
+ * One workspace's process custody. Rust owns every `process.*` schema, record and tree; this
+ * relays bytes and holds no process state.
  */
-export interface CustodyPort {
-  /** Opens the workspace's instance unless it has one. Called before its lake spawns. */
-  readonly open: (workspace: string) => Effect.Effect<void, Error>;
-  /** One `process.*` request. Fails with Go's message when the workspace has no instance. */
+export interface CustodyHandle {
+  /**
+   * `payload` is the request as it arrived and the reply is the result JSON. Both `payload` and
+   * `env` are copied during the call. Interrupting the caller abandons the reply only: the operation
+   * and any cleanup it started run to completion.
+   */
   readonly request: (
-    workspace: string,
-    operation: string,
-    payload: Uint8Array | undefined,
-  ) => Effect.Effect<Uint8Array, Error>;
-  /** `status.activeProcesses`: nonterminal processes by canonical path, omitting empty ones. */
-  readonly activeProcesses: Effect.Effect<GoJson>;
-  /** Terminates every instance's processes. Only orderly shutdown calls it. */
-  readonly shutdown: Effect.Effect<void>;
+    op: string,
+    payload: Uint8Array,
+    env: Readonly<Record<string, string>>,
+  ) => Effect.Effect<Uint8Array, CustodyFailed>;
+  readonly activeProcesses: Effect.Effect<readonly ActiveProcess[], CustodyFailed>;
+  /** null while healthy. A fault refuses launches; existing children stay observable and cancellable. */
+  readonly fault: Effect.Effect<string | null, CustodyFailed>;
+  /**
+   * Terminates every custody tree and refuses later launches. Idempotent, and interrupting a
+   * caller abandons the wait only: call again to wait for the same shutdown.
+   */
+  readonly shutdown: Effect.Effect<void, CustodyFailed>;
 }
+
+export interface CustodyPort {
+  /**
+   * Custody lasts for the supervisor's lifetime and survives lake restarts, so a handle has no
+   * scope. The application's shutdown owner calls `shutdown`. A supervisor that dies without an
+   * orderly stop must not, so nothing here finalizes on its own.
+   */
+  readonly open: (root: string) => Effect.Effect<CustodyHandle, CustodyFailed>;
+}
+
+export class Custody extends Context.Service<Custody, CustodyPort>()("botlake/Custody") {}

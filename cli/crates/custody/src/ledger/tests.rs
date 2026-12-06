@@ -852,3 +852,22 @@ fn a_panic_faults_launches_but_leaves_existing_children_cancellable() {
     assert_eq!(h.get(&handle).unwrap()["cancellation"]["stop"], "uncertain");
     assert_eq!(h.fake.reaps(), vec![0], "the returned leader was reaped");
 }
+
+#[test]
+fn detached_handle_reaps_without_cancelling_or_pinning_an_idle_ledger() {
+    let mut h = Harness::new();
+    h.launch("ordinary");
+    h.launch("poll");
+    let weak = Arc::downgrade(&h.custody.shared);
+    drop(h.custody);
+    h.fake.notify(1, Err(io::Error::other("observer failed")));
+    h.fake.exit(0, 0, None);
+    h.pool.run_until_stalled();
+    assert_eq!(h.fake.reaps(), vec![0]);
+    h.fake.child(1, |c| c.leader = Life::Zombie(0, None));
+    h.clock.advance(UNOBSERVED_POLL);
+    h.pool.run_until_stalled();
+    assert_eq!(h.fake.reaps(), vec![0, 1]);
+    assert!(h.fake.signals().is_empty());
+    assert!(weak.upgrade().is_none());
+}

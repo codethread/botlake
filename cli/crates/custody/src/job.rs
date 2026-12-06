@@ -79,6 +79,12 @@ impl<A> Job<A> {
         Ok(())
     }
 
+    /// Without blocking or reaping: has the leader exited? For recovery after a
+    /// failed wait, when no exit notice will arrive.
+    pub fn exited(&self, platform: &impl Platform<Anchor = A>) -> io::Result<bool> {
+        platform.exited(&self.child)
+    }
+
     /// After successful wait, release the anchor and collect the leader status.
     /// May also be used after a failed wait, but can then block until real exit.
     pub fn finish(self, platform: &impl Platform<Anchor = A>) -> io::Result<JobExit> {

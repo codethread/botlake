@@ -171,7 +171,7 @@ where
             .mode(0o755)
             .create(&root)
             .map_err(|e| io::Error::new(e.kind(), format!("create custody output root: {e}")))?;
-        let (notices, mut received) = mpsc::unbounded::<(String, io::Result<()>)>();
+        let (notices, mut received) = mpsc::unbounded::<Notice<P>>();
         let shared = Arc::new(Shared {
             platform,
             clock,
@@ -188,31 +188,31 @@ where
         });
         // One task handles every exit notice and, while any child's exit
         // observation has failed, polls those children too.
-        let pump = Arc::downgrade(&shared);
-        let clock = Arc::clone(&shared.clock);
         shared.spawn(async move {
             let mut tick = Fuse::terminated();
             loop {
-                let Some(shared) = pump.upgrade() else { break };
-                if tick.is_terminated() && !shared.ledger().unobserved.is_empty() {
-                    tick = clock.sleep(UNOBSERVED_POLL).fuse();
-                }
-                drop(shared);
-                select_biased! {
+                let shared = select_biased! {
                     notice = received.next() => {
-                        let (Some((handle, result)), Some(shared)) = (notice, pump.upgrade()) else {
-                            break;
-                        };
-                        let _ = shared.contain(|| {
-                            let next = shared.observed(&handle, result);
-                            shared.run(next);
-                        });
+                        let Some(Notice { shared, handle, result }) = notice else { break };
+                        let _ = shared.contain(|| shared.run(shared.observed(&handle, result)));
+                        shared
                     }
-                    () = tick => {
-                        let Some(shared) = pump.upgrade() else { break };
+                    shared = tick => {
+                        let shared: Arc<Shared<P>> = shared;
                         let _ = shared.contain(|| shared.poll_unobserved());
+                        shared
                     }
                     complete => break,
+                };
+                // The notification owns the wait obligation even if the last
+                // external handle vanished. On observer failure the poll timer
+                // takes over that obligation until the anchor can be reaped.
+                if tick.is_terminated() && !shared.ledger().unobserved.is_empty() {
+                    tick = shared
+                        .clock
+                        .sleep(UNOBSERVED_POLL)
+                        .map(move |()| shared)
+                        .fuse();
                 }
             }
         });
@@ -261,12 +261,18 @@ where
     }
 }
 
+struct Notice<P: Platform> {
+    shared: Arc<Shared<P>>,
+    handle: String,
+    result: io::Result<()>,
+}
+
 struct Shared<P: Platform> {
     platform: P,
     clock: Arc<dyn Clock>,
     spawner: Arc<dyn Spawn + Send + Sync>,
     root: PathBuf,
-    notices: mpsc::UnboundedSender<(String, io::Result<()>)>,
+    notices: mpsc::UnboundedSender<Notice<P>>,
     ledger: Mutex<Ledger<P::Anchor>>,
     fault: Mutex<Option<String>>,
 }
@@ -644,10 +650,15 @@ where
             cwd: spec.cwd.clone().into(),
             stdin: spec.stdin.clone().unwrap_or_default().into_bytes(),
         };
-        let notices = self.notices.clone();
+        let shared = Arc::clone(self);
         let noticed = handle.clone();
         let notify: ExitNotice = Box::new(move |result| {
-            let _ = notices.unbounded_send((noticed, result));
+            let notices = shared.notices.clone();
+            let _ = notices.unbounded_send(Notice {
+                shared,
+                handle: noticed,
+                result,
+            });
         });
         let mut done = Event::new();
         let fds = [(stdout.as_fd(), 1), (stderr.as_fd(), 2)];

@@ -58,6 +58,10 @@ version = "0.0.0"
 dependencies = [
  "botlake-context",
  "botlake-custody",
+ "futures-channel",
+ "futures-executor",
+ "futures-timer",
+ "futures-util",
  "libc",
  "napi",
  "napi-build",

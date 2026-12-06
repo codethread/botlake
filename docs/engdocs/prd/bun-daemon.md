@@ -140,11 +140,11 @@ The Linux backend needs glibc 2.34+ (`posix_spawn_file_actions_addclosefrom_np`)
 
 Wait ownership is a precondition, not something to detect afterwards. Nothing else in the process may reap custody's children. Launch Bun in its default mode with `BUN_FEATURE_FLAG_NO_ORPHANS` unset; the opt-in Linux watchdog has a wait-any path and is not supported for in-process custody. A contract test proves that under Bun child churn on each supported platform. If it fails on a platform, custody is not shipped there in-process. At runtime a lost wait status fences that handle from further signals and reports the stop as uncertain; it cannot make an earlier signal safe.
 
-Custody still lasts for the supervisor's lifetime and survives lake restarts.
+Custody lasts for the supervisor's lifetime and survives lake restarts. The `Custody` port opens a handle per output root; the supervisor owns that handle and calls `shutdown` explicitly. Dropping a reply (including teardown of its JS Worker) neither revokes the request nor releases its wait ownership. Losing the last JS handle does not kill live children, keep the JS event loop alive, or prevent natural reaping while the process remains alive.
 
 ### Owned jobs
 
-`lake eval` and the install step of `lake start --install` each run one child in its own process group in the caller's session, with redirected descriptors and a group kill on deadline, interrupt or disconnect. They use a small native helper built on the custody platform layer, so the kill has the same anchor as custody. They take no reservation.
+`lake eval` and the install step of `lake start --install` each run one child in its own process group in the caller's session, with redirected descriptors and a group kill on deadline, interrupt or disconnect. They use a small native helper built on the custody platform layer, so the kill has the same anchor as custody. They take no reservation. The `Jobs` port borrows the caller's descriptor mappings: the addon duplicates them close-on-exec before returning to JS. Interrupting the Effect requests a group kill and waits for the native result. The result describes the leader's exit and whether the group was signalled, not proof that all descendants were reaped.
 
 ### Bridge
 
@@ -157,6 +157,8 @@ An N-API addon built with napi-rs. Calls are coarse: resolve a workspace, take a
 | `flock` for the single-instance lock and the database lease | Result and error rendering for admin commands |
 
 Admin commands load the addon only when they need it: for Git discovery when no workspace is given, and for `lake eval`. If measurement shows that loading it costs more than 5 ms warm, or it cannot be made reliable from a clean install, discovery is ported to TypeScript instead and both implementations run one shared corpus of cases.
+
+Custody requests and jobs use a shared native executor and exit observer. Parked completions hold no worker thread. Only the promise settlement belongs to the calling N-API environment. Run `bun cli/botlake/test/contract/custody/run.ts` for the source and embedded-addon contracts (including teardown); on Linux use a non-root container with a reaping init.
 
 If the addon fails to load, the command says which file it tried and why, and exits non-zero.
 

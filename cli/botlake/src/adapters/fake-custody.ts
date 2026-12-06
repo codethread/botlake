@@ -1,0 +1,116 @@
+import type { ActiveProcess, CustodyPort } from "../ports/custody.ts";
+import { nativeCustody } from "./custody.ts";
+import type { NativeCustody } from "./native.ts";
+
+/** One call the fake received. The test plays custody through it, under its own clock. */
+export interface FakeCustodyRequest {
+  readonly op: string;
+  /** Copied when the call was made, as the addon copies it. */
+  readonly payload: Uint8Array;
+  readonly env: Readonly<Record<string, string>>;
+  /** False until `reply` or `fail`, however the caller fared. */
+  readonly settled: boolean;
+  reply(bytes: Uint8Array): void;
+  fail(message: string): void;
+}
+
+export interface FakeCustodyWorkspace {
+  readonly requests: readonly FakeCustodyRequest[];
+  readonly shutdownCalls: number;
+  active: readonly ActiveProcess[];
+  fault: string | null;
+  /** Shutdown stays pending until `releaseShutdown`. */
+  holdShutdown: boolean;
+  releaseShutdown(): void;
+}
+
+export interface FakeCustody extends CustodyPort {
+  /** One per `open`, in order: like the addon, every open starts a fresh ledger. */
+  readonly workspaces: readonly (FakeCustodyWorkspace & { readonly root: string })[];
+  /** The most recently opened workspace for `root`. */
+  workspace(root: string): FakeCustodyWorkspace;
+}
+
+/**
+ * In-memory `CustodyPort`: the real adapter over a scripted addon, so interruption and error
+ * behaviour match production. A request waits for the test unless `answer` replies at once.
+ */
+export function fakeCustody(
+  answer?: (request: Pick<FakeCustodyRequest, "op" | "payload" | "env">) => Uint8Array,
+): FakeCustody {
+  const workspaces: (FakeCustodyWorkspace & { readonly root: string })[] = [];
+
+  function create(root: string) {
+    const requests: FakeCustodyRequest[] = [];
+    let shutdown: Promise<void> | undefined;
+    let release = () => {};
+    let shutdownCalls = 0;
+    const state: FakeCustodyWorkspace & { readonly root: string } = {
+      root,
+      requests,
+      get shutdownCalls() {
+        return shutdownCalls;
+      },
+      active: [],
+      fault: null,
+      holdShutdown: false,
+      releaseShutdown: () => release(),
+    };
+    const native: NativeCustody = {
+      request(op, payload, env) {
+        // Shutdown refuses launches only; get, list and acknowledge still answer.
+        if (shutdown !== undefined && op === "process.launch")
+          return Promise.reject(new Error("custody is shut down"));
+        const call = Promise.withResolvers<Uint8Array>();
+        let settled = false;
+        const request: FakeCustodyRequest = {
+          op,
+          payload: new Uint8Array(payload),
+          env: { ...env },
+          get settled() {
+            return settled;
+          },
+          reply(bytes) {
+            settled = true;
+            call.resolve(new Uint8Array(bytes));
+          },
+          fail(message) {
+            settled = true;
+            call.reject(new Error(message));
+          },
+        };
+        requests.push(request);
+        if (answer !== undefined) request.reply(answer(request));
+        return call.promise;
+      },
+      activeProcesses: async () => state.active.map((process) => ({ ...process })),
+      fault: async () => state.fault,
+      shutdown() {
+        shutdownCalls++;
+        shutdown ??= new Promise<void>((resolve) => {
+          release = resolve;
+          if (!state.holdShutdown) resolve();
+        });
+        return shutdown;
+      },
+    };
+    return { state, native };
+  }
+
+  const port = nativeCustody(() => ({
+    async openCustody(root) {
+      const { state, native } = create(root);
+      workspaces.push(state);
+      return native;
+    },
+  }));
+  return {
+    ...port,
+    workspaces,
+    workspace(root) {
+      const workspace = workspaces.findLast((candidate) => candidate.root === root);
+      if (workspace === undefined) throw new Error(`custody not opened for ${root}`);
+      return workspace;
+    },
+  };
+}

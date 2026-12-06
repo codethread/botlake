@@ -17,7 +17,7 @@ import { fakeLakeTransport, type FakeExchange } from "../src/adapters/fake-lake-
 import { memoryListener } from "../src/adapters/memory-listener.ts";
 import { jsonLines } from "../src/application/logging.ts";
 import { makeSupervisor } from "../src/application/supervisor.ts";
-import type { CustodyPort } from "../src/ports/custody.ts";
+import type { WorkspaceCustodies } from "../src/ports/workspace-custodies.ts";
 import type { MemberExit } from "../src/ports/lake-host.ts";
 import { bytes, coreVersion, reply, text } from "./lake/support.ts";
 
@@ -58,7 +58,7 @@ const harness = Effect.gen(function* () {
   const transport = fakeLakeTransport();
   const custodyEvents: string[] = [];
   const opened = new Set<string>();
-  const custody: CustodyPort = {
+  const custody: WorkspaceCustodies = {
     open: (workspace) =>
       Effect.sync(() => {
         opened.add(workspace);

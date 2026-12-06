@@ -30,7 +30,7 @@ import {
   type Request,
 } from "../domain/wire/client.ts";
 import type { GoJson } from "../domain/wire/encode.ts";
-import type { CustodyPort } from "../ports/custody.ts";
+import type { WorkspaceCustodies } from "../ports/workspace-custodies.ts";
 import type { LakeHostPort } from "../ports/lake-host.ts";
 import type { LakeTransport } from "../ports/lake-transport.ts";
 import type { HandleRequest, Reply } from "../ports/listener.ts";
@@ -43,7 +43,7 @@ import { countedTransport, defaultUpstreamLimit } from "./upstream-limit.ts";
 export interface SupervisorOptions {
   readonly host: LakeHostPort;
   readonly transport: LakeTransport;
-  readonly custody: CustodyPort;
+  readonly custody: WorkspaceCustodies;
   /** Go's `canonical`: absolute against the supervisor's directory, links followed, Go's errors. */
   readonly canonical: (path: string) => string;
   readonly facts: {

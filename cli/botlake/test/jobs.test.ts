@@ -1,0 +1,109 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+
+import { fakeJobs } from "../src/adapters/fake-jobs.ts";
+import { nativeJobs } from "../src/adapters/jobs.ts";
+import type { JobSpec } from "../src/ports/jobs.ts";
+
+const spec: JobSpec = {
+  argv: ["sh", "-c", "cat"],
+  env: { PATH: "/bin" },
+  cwd: "/ws",
+  stdin: new TextEncoder().encode("input"),
+  timeoutMs: 1_000,
+  fds: [{ source: 9, target: 3 }],
+};
+
+const unhandled: unknown[] = [];
+const record = (reason: unknown) => unhandled.push(reason);
+beforeEach(() => {
+  unhandled.length = 0;
+  process.on("unhandledRejection", record);
+});
+afterEach(() => {
+  process.off("unhandledRejection", record);
+});
+
+const settle = () => Bun.sleep(5);
+
+test("a job that exits reports its status and is not cancelled afterwards", async () => {
+  const jobs = fakeJobs();
+  const run = Effect.runPromise(jobs.run(spec));
+  const job = jobs.jobs[0];
+  expect(job?.spec).toEqual(spec);
+  expect(job?.running).toBe(true);
+  job?.exit({ code: 3, signal: "terminated" });
+  expect(await run).toEqual({ code: 3, signal: "terminated", killed: false });
+  expect(job?.cancelled).toBe(false);
+});
+
+test("interruption kills the job and completes only once its leader is reaped", async () => {
+  const jobs = fakeJobs({ holdCancel: true });
+  const fiber = Effect.runFork(jobs.run(spec));
+  const job = jobs.jobs[0];
+  expect(job?.running).toBe(true);
+
+  let interrupted = false;
+  const done = Effect.runPromise(Fiber.interrupt(fiber)).then(() => {
+    interrupted = true;
+  });
+  await settle();
+  expect(job?.cancelled).toBe(true);
+  expect(interrupted).toBe(false);
+
+  job?.finishCancel();
+  await done;
+  expect(job?.running).toBe(false);
+  const exit = await Effect.runPromise(Fiber.await(fiber));
+  expect(Exit.hasInterrupts(exit)).toBe(true);
+  expect(Exit.hasFails(exit)).toBe(false);
+});
+
+test("a failure to stop an interrupted job joins the interruption instead of vanishing", async () => {
+  const jobs = fakeJobs({ holdCancel: true });
+  const fiber = Effect.runFork(jobs.run(spec));
+  const done = Effect.runPromise(Fiber.interrupt(fiber));
+  jobs.jobs[0]?.fail("could not signal group");
+  await done;
+  await settle();
+  const exit = await Effect.runPromise(Fiber.await(fiber));
+  expect(Exit.hasInterrupts(exit)).toBe(true);
+  expect(Exit.hasFails(exit)).toBe(true);
+  expect(String(exit)).toContain("could not signal group");
+  expect(unhandled).toEqual([]);
+});
+
+test("a job that fails on its own is reported once", async () => {
+  const jobs = fakeJobs();
+  const run = Effect.runPromiseExit(jobs.run(spec));
+  jobs.jobs[0]?.fail("wait failed");
+  const exit = await run;
+  expect(Exit.isFailure(exit) && exit.cause.reasons.length).toBe(1);
+});
+
+test("a job the addon cannot start or finish is a JobFailed", async () => {
+  const jobs = fakeJobs();
+  const run = Effect.runPromise(Effect.flip(jobs.run(spec)));
+  jobs.jobs[0]?.fail("spawn sh: no such file");
+  expect((await run).message).toBe("spawn sh: no such file");
+
+  const throwing = nativeJobs(() => ({
+    newJobCancel: () => ({ cancel() {} }),
+    runOwnedJob() {
+      throw new Error("invalid job spec");
+    },
+  }));
+  expect((await Effect.runPromise(Effect.flip(throwing.run(spec)))).message).toBe(
+    "invalid job spec",
+  );
+});
+
+test("interruption before the job starts never starts it", async () => {
+  const jobs = fakeJobs();
+  const fiber = Effect.runFork(Effect.yieldNow.pipe(Effect.andThen(jobs.run(spec))));
+  await Effect.runPromise(Fiber.interrupt(fiber));
+  expect(jobs.jobs).toHaveLength(0);
+});

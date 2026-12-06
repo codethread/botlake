@@ -1,6 +1,10 @@
 #[cfg(not(panic = "unwind"))]
 compile_error!("botlake-node requires panic=unwind to contain panics at the JavaScript boundary");
 
+mod bridge;
+pub mod custody;
+pub mod jobs;
+
 #[cfg(all(feature = "custody-probe", not(test)))]
 mod custody_probe;
 mod lock;

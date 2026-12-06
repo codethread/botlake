@@ -38,12 +38,12 @@ import {
   type RegistryEvent,
 } from "../domain/lake/registry.ts";
 import type { DrainReason } from "../domain/wire/client.ts";
-import type { CustodyPort } from "../ports/custody.ts";
+import type { WorkspaceCustodies } from "../ports/workspace-custodies.ts";
 import type { HostedMember, LakeHostPort } from "../ports/lake-host.ts";
 
 export interface MembersOptions {
   readonly host: LakeHostPort;
-  readonly custody: CustodyPort;
+  readonly custody: WorkspaceCustodies;
   /** An essential fiber failed. The supervisor cannot vouch for its state any more. */
   readonly fatal: (cause: Cause.Cause<unknown>) => void;
 }

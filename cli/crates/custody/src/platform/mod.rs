@@ -107,14 +107,16 @@ fn peek(kind: libc::idtype_t, id: libc::id_t) -> io::Result<libc::pid_t> {
     }
 }
 
+/// Clones share one kernel queue and observer thread.
+#[derive(Clone)]
 pub struct Native {
-    observer: observer::Observer,
+    observer: Arc<observer::Observer>,
 }
 
 impl Native {
     pub fn new() -> io::Result<Self> {
         Ok(Self {
-            observer: observer::Observer::new()?,
+            observer: Arc::new(observer::Observer::new()?),
         })
     }
 }
