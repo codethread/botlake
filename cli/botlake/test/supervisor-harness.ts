@@ -82,6 +82,7 @@ export const makeHarness = (options: Partial<SupervisorOptions> = {}) =>
     let listener: ReturnType<typeof memoryListener>;
     const supervisor = yield* makeSupervisor({
       env,
+      logging: () => ({ bufferedBytes: 0, droppedLines: 0, lastWriteError: null }),
       listener: () => listener.inspect(),
       jobs: { run: () => Effect.fail(new Error("unexpected install")) },
       host,

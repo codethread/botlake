@@ -205,17 +205,11 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
   const fork = (label: string, effect: Effect.Effect<void, unknown>) =>
     runFork(
       effect.pipe(
-        Effect.catchCause((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? Effect.void
-            : Effect.logFatal(`essential fiber failed: ${label}`, cause).pipe(
-                Effect.andThen(
-                  Effect.sync(() => {
-                    fatal(cause);
-                  }),
-                ),
-              ),
-        ),
+        Effect.catchCause((cause) => {
+          if (Cause.hasInterruptsOnly(cause)) return Effect.void;
+          fatal(cause);
+          return Effect.logFatal(`essential fiber failed: ${label}`, cause);
+        }),
       ),
     );
 

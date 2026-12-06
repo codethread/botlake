@@ -182,6 +182,7 @@ test("inspect limits invocation and custody samples without losing totals or exp
     stdout: "private-output",
   }));
   const snapshot = buildInspectSnapshot({
+    logging: { bufferedBytes: 0, droppedLines: 0, lastWriteError: null },
     facts: { pid: 7, botlakeVersion: "test", supervisorBuildId: "test", addonPath: "/addon.node" },
     members: {
       inspect: () => ({

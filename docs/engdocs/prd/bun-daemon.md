@@ -188,8 +188,11 @@ Expected failures are typed errors. Essential fibers are joined or observed, sin
 
 Logs are JSON lines on stderr, never on the stream that carries the ready line. Every lifecycle transition, relay anomaly and custody anomaly carries the member, generation, request ID and invocation ID that apply.
 
+Stderr writes run off the JavaScript thread, one at a time in FIFO order, without changing flags on the inherited descriptor. A failed write or a full 1 MiB queue drops the source line, not the request. After a successful write, one warning reports unreported drops. A stalled reader cannot block serving. Shutdown attempts the last lines, but never waits indefinitely for a reader: fatal reporting and its flush share two seconds (100 ms reserved for the final diagnostic); an orderly exit allows two seconds after teardown and a second signal allows only the final 100 ms. A pipe that never drains cannot receive an orphan report.
+
 A new read-only operation, `inspect`, with a matching `botlake inspect` command, reports for the running supervisor:
 
+- `logging`: cumulative dropped lines, last stderr write error and buffered source bytes (including the in-flight write);
 - runtime and its version, CLI version, addon path and uptime;
 - member state, generation, live PID, recovery count, last exit and up to 16 recent transitions per member;
 - in-flight invocations from admission to terminal: age, phase, whether streaming, waiting for upstream data or blocked on client backpressure;
@@ -236,6 +239,7 @@ Each is recorded in a machine-readable list that the parity tool uses as its all
 | Redirects from a lake | Followed | Not followed | A lake never redirects |
 | Lost instance lock | Continues serving if the lock path is replaced | Reports live custody and exits without unlinking the socket | The supervisor no longer has exclusive ownership |
 | Orphan watchdog | `BUN_FEATURE_FLAG_NO_ORPHANS` means nothing | `start` refuses while it is defined, whatever its value | Custody must be the only reaper of its children, and a wrong guess at how Bun reads the value would be silent |
+| Supervisor stderr failure | A write to a closed pipe can terminate the supervisor with SIGPIPE | Drop and count failed writes; keep serving even if the reader stalls | Losing logs must not lose lakes or custody |
 | Supervisor-fatal exit | Panic, exit 2 | Orphan report, non-zero exit | Diagnosis |
 | Child stdin | Supplied string uses a pipe | Nonempty input is staged on a private, unlinked file, read-only and seekable; empty input uses `/dev/null` | Deliver bytes then EOF without holding a feeder per quiet child |
 | Child command lookup | Bare name resolved before setting the child environment | Same lookup rules against the supplied child `PATH` | The supervisor passes its current environment explicitly |

@@ -2,10 +2,12 @@ import type { CustodySnapshot } from "../domain/custody-status.ts";
 import type { GoJson } from "../domain/wire/encode.ts";
 import type { ListenerStats } from "../ports/listener.ts";
 import { inspectIdentity, inspectPath, inspectionSampleLimit } from "./inspection-limits.ts";
+import type { LogStats } from "./logging.ts";
 import type { Members } from "./members.ts";
 import type { CountedTransport } from "./upstream-limit.ts";
 
 interface InspectOptions {
+  readonly logging: LogStats;
   readonly facts: {
     readonly pid: number;
     readonly botlakeVersion: string;
@@ -38,6 +40,7 @@ export function buildInspectSnapshot(options: InspectOptions) {
     membersOmitted: memberSnapshot.membersOmitted,
     members: memberSnapshot.members,
     invocations: memberSnapshot.invocations,
+    logging: options.logging,
     listener: { connections, handlers, bufferedBytes: listenerBytes },
     upstream: { open, limit, refused, bufferedBytes: upstreamBytes },
     bufferedBytes: listenerBytes + upstreamBytes + memberSnapshot.invocations.bufferedBytes,

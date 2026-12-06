@@ -10,9 +10,9 @@ function isHelp(arg: string | undefined): boolean {
   return arg === "help" || arg === "--help" || arg === "-h";
 }
 
-function warnAudience(): void {
+function warnAudience(write: (line: string) => void = (line) => process.stderr.write(line)): void {
   if (process.env["BL_AUDIENCE"] !== undefined)
-    process.stderr.write(
+    write(
       "warning: BL_AUDIENCE is set at lake startup; it is session-scoped, not a lake default, and will be removed from managed agent launches\n",
     );
 }
@@ -118,8 +118,7 @@ async function run([command, ...args]: string[]): Promise<void> {
         return;
       }
       if (args.length > 0) throw new Error("usage: botlake start (foreground daemon)");
-      warnAudience();
-      process.exitCode = await (await import("./start.ts")).start();
+      process.exitCode = await (await import("./start.ts")).start(warnAudience);
       return;
     case "status":
     case "stop":

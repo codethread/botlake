@@ -539,6 +539,17 @@
     "bun": false
   },
   {
+    "area": "Supervisor stderr failure",
+    "case": "lifecycle/closed-stderr-reader",
+    "field": "/servedAfterWrite",
+    "reason": "Go can die of SIGPIPE writing stderr; Bun drops and counts the line instead of losing its lakes and custody. Covered by the closed-reader case in tests/blackbox/supervisor-logging.test.ts.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": false,
+    "bun": true,
+    "reserved": true
+  },
+  {
     "area": "Orphan watchdog",
     "case": "lifecycle/orphan-watchdog-set",
     "field": "/started",

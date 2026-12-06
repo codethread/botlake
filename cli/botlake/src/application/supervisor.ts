@@ -44,7 +44,7 @@ import { restartHost } from "./host-operations.ts";
 import { buildInspectSnapshot } from "./inspect.ts";
 import { makeInstaller } from "./install.ts";
 import { invoke } from "./invoke.ts";
-import { withLogContext } from "./logging.ts";
+import { withLogContext, type LogStats } from "./logging.ts";
 import { makeMembers, type LifecycleRequest, type Settled } from "./members.ts";
 import { aborted, CallerGone, writer, type Writer } from "./reply.ts";
 import { makeStartLocks } from "./start-locks.ts";
@@ -52,6 +52,7 @@ import { countedTransport, defaultUpstreamLimit } from "./upstream-limit.ts";
 
 export interface SupervisorOptions {
   readonly env: SupervisorEnv;
+  readonly logging: () => LogStats;
   readonly listener: () => ListenerStats;
   readonly host: LakeHostPort;
   readonly jobs: CapturedJobsPort;
@@ -209,6 +210,7 @@ export const makeSupervisor = Effect.fnUntraced(function* (options: SupervisorOp
                     members,
                     transport,
                     listener: options.listener,
+                    logging: options.logging(),
                     custody: snapshot,
                   })
                 : status(members.registry(), { ...facts, ...snapshot });

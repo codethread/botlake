@@ -1,6 +1,12 @@
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
 
+export type LogStats = {
+  readonly bufferedBytes: number;
+  readonly droppedLines: number;
+  readonly lastWriteError: string | null;
+};
+
 /** Correlation fields every lifecycle, relay and custody log carries when they apply. */
 export interface LogContext {
   readonly member?: string;

@@ -26,7 +26,7 @@ import { supervisorEnv } from "../ports/supervisor-env.ts";
 import { botlakeHome } from "./client.ts";
 import { cliBuildId, cliVersion } from "./version.ts";
 
-export function start(): Promise<number> {
+export function start(warnAudience: (write: (line: string) => void) => void): Promise<number> {
   // Wait ownership is a precondition of in-process custody, not something to detect afterwards:
   // Bun's opt-in orphan watchdog waits for any child and could take a custody wait status.
   // Refuse whatever the value: which spellings Bun reads as off is its business, and a wrong
@@ -37,12 +37,14 @@ export function start(): Promise<number> {
         "BUN_FEATURE_FLAG_NO_ORPHANS is defined: process custody must be the only reaper of its children; remove it from the environment and start again",
       ),
     );
-  return runSupervisor((home, listenerStats) =>
+  return runSupervisor((home, listenerStats, logging) =>
     Effect.gen(function* () {
+      warnAudience(logging.enqueue);
       const env = supervisorEnv(process.env);
       const custody = workspaceCustodies(home, nativeCustody(), env.snapshot);
       const supervisor = yield* makeSupervisor({
         env,
+        logging: logging.inspect,
         jobs: installJobs(() => env.snapshot()["PATH"]),
         listener: listenerStats,
         host: standaloneLakeHost({ home, childEnv: env.snapshot }),
@@ -61,17 +63,34 @@ export function start(): Promise<number> {
   );
 }
 
+// Leave a short tail of the fatal budget for the final (possibly timeout) diagnostic.
+const exitBudgetMs = 2000;
+const finalWriteMs = 100;
 const exitImmediately = Effect.sync(() => process.exit(1));
 
+type Flush = () => Promise<void>;
+
+/** The kernel may never finish a blocking pipe write, even after all JS producers have stopped. */
+async function flushAtExit(flush: Flush, code: number, budgetMs: number) {
+  const deadline = setTimeout(() => process.exit(code), budgetMs);
+  try {
+    await flush();
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
 /** Hard exit leaves native custody trees alone and closes runners' control input via the OS. */
-const abandon = (cause: Cause.Cause<unknown>, logLive: Effect.Effect<void>) =>
-  Effect.logFatal("supervisor failed; exiting without draining lakes", cause).pipe(
-    Effect.andThen(
-      logLive.pipe(
-        Effect.timeout("2 seconds"),
-        Effect.catchCause((error) => Effect.logError("could not report live custody", error)),
-      ),
-    ),
+const abandon = (cause: Cause.Cause<unknown>, logLive: Effect.Effect<void>, flush: Flush) =>
+  Effect.gen(function* () {
+    const deadline = performance.now() + exitBudgetMs;
+    yield* Effect.logFatal("supervisor failed; exiting without draining lakes", cause);
+    yield* logLive.pipe(
+      Effect.timeout(Math.max(0, deadline - performance.now() - finalWriteMs)),
+      Effect.catchCause((error) => Effect.logError("could not report live custody", error)),
+    );
+    yield* Effect.promise(() => flushAtExit(flush, 1, Math.max(0, deadline - performance.now())));
+  }).pipe(
     Effect.onError(() => exitImmediately),
     Effect.andThen(exitImmediately),
   );
@@ -79,6 +98,7 @@ const abandon = (cause: Cause.Cause<unknown>, logLive: Effect.Effect<void>) =>
 type MakeSupervisor = (
   home: string,
   listenerStats: () => ListenerStats,
+  logging: Pick<ReturnType<typeof stderrLogging>, "inspect" | "enqueue">,
 ) => Effect.Effect<
   { readonly supervisor: Supervisor; readonly logLive: Effect.Effect<void> },
   Error,
@@ -91,6 +111,7 @@ export function runSupervisor(
   lease: LeasePort = nativeLease,
   listen: Listen = listenUnix,
 ): Promise<number> {
+  const logging = stderrLogging();
   let phase: "binding" | "serving" | "abandoning" = "binding";
   let watchingLock = true;
   const fail = (
@@ -107,7 +128,7 @@ export function runSupervisor(
       }).pipe(
         Effect.catchCause((error) => Effect.logError("could not refuse lake starts", error)),
         Effect.andThen(interruptDrain),
-        Effect.andThen(abandon(cause, logLive)),
+        Effect.andThen(abandon(cause, logLive, logging.flush)),
         Effect.onError(() => exitImmediately),
       );
     });
@@ -140,7 +161,7 @@ export function runSupervisor(
         rmSync(socket, { force: true });
       });
       let listener: Listener;
-      const { supervisor, logLive } = yield* make(home, () => listener.inspect());
+      const { supervisor, logLive } = yield* make(home, () => listener.inspect(), logging);
       const listenerFailed = Deferred.makeUnsafe<Cause.Cause<unknown>>();
       listener = yield* Effect.acquireRelease(
         Effect.tryPromise({
@@ -176,7 +197,9 @@ export function runSupervisor(
       );
 
       // Keep the signal handler installed even while orderly socket and lease cleanup runs.
-      const signalled = yield* Scope.provide(signalScope)(terminationSignals(supervisor));
+      const signalled = yield* Scope.provide(signalScope)(
+        terminationSignals(supervisor, logging.flush),
+      );
       return { home, supervisor, logLive, listenerFailed, signalled, checkLock };
     });
 
@@ -253,7 +276,17 @@ export function runSupervisor(
       return 0;
     }).pipe(Effect.catchCause((cause) => fail(cause, supervisor, logLive)));
   });
-  return Effect.runPromise(program.pipe(Effect.scoped, Effect.provide(stderrLogging)));
+  return Effect.runPromise(
+    program.pipe(
+      Effect.scoped,
+      Effect.provide(logging.layer),
+      Effect.onExit((exit) =>
+        Effect.promise(() =>
+          flushAtExit(logging.flush, Exit.isSuccess(exit) ? 0 : 1, exitBudgetMs),
+        ),
+      ),
+    ),
+  );
 }
 
 /** A flock belongs to the open inode, not its name. An unlinked/replaced path no longer fences a
@@ -271,7 +304,7 @@ function instanceLockCheck(path: string, fd: number): () => void {
   };
 }
 
-const terminationSignals = Effect.fnUntraced(function* (supervisor: Supervisor) {
+const terminationSignals = Effect.fnUntraced(function* (supervisor: Supervisor, flush: Flush) {
   const signalled = Deferred.makeUnsafe<NodeJS.Signals>();
   const runSync = Effect.runSyncWith(yield* Effect.context());
   const onSignal = (signal: NodeJS.Signals) => {
@@ -283,7 +316,7 @@ const terminationSignals = Effect.fnUntraced(function* (supervisor: Supervisor) 
         ),
       );
     } finally {
-      process.exit(1);
+      void flushAtExit(flush, 1, finalWriteMs).finally(() => process.exit(1));
     }
   };
   yield* Effect.acquireRelease(
