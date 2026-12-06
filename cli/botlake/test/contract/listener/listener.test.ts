@@ -6,19 +6,24 @@ import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { listenUnix } from "../src/adapters/listener.ts";
-import { invokeFrameLimit, requestLineLimit } from "../src/domain/wire/framer.ts";
-import { ClientDisconnected, type HandleRequest } from "../src/ports/listener.ts";
+import { listenUnix } from "../../../src/adapters/listener.ts";
+import { invokeFrameLimit, requestLineLimit } from "../../../src/domain/wire/framer.ts";
+import { ClientDisconnected, type HandleRequest } from "../../../src/ports/listener.ts";
 
 const idle = { connections: 0, handlers: 0, bufferedBytes: 0 };
 
-async function fixture(handle: HandleRequest) {
+async function fixture(handle: HandleRequest, requestDeadlineMs?: number) {
   const dir = mkdtempSync(join(tmpdir(), "listener-"));
   const path = join(dir, "s");
   const errors: unknown[] = [];
-  const listener = await listenUnix(path, handle, (error) => {
-    errors.push(error);
-  });
+  const listener = await listenUnix(
+    path,
+    handle,
+    (error) => {
+      errors.push(error);
+    },
+    requestDeadlineMs,
+  );
   return {
     path,
     listener,
@@ -100,11 +105,12 @@ test("an EOF-terminated admin request can receive a delayed answer after read EO
 
 test("request deadline is absolute despite progress, and disappears after the line", async () => {
   const continued = Promise.withResolvers<void>();
+  const deadlineMs = 1000;
   await using server = await fixture(async (line, reply) => {
     expect(Buffer.from(line).toString()).toBe("request");
     await continued.promise;
     await reply.write(Buffer.from("still here\n"));
-  });
+  }, deadlineMs);
   const partial = await server.client();
   const admitted = await server.client();
   const start = performance.now();
@@ -112,15 +118,17 @@ test("request deadline is absolute despite progress, and disappears after the li
   admitted.write("request\n");
   const partialDone = text(partial);
   const admittedDone = text(admitted);
-  await Bun.sleep(4000);
+  await Bun.sleep(400);
   partial.write("more");
-  // An idle timeout would keep the partial request until 14 s, beyond this test budget.
   expect(await partialDone).toBe("");
-  expect(performance.now() - start).toBeGreaterThan(9700);
-  await Bun.sleep(150);
+  // An idle timeout would keep the partial request until 1.4 s.
+  const elapsed = performance.now() - start;
+  expect(elapsed).toBeGreaterThan(deadlineMs - 30);
+  expect(elapsed).toBeLessThan(deadlineMs + 400);
+  await Bun.sleep(deadlineMs / 2);
   continued.resolve();
   expect(await admittedDone).toBe("still here\n");
-}, 13_000);
+});
 
 test("16 MiB replies stop at one frame until drain; a reset releases the writer and descriptors", async () => {
   const frame = Buffer.alloc(invokeFrameLimit, 120);

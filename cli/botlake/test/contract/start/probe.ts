@@ -5,10 +5,10 @@ import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 
-import { io } from "../../src/adapters/io.ts";
-import { listenUnix } from "../../src/adapters/listener.ts";
-import { stderrLogging } from "../../src/adapters/stderr-logging.ts";
-import { runSupervisor } from "../../src/entrypoints/start.ts";
+import { io } from "../../../src/adapters/io.ts";
+import { listenUnix } from "../../../src/adapters/listener.ts";
+import { stderrLogging } from "../../../src/adapters/stderr-logging.ts";
+import { runSupervisor } from "../../../src/entrypoints/start.ts";
 
 const home = process.env["BL_HOME"];
 if (home === undefined) throw new Error("probe requires a disposable BL_HOME");

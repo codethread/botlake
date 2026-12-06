@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "bun test"
+    "test": "bun test",
+    "test:contract": "cd test/contract && bun test"
   },
   "dependencies": {
     "effect": "4.2.0",

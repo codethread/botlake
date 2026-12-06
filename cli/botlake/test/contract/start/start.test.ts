@@ -5,7 +5,7 @@ import { createConnection } from "node:net";
 import { join } from "node:path";
 
 const tmp = "/tmp/claude";
-const fixture = join(import.meta.dir, "fixtures/start-probe.ts");
+const fixture = join(import.meta.dir, "probe.ts");
 
 async function probe(
   mode: string,
@@ -242,7 +242,7 @@ test.each(["1", "0", ""])(
     const home = await mkdtemp(join(tmp, "start-"));
     try {
       const child = Bun.spawn(
-        [process.execPath, join(import.meta.dir, "../src/entrypoints/main.ts"), "start"],
+        [process.execPath, join(import.meta.dir, "../../../src/entrypoints/main.ts"), "start"],
         {
           env: { TMPDIR: tmp, BL_HOME: home, BUN_FEATURE_FLAG_NO_ORPHANS: value },
           stdout: "pipe",

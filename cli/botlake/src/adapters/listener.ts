@@ -10,15 +10,13 @@ import {
   type Reply,
 } from "../ports/listener.ts";
 
-const requestDeadlineMs = 10_000;
-
 interface Connection {
   disconnect(cause?: unknown): void;
   buffered(): number;
   closed: Promise<void>;
 }
 
-function accept(socket: Socket, run: HandleRequest): Connection {
+function accept(socket: Socket, run: HandleRequest, requestDeadlineMs: number): Connection {
   const closed = Promise.withResolvers<void>();
   const eof = new AbortController();
   const disconnected = new AbortController();
@@ -108,12 +106,20 @@ function accept(socket: Socket, run: HandleRequest): Connection {
   };
 }
 
-/** Bind synchronously inside the umask window. In particular, never await with the mask set. */
-export const listenUnix: Listen = async (path, handle, onFailure) => {
+/**
+ * Bind synchronously inside the umask window. In particular, never await with the mask set. A
+ * connection must deliver its request line within `requestDeadlineMs` of being accepted.
+ */
+export async function listenUnix(
+  path: Parameters<Listen>[0],
+  handle: Parameters<Listen>[1],
+  onFailure: Parameters<Listen>[2],
+  requestDeadlineMs = 10_000,
+): ReturnType<Listen> {
   const connections = new Set<Connection>();
   const handlers = requestHandlers(handle, onFailure);
   const server = createServer({ allowHalfOpen: true }, (socket) => {
-    const connection = accept(socket, handlers.run);
+    const connection = accept(socket, handlers.run, requestDeadlineMs);
     connections.add(connection);
     socket.once("close", () => {
       connections.delete(connection);
@@ -149,4 +155,4 @@ export const listenUnix: Listen = async (path, handle, onFailure) => {
       await Promise.all(finished);
     },
   };
-};
+}
