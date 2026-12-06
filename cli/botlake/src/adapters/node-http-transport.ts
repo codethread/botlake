@@ -9,9 +9,19 @@ import { LakeRequestFailed, type LakeTransport } from "../ports/lake-transport.t
 /** Go reads this much of a rejected reply into its error. */
 const rejectedReplyLimit = 4 * 1024 * 1024 + 1;
 /** Unicode White_Space, which Go's bytes.TrimSpace removes. JavaScript's trim differs. */
-const goSpace =
-  "[\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
-const goTrim = new RegExp(`^${goSpace}+|${goSpace}+$`, "gu");
+const goSpace = /[\t\n\v\f\r \u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]/u;
+
+/**
+ * Go's `bytes.TrimSpace`, in one pass from each end. A pattern anchored at the end rescans every
+ * interior run of spaces, which on a 4 MiB reply would hold the supervisor's only thread for hours.
+ */
+function goTrimSpace(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && goSpace.test(text.charAt(start))) start++;
+  while (end > start && goSpace.test(text.charAt(end - 1))) end--;
+  return text.slice(start, end);
+}
 
 /**
  * `node:http` with `socketPath` and no agent. Bun's `fetch` queues requests beyond a process-wide
@@ -81,7 +91,7 @@ export const nodeHttpTransport: LakeTransport = {
         );
         rejectedBytes = 0;
         return yield* new LakeRequestFailed({
-          message: `lake rejected invocation: ${raw.replaceAll(goTrim, "")}`,
+          message: `lake rejected invocation: ${goTrimSpace(raw)}`,
           status: reply.statusCode ?? 0,
         });
       }
