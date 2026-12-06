@@ -1,4 +1,4 @@
-/** The relay translator against each row of the socket spike's frame-ordering table. */
+/** The relay translator against each frame-ordering case a lake can produce. */
 import { describe, expect, test } from "bun:test";
 
 import {

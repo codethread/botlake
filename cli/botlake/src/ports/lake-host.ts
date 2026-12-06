@@ -1,4 +1,3 @@
-import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 
@@ -49,5 +48,3 @@ export interface LakeHostPort {
    */
   readonly start: (workspace: string, env: Env) => Effect.Effect<HostedMember, Error, Scope.Scope>;
 }
-
-export class LakeHost extends Context.Service<LakeHost, LakeHostPort>()("botlake/LakeHost") {}

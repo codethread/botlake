@@ -1,4 +1,3 @@
-import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 
 import type { ActiveProcess } from "../domain/custody-status.ts";
@@ -47,5 +46,3 @@ export interface CustodyPort {
    */
   readonly open: (workspace: string) => Effect.Effect<CustodyHandle, Error>;
 }
-
-export class Custody extends Context.Service<Custody, CustodyPort>()("botlake/Custody") {}

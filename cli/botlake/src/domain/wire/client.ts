@@ -93,50 +93,8 @@ export function decodeEnvChange(
   return decodePayload(payload, { name: "string", value: "optionalString" });
 }
 
-export interface ProcessLaunch {
-  readonly owner: string;
-  readonly key: string;
-  /** The launch specification object's bytes; undefined when absent or null. */
-  readonly launchSpec: Uint8Array | undefined;
-}
-
-/** `process.launch`. */
-export function decodeProcessLaunch(
-  payload: Uint8Array | undefined,
-): Result.Result<ProcessLaunch, DecodeError> {
-  return Result.map(
-    decodePayload(payload, { owner: "string", key: "string", launch_spec: "object" }),
-    (p) => ({
-      owner: p.owner,
-      key: p.key,
-      launchSpec: p.launch_spec,
-    }),
-  );
-}
-
-/** `process.get`. */
-export function decodeProcessHandle(
-  payload: Uint8Array | undefined,
-): Result.Result<{ readonly handle: string }, DecodeError> {
-  return decodePayload(payload, { handle: "string" });
-}
-
-/** `process.list-owned`. */
-export function decodeProcessOwner(
-  payload: Uint8Array | undefined,
-): Result.Result<{ readonly owner: string }, DecodeError> {
-  return decodePayload(payload, { owner: "string" });
-}
-
-/** `process.cancel` and `process.acknowledge`. */
-export function decodeProcessOwned(
-  payload: Uint8Array | undefined,
-): Result.Result<{ readonly owner: string; readonly handle: string }, DecodeError> {
-  return decodePayload(payload, { owner: "string", handle: "string" });
-}
-
 function decodePayload<
-  const S extends Readonly<Record<string, "string" | "optionalString" | "stringMap" | "object">>,
+  const S extends Readonly<Record<string, "string" | "optionalString" | "stringMap">>,
 >(payload: Uint8Array | undefined, schema: S) {
   return decodeObject(payload ?? new Uint8Array(), schema);
 }

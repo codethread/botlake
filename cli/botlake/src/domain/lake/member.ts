@@ -16,11 +16,11 @@ import { type LakeReply, lakeWireVersion } from "../wire/lake.ts";
 import { isWorkspaceName } from "./workspace.ts";
 
 /** One budget covers both prepared and ready. */
-export const startupBudgetMs = 15_000;
+const startupBudgetMs = 15_000;
 /** Covers the wait for the runner's answer to a drain. */
-export const stopBudgetMs = 10_000;
+const stopBudgetMs = 10_000;
 /** The runner's budget for admitted work after a drain. */
-export const drainFinishMs = 5000;
+const drainFinishMs = 5000;
 
 /** Variables a lake starts with; null when the caller supplied none, as Go keeps a nil map. */
 export type Env = Readonly<Record<string, string>> | null;
@@ -577,7 +577,7 @@ export function admittance(snapshot: MemberSnapshot, generation: string): Admitt
 }
 
 /** `%w` of a Go `exec.ExitError`. */
-export function describeExit(status: ExitStatus): string {
+function describeExit(status: ExitStatus): string {
   if (status.code !== null) return `exit status ${status.code}`;
   const signal = status.signal ?? "unknown";
   return `signal: ${goSignalText(signal) ?? signal}`;

@@ -2,14 +2,7 @@ import { describe, expect, test } from "bun:test";
 
 import * as Result from "effect/Result";
 
-import {
-  decodeEnvChange,
-  decodeLakeOptions,
-  decodeProcessHandle,
-  decodeProcessLaunch,
-  decodeProcessOwned,
-  decodeRequest,
-} from "../../src/domain/wire/client.ts";
+import { decodeEnvChange, decodeLakeOptions, decodeRequest } from "../../src/domain/wire/client.ts";
 import { decodeInvokeFrame, decodeLakeReply } from "../../src/domain/wire/lake.ts";
 import { bytes, text } from "./support.ts";
 
@@ -78,9 +71,9 @@ describe("typed payloads", () => {
       name: "",
       value: undefined,
     });
-    expect(Result.getOrThrow(decodeProcessOwned(bytes('{"owner":null}')))).toEqual({
-      owner: "",
-      handle: "",
+    expect(Result.getOrThrow(decodeEnvChange(bytes('{"name":null}')))).toEqual({
+      name: "",
+      value: undefined,
     });
   });
 
@@ -118,27 +111,6 @@ describe("typed payloads", () => {
       name: "A",
       value: undefined,
     });
-  });
-
-  test("process payloads keep the launch specification as bytes", () => {
-    const spec = '{"argv":["sleep", "1"],"env":{"N":"9007199254740993"}}';
-    const launch = Result.getOrThrow(
-      decodeProcessLaunch(bytes(`{"owner":"o","key":"k","launch_spec":${spec}}`)),
-    );
-    expect([launch.owner, launch.key, text(launch.launchSpec ?? new Uint8Array())]).toEqual([
-      "o",
-      "k",
-      spec,
-    ]);
-    expect(
-      Result.getOrThrow(decodeProcessLaunch(bytes('{"launch_spec":null}'))).launchSpec,
-    ).toBeUndefined();
-    expect(failure(decodeProcessLaunch(bytes('{"launch_spec":[]}')))).toBe(
-      'json: field "launch_spec" must be an object',
-    );
-    expect(failure(decodeProcessHandle(bytes('{"handle":1}')))).toBe(
-      'json: field "handle" must be a string',
-    );
   });
 });
 
