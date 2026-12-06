@@ -568,5 +568,11 @@
       "close": "eof",
       "followupRequests": 1
     }
+  },
+  {
+    "case": "rejection-diagnostic",
+    "observation": {
+      "loggedRejection": false
+    }
   }
 ]

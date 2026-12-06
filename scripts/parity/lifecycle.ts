@@ -265,4 +265,9 @@ export async function capture(host: Host, trace: Trace): Promise<void> {
   await captureStops(host, trace);
   await captureShutdown(host, trace);
   await captureEdge(host, trace);
+  // The non-200-reply fixture sends this unique body. Read after shutdown, not in a race
+  // with the supervisor's asynchronous stderr writer.
+  await host.stopSupervisor();
+  const stderr = await Bun.file(join(host.dir, "supervisor-1.stderr")).text();
+  trace.add("rejection-diagnostic", { loggedRejection: stderr.includes("fixture rejected") });
 }

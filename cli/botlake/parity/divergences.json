@@ -47,6 +47,16 @@
     "member": ["error"]
   },
   {
+    "area": "Lake rejection diagnostics",
+    "case": "lifecycle/rejection-diagnostic",
+    "field": "/loggedRejection",
+    "reason": "Go returns the rejected invocation to the client without logging it; Bun also reports the rejection on supervisor stderr. This rule does not exempt any reply difference.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": false,
+    "bun": true
+  },
+  {
     "area": "Caller disconnect",
     "case": "lifecycle/disconnected-quiet-upstream",
     "field": "/abortedBeforeNextFrame",
