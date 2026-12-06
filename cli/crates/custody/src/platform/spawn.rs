@@ -1,3 +1,4 @@
+use crate::go;
 use std::collections::BTreeMap;
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, File, OpenOptions, Permissions};
@@ -107,6 +108,15 @@ pub fn spawn(spec: &SpawnSpec, fds: &[(BorrowedFd<'_>, RawFd)]) -> io::Result<li
             argv.as_ptr(),
             env.as_ptr(),
         )
+    })
+    .map_err(|e| {
+        // Go's os.StartProcess text, retained in custody launch failures.
+        let text = format!(
+            "fork/exec {}: {}",
+            program.to_string_lossy(),
+            go::error_text(&e)
+        );
+        io::Error::new(e.kind(), text)
     })?;
     Ok(pid)
 }
@@ -166,7 +176,8 @@ fn resolve(command: &OsStr, path: Option<&OsStr>) -> io::Result<CString> {
                 // even if a later absolute directory contains the command.
                 if !candidate.is_absolute() {
                     return Err(invalid(format!(
-                        "{candidate:?} resolves relative to the current directory"
+                        "exec: {}: cannot run executable found relative to current directory",
+                        go::quote(&command.to_string_lossy())
                     )));
                 }
                 return Ok(file);
@@ -175,7 +186,10 @@ fn resolve(command: &OsStr, path: Option<&OsStr>) -> io::Result<CString> {
     }
     Err(io::Error::new(
         io::ErrorKind::NotFound,
-        format!("{command:?}: executable not found in PATH"),
+        format!(
+            "exec: {}: executable not found in $PATH",
+            go::quote(&command.to_string_lossy())
+        ),
     ))
 }
 

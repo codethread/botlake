@@ -178,6 +178,39 @@
     "bun": false
   },
   {
+    "area": "Custody exit-observation failure",
+    "case": "custody/observer-failure-cancel",
+    "field": "/signalledWhileReaping",
+    "reason": "Claim the reap under the lock after an observer failure too, so no cancel can signal a group whose leader is being reaped.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": true,
+    "bun": false,
+    "reserved": true
+  },
+  {
+    "area": "Lost custody wait status",
+    "case": "custody/lost-wait-status",
+    "field": "/stop",
+    "reason": "A lost wait status fences the handle from further signals and reports the stop as uncertain.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": "graceful",
+    "bun": "uncertain",
+    "reserved": true
+  },
+  {
+    "area": "Panic in custody",
+    "case": "custody/ledger-panic",
+    "field": "/supervisorExited",
+    "reason": "A panic poisons that workspace's custody: launches are refused and the fault is queryable, while the supervisor and existing children keep running.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": true,
+    "bun": false,
+    "reserved": true
+  },
+  {
     "area": "Inspection",
     "case": "wire/inspect",
     "field": "/inspectSupported",

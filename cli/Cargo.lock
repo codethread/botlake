@@ -47,6 +47,7 @@ dependencies = [
  "futures-timer",
  "futures-util",
  "libc",
+ "serde",
  "serde_json",
  "tempfile",
 ]
