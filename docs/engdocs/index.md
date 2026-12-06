@@ -4,6 +4,7 @@
 
 - [Checkout setup, development lake and verification](development.md)
 - [CLI and Homebrew releases](cli-release.md)
+- [Compare the Go and Bun supervisors](supervisor-comparison.md)
 
 ## Runtime
 
@@ -21,7 +22,7 @@
 - [Work coordination review ledger](prd/work-coordination-reviews.md)
 - [Node model and liveness review](prd/reviews/node-models-deepseek.md)
 - [Node model and liveness final confirmation](prd/reviews/node-models-deepseek-final.md)
-- [Bun supervisor migration](prd/bun-daemon.md)
+- [Bun supervisor design](prd/bun-daemon.md)
 
 ## Inspiration and reference port
 

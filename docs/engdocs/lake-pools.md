@@ -24,7 +24,7 @@ Restarting one member reloads its trusted configuration but does not refresh the
 
 ## Per-member lifecycle
 
-The Go supervisor retains routing, generations, admission and process custody. For each admission it acquires the canonical database lease, passes the descriptor to the pool process and closes its own copy after successful spawn/transfer. The pool process is then the sole descriptor owner. Each member retains the standalone lifecycle state machine and has its own:
+The supervisor retains routing, generations, admission and process custody. Its lifecycle machine belongs to a member, and the `LakeHost` port that carries members is where a pool host would attach (see [seams](prd/bun-daemon.md#seams-kept-for-later)). For each admission it acquires the canonical database lease, passes the descriptor to the pool process and closes its own copy after successful spawn/transfer. The pool process is then the sole descriptor owner. Each member retains the standalone lifecycle state machine and has its own:
 
 - canonical database lease and generation;
 - prepare, activate, ready and drain transitions;

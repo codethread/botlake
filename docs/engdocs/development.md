@@ -4,7 +4,7 @@
 
 Requires mise. Trust the repository's `mise.toml` if prompted, then run `mise run` (or `mise run bootstrap`) from the checkout root. This prepares pinned Bun, Go and Rust toolchains, agent skills, the root Bun workspace, the [Bun supervisor package](../../cli/botlake/package.json) and the compiled Bun `botlake`, Rust `bl` and reference `botlake-go` executables in `out/`, without starting services or installing global commands. The explicit `mise run install` additionally installs the CLIs into `GOBIN` or `~/.local/bin`, preserving the dots host-bootstrap handoff. Use a temporary `GOBIN` to verify installation without replacing the host's commands.
 
-`bun run build:cli` rebuilds just the binaries, without syncing skills or installing packages. It builds `bl` and the embedded `botlake_node` addon in release mode with `cli/Cargo.lock`; Cargo keeps artifacts in `cli/target/` unless you configure a different target directory. All three report the same `cli_build_id` from `bl`. `cli/botlake` sits outside the root workspace with its own `bun.lock`, so install it with `bun install --frozen-lockfile` inside that directory. Run its unit tests with `bun run test:botlake`, and its adapter contracts against real sockets and processes with `bun run test:contract` inside `cli/botlake`. `bun test tests/blackbox/native-bridge.test.ts` compiles standalone release and panic-probe executables and runs them without Bun or the staged addon on the search path.
+`bun run build:cli` rebuilds just the binaries, without syncing skills or installing packages. It builds `bl` and the embedded `botlake_node` addon in release mode with `cli/Cargo.lock`; Cargo keeps artifacts in `cli/target/` unless you configure a different target directory. All three report the same `cli_build_id` from `bl`. `cli/botlake` sits outside the root workspace with its own `bun.lock`, so install it with `bun install --frozen-lockfile` inside that directory. Its [design](prd/bun-daemon.md) explains the layers, the Rust crates and the tests. To run it beside the Go reference, follow [Compare the Go and Bun supervisors](supervisor-comparison.md).
 
 The root workspace and `bun.lock` include the private [dogfood manifest](../../.botlake/package.json). Its `workspace:*` dependencies use Core and extensions directly from this checkout. Install from the repository root to refresh the shared lockfile.
 
@@ -39,7 +39,10 @@ bun run check
 bun run check:go
 bun run check:rust
 cargo test --manifest-path cli/Cargo.toml --workspace --locked
+bun run test:botlake # Supervisor unit tests
 bun run test
+bun run test:go-pairings
+BOTLAKE_SUPERVISOR=bun BOTLAKE_ADMIN=bun bun scripts/supervisor-parity.ts
 bun scripts/schema.ts workspace
 bun scripts/benchmark.ts 24
 bun scripts/cli-smoke.ts # Fresh lake + snapshot clone of a disposable seeded lake
@@ -51,16 +54,18 @@ bun scripts/work-agent-smoke.ts
 bun scripts/runtime-extension-smoke.ts # Typed composition, lifecycle and restart over disposable SQLite
 ```
 
-Blackbox fixtures build `botlake-go` with `-trimpath`, `bl` and the addon with `--locked` in Cargo's dev profile, and compile `botlake`, once per test run. `BOTLAKE_SUPERVISOR` selects the executable that runs `start`, and `BOTLAKE_ADMIN` selects the one that runs every other `botlake` command, including through `PATH`. Each is `bun` (default) or `go`. `bun run test:go-pairings` runs the three blackbox combinations that include Go. The fixtures pack and install packages outside the checkout, then exercise real Go, Rust and Bun processes against disposable databases. Run a single test file with `bun test tests/blackbox/NAME.test.ts`. Schema export also accepts `job`, `agents` or `flags`; each schema is owned by its package. See [Workflow verification](../../extensions/workflow/README.md#persistence), [runtime limits and native smoke verification](LIMITS.md) and [pool measurements](pool-benchmark.json).
+Blackbox fixtures build `botlake-go` with `-trimpath`, `bl` and the addon with `--locked` in Cargo's dev profile, and compile `botlake`, once per test run. `BOTLAKE_SUPERVISOR` selects the executable that runs `start`, and `BOTLAKE_ADMIN` selects the one that runs every other `botlake` command, including through `PATH`. Each is `bun` (default) or `go`. `bun run test:go-pairings` runs the three blackbox combinations that include Go. The parity tool replays transcripts captured from Go against the selected pairing and fails on any difference that [`divergences.json`](../../cli/botlake/parity/divergences.json) does not allow. The fixtures pack and install packages outside the checkout, then exercise real Go, Rust and Bun processes against disposable databases. Run a single test file with `bun test tests/blackbox/NAME.test.ts`. Schema export also accepts `job`, `agents` or `flags`; each schema is owned by its package. See [Workflow verification](../../extensions/workflow/README.md#persistence), [runtime limits and native smoke verification](LIMITS.md) and [pool measurements](pool-benchmark.json).
 
-For the Bun admin checkpoint (real Go supervisor):
+### Supervisor checks outside the suites
+
+No suite above runs these. Run them by name when you change the supervisor, its adapters or the Rust crates, and before a release. Run the heavy ones under the CPU lock.
 
 ```sh
-mkdir -p /tmp/claude
-export TMPDIR=/tmp/claude BOTLAKE_SUPERVISOR=go BOTLAKE_ADMIN=bun
-qlock exec --lock /tmp/agent-cpu.lock -w 180 -- bun scripts/supervisor-parity.ts cli
-qlock exec --lock /tmp/agent-cpu.lock -w 180 -- bun run test
-qlock exec --lock /tmp/agent-cpu.lock -w 180 -- bun scripts/admin-benchmark.ts > /tmp/claude/admin-benchmark.json
+(cd cli/botlake && bun run test:contract) # Listener, transport and start against real sockets and processes
+bash cli/botlake/test/standalone-lake-host-contract.sh # Lake host with real runners: handshake, lease, bounded exit, crash logs, child descriptors and mask
+bun cli/botlake/test/contract/custody/run.ts # Custody bridge, from source and embedded
+bun cli/crates/custody/proof/run.ts # Custody wait ownership under Bun child churn
+(cd cli/botlake && BOTLAKE_QUIET_CONTRACT=1 bun test test/contract/transport/quiet.test.ts) # 310 s quiet stream
 ```
 
-Bun admin replays every CLI case, including `bin` and `lake eval` execution, against the same Go evidence as Go admin.
+On Linux, run the custody contracts and the wait proof in a non-root container with a reaping init. The saturation probe that chose the lake transport, `cli/botlake/test/contract/transport/saturation-probe.ts`, documents its arguments in its header. `bun scripts/supervisor-soak.ts SUPERVISOR ADMIN SECONDS REPORT.json` soaks built executables; its header gives the durations and the pass conditions.

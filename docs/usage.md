@@ -99,6 +99,8 @@ After editing `lake.ts`, configured modules or lake environment, use `botlake la
 
 If the replacement fails to start, the lake stays stopped. Restore the definition and dependency installation, then run `botlake lake start --workspace /absolute/workspace`.
 
+The Bun supervisor, built from source until its first release, also helps diagnose this: `botlake inspect` shows each lake's lifecycle state, last exit and recent transitions, and logs from the three most recent unintentional lake exits are kept in `BL_HOME/lake-crashes/`.
+
 ## Environment
 
 - `BL_WORKSPACE` selects the default lake independently of cwd; `--workspace` overrides it. Use an absolute workspace directory when sharing the environment with native session adapters, which require a path. Managed agents receive their owning lake's absolute path automatically.

@@ -11,11 +11,13 @@ The compiled Bun `botlake` and Rust `bl` binaries share the version in [`cli/int
    bun run check:go
    bun run check:rust
    cargo test --manifest-path cli/Cargo.toml --workspace --locked
+   bun run test:botlake
    bun run test
    bun run test:go-pairings
+   BOTLAKE_SUPERVISOR=bun BOTLAKE_ADMIN=bun bun scripts/supervisor-parity.ts
    ```
 
-   Blackbox tests use packed dependencies and disposable SQLite databases. Before tagging, extract `git archive HEAD` into a clean directory outside any checkout. With the pinned native toolchains on `PATH`, build from that archive **without** installing the root workspace:
+   Also run the [supervisor checks outside the suites](development.md#supervisor-checks-outside-the-suites) and a candidate soak with `scripts/supervisor-soak.ts`. Blackbox tests use packed dependencies and disposable SQLite databases. Before tagging, extract `git archive HEAD` into a clean directory outside any checkout. With the pinned native toolchains on `PATH`, build from that archive **without** installing the root workspace:
 
    ```sh
    (cd cli/botlake && bun install --frozen-lockfile --ignore-scripts)
