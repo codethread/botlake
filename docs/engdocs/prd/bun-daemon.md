@@ -257,7 +257,7 @@ Each is recorded in a machine-readable list that the parity tool uses as its all
 | Result inside a stream | Written after the opener | Response ended without a terminal | One terminal per response |
 | Exit observed during startup | A buffered ready may still publish, then recovery starts | The start fails; the generation is never published | Never publish an exited process |
 | Invalid stop reply, or a reply read error during a stop | Returns without waiting for the runner | Kills and reaps, then reports | A runner left behind keeps the lease |
-| Unexpected reply while ready | Reported by the next stop | Logged on arrival | The next stop is unrelated |
+| Unexpected reply while ready | Reported by the next stop | Logged on arrival. An unsolicited `stopped` or `failed` also starts the bounded exit: the runner is killed, reaped and replaced as an unintentional exit | The next stop is unrelated, and a runner that says it stopped is no longer serving |
 | Start during shutdown | Waits for shutdown, then starts a lake the exiting supervisor abandons | Refused with `supervisor is stopping` | Nothing may start once teardown begins |
 | Exited member routing | Routable until recovery holds the lifecycle lock | Withdrawn when the exit is observed | Requests do not meet a dead socket |
 | Second termination signal | Ignored until shutdown finishes | Logs member state and exits 1 at once | An operator can always stop a stuck shutdown |
@@ -289,6 +289,8 @@ Go remains buildable and selectable in this change. Removing it, moving `VERSION
 | Contract | Each adapter against real sockets and processes: descriptors, dispositions and mask seen by a custody child and a lake child, wait ownership under churn, a 310 s quiet stream, transport saturation | Yes, small in number. |
 | Blackbox | The existing suite across the pairings above | Yes. |
 | Soak | Continuous events and a quiet wait, a custody process whose handle and output survive other lakes restarting, a failed recovery, a responsive sibling | Run for at least 24 hours on the candidate. |
+
+An early 24-hour run starts as soon as the soak script exists, as a warning. The run that counts is the candidate's: it starts from the clean-archive build, after the refactor.
 
 The soak passes on conditions agreed before it starts: no lost event or handle, no unsolicited disconnect, and no continued growth in memory, descriptors, threads, native records or queue depth after warm-up. Terminal records kept until acknowledgement are not leaks.
 
@@ -333,12 +335,13 @@ Assembly:
 Verification and delivery:
 
 16. Full parity pass across the pairings.
-17. Performance and resource measurements; start the soak.
-18. Package, and make Bun the default build.
-19. Refactor, then align the docs.
-20. Build and verify from a clean archive.
-21. High-level review, then open the pull request.
-22. Walk through the change and compare both supervisors by hand, once the soak has passed.
-23. After that decision: remove Go and release.
+17. Performance and resource measurements.
+18. Write the soak, pass a short one and start an early 24-hour run.
+19. Package, and make Bun the default build.
+20. Refactor, then align the docs.
+21. Build and verify from a clean archive; start the candidate soak from that build.
+22. High-level review, then open the pull request.
+23. Walk through the change and compare both supervisors by hand, once the candidate soak has passed.
+24. After that decision: remove Go and release.
 
 Changes integrate one at a time onto the feature branch, each rebased and retested on the integrated tip.
