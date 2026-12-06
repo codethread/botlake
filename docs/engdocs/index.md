@@ -21,6 +21,7 @@
 - [Work coordination review ledger](prd/work-coordination-reviews.md)
 - [Node model and liveness review](prd/reviews/node-models-deepseek.md)
 - [Node model and liveness final confirmation](prd/reviews/node-models-deepseek-final.md)
+- [Bun supervisor migration](prd/bun-daemon.md)
 
 ## Inspiration and reference port
 

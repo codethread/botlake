@@ -1,0 +1,309 @@
+# Bun supervisor migration
+
+Replace the Go `botlake` executable with a Bun implementation built on Effect and XState, keeping the Rust `bl` client. This is a parity port: both wire protocols stay at version 1, so the Go and Bun supervisors can run side by side until a release retires Go.
+
+## Goals
+
+- `botlake start` and the admin commands run on Bun, with the same observable behaviour as Go except for the [recorded divergences](#intended-divergences).
+- Logic that `bl` and `botlake` both need has one definition, in a Rust crate.
+- Most behaviour is covered by fast unit tests over pure code and in-memory ports. Real processes are needed only for a small set of contract tests and the existing blackbox suite.
+- A supervisor that holds connections and processes for days fails loudly and can be inspected while running.
+
+Out of scope: lake pools, a custody broker that outlives the supervisor, and any change to `runner.ts` or the lake wire protocol. The first two have [seams](#seams-kept-for-later).
+
+## Evidence
+
+Four throwaway spikes on macOS arm64 with Bun 1.4.2 informed these decisions. No spike ran on Linux.
+
+| Finding | Decision it drives |
+| --- | --- |
+| Bun reaps a child before JavaScript sees the exit, so the Go guarantee that an unreaped group leader pins its PGID cannot be rebuilt in JavaScript. Children spawned natively stayed waitable. | Custody is native. |
+| `Bun.listen` closes the connection on a client half-close and lost a delayed reply. `node:net` with `allowHalfOpen` did not. | The listener uses `node:net`. |
+| `fetch` over a Unix socket held `events` and `await` open through 310 s of silence. Bun documents a global limit of 256 simultaneous fetches, with the rest queued silently. | The transport is chosen by a saturation probe; a slow regression test keeps proving quiet streams survive. |
+| Parsing and re-encoding a frame rounded `9007199254740993` and rewrote item bytes. | The relay forwards raw value spans. |
+| `bun:ffi` is documented as experimental. An N-API addon loaded from source and from a compiled executable on arm64 and x64. | The bridge is a narrow N-API addon. |
+| Compiled with bytecode, warm `botlake status` took about 8 ms against 6 ms for Go; from source with Effect imported eagerly it took about 64 ms. | Ship a compiled executable and keep admin commands off the supervisor's import graph. |
+| `process.execve` preserved PID, terminal and exit status. | `bin run` needs no native helper. |
+| Relay latency matched Go at concurrency 1, 8 and 32. Idle memory after load was 76 MiB against 22 MiB. | No Rust relay. Memory is measured again on the real implementation. |
+
+## Shape
+
+```text
+bl (Rust) ----+
+              +--> botlake.sock --> application (Effect) --> domain (pure)
+botlake admin +                         |
+(Bun, lazy)                             +--> ports --> Bun adapters --> bun runner.ts (one per lake)
+                                              |
+                                              +--> N-API addon --> Rust crates (context, custody)
+```
+
+| Layer | Contents | Rule |
+| --- | --- | --- |
+| Domain | Wire codecs for both protocols, the member lifecycle machine, the relay translator, the member registry | No I/O, timers or imports from adapters. |
+| Ports | `Listener`, `LakeHost`, `LakeTransport`, `Lease`, `Custody`, `Jobs`, `SupervisorEnv` | Each states who owns and who releases its resources. |
+| Application | Operation dispatch, the lifecycle lock, crash recovery, shutdown, inspection | Effect is the only runtime: scopes, deadlines, cancellation and logging. |
+| Adapters | `node:net` listener, `fetch` relay, lake child spawn, addon bindings | Runtime APIs do not leak past this layer. |
+| Entrypoints | `start`, admin commands | Admin commands import the supervisor only for `start`. |
+
+The supervisor never imports `@botlake/core`. Each lake installs its own Core, so the supervisor carries its own definition of lake wire version 1.
+
+### Source layout
+
+```text
+cli/
+  Cargo.toml            workspace
+  bl/                   existing client
+  crates/context/       Git and workspace discovery, used by bl and the addon
+  crates/custody/       process custody, pure Rust: platform layer, then ledger
+  crates/node/          N-API binding: context, custody, owned jobs, flock
+  botlake/              Bun package with its own lockfile
+    src/{domain,ports,application,adapters,entrypoints}/
+  cmd/, internal/       Go reference, removed after the release decision
+```
+
+`cli/botlake` stays outside the root workspace globs so a release build needs neither the root install nor npm resolution for extensions.
+
+## Decisions
+
+### Lake lifecycle
+
+One pure XState machine per member models spawning, awaiting prepared, activating, awaiting ready, ready, draining for stop or restart, stopped, failed and recovering. Tests use `initialTransition` and `transition`; no actor runs in production. The machine alone chooses the next command. A single Effect interpreter executes commands and feeds results back, so the handshake order is written once and deadlines have one owner.
+
+A transition, the registry change it implies and the registration of an in-flight invocation happen without yielding. Asynchronous results carry the member's generation and are dropped if it has moved on.
+
+Go behaviour that the port keeps:
+
+- One 15 s budget covers prepared and ready. A stop gets 10 s for the stopped reply.
+- Admission closes before the drain message is written. An admitted unary call may still finish inside the runner's 5 s budget.
+- Only a `ready` member is visible to `status`, `lake list`, `lake status`, name resolution and the name-collision check. Every other state appears only in `inspect`.
+- A name collision is detected between prepared and activate.
+- An unintentional exit removes the member and starts one replacement with the environment captured at start. A replacement that fails is not retried. An interrupted invocation is never replayed.
+- `restart-host` stops every lake before restoring any, and `host-status` and the placeholder host fields in `status` keep their shapes.
+
+The request router and the member registry are a dispatch table and a keyed collection. They are not state machines.
+
+### Relay
+
+The transport is a port. Candidates are `fetch` with the lake's Unix socket and `node:http` with `socketPath`. A saturation probe on the compiled artifact decides: hold more quiet streams than the runtime's limit, then invoke another lake. The chosen transport must give bounded progress or an explicit refusal before delivery. It must never queue silently, and it gets no idle timeout. Whatever the choice, the supervisor counts open upstream exchanges, refuses loudly at its own limit and reports the count in `inspect`.
+
+Requests use no keep-alive, no timeout, no redirects and an abort signal owned by the invocation's scope from before the response headers.
+
+A bounded byte framer splits NDJSON at 16 MiB per frame. A small scanner locates the top-level members of each frame, validates the envelope strictly, reads the short members and forwards `value` and `error` as the original bytes. It pulls a bounded amount per connection, so a stalled reader cannot grow a queue.
+
+The same scanner builds the outgoing payload. It reads the caller's `workspace` override, removes every occurrence of `workspace`, `request_id`, `generation` and `invocation_id`, including escaped spellings, and writes each once.
+
+The translator is a pure function from lake frames and drain state to client frames. It preserves:
+
+- at most one terminal frame, and the opener before it;
+- `not-admitted` for a request refused at the door and `uncertain` for one interrupted after admission;
+- no fabricated terminal when the lake disappears without a drain.
+
+### Listener
+
+`node:net` with `allowHalfOpen`. Each connection gets an absolute 10 s deadline and a 4 MiB cap for its request line, then no deadline. Writes honour backpressure. The supervisor tracks accepted connections and ends stragglers explicitly at shutdown, because closing the listener leaves them open.
+
+A read end-of-file counts as a caller disconnect for `invoke` and `lake-install-start` only, as in Go. A write error is a disconnect for every operation. A disconnect abandons the reply, never a custody reservation or its cleanup.
+
+The socket is bound under a `0177` umask, restored before the ready line, so there is no window where the socket is world-accessible.
+
+No stream has an idle timeout. A lake restart ends the streams that lake was serving with a typed terminal; connections to other lakes and custody are untouched.
+
+### Lake host
+
+`LakeHost` starts a member and hands back its control channel, reply channel and exit. The standalone adapter spawns `bun runner.ts` with the control pipe on stdin, replies on descriptor 3 and the locked database lease on descriptor 4, resolving `bun` through the supervisor's current `PATH`.
+
+Two changes from Go:
+
+- After `stopped`, end-of-file or `failed`, Go waits for the process to exit with no bound. A runner that hangs there pins the lease and blocks all later lifecycle work. The port bounds that wait, then kills and reaps, and logs the phase, generation and lease outcome. No replacement is published on an assumed exit.
+- Go deletes a lake's run directory, and with it `runtime.log`, when the process exits. The port keeps the last few logs of lakes that exited unintentionally and logs every such exit with generation, status and uptime.
+
+`lake start --install` runs the install under a per-workspace lock outside the global lifecycle lock, then rechecks membership. In Go a two-minute install blocks crash recovery of every other lake.
+
+### Custody
+
+The whole custody service is ported from Go to a Rust crate: reservations, records, tombstones, launch, the cancel and reap fence, TERM then KILL escalation, and group scanning. Go holds all of that under one mutex, and splitting it across a language boundary would mean inventing a protocol between the halves.
+
+The crate has two layers. The platform layer owns spawn, observation, signals, group scans and reaping. The ledger sits on a platform trait, so it is tested against a fake and against traces captured from Go.
+
+- The crate spawns with `posix_spawn` and `POSIX_SPAWN_SETPGROUP`, and observes exit without reaping. If the leader exits before any cancel, its exit is claimed and reaped at once and a later cancel waits for that fact instead of signalling; if cancel wins, the unreaped leader anchors the PGID until the last group signal and scan. A PGID is never scanned or signalled after its anchor is released.
+- Children start clean: default signal dispositions, an empty signal mask and no inherited descriptors beyond those intended. Bun ignores `SIGPIPE`, and a raw `posix_spawn` would pass that on. A leaked lease descriptor in a long-lived child would block that lake from restarting. Every descriptor the addon opens is close-on-exec.
+- Its API is message-shaped and takes the `process.*` payload bytes as they arrive. Rust decodes them strictly and returns the result. TypeScript relays and holds no process state or second schema.
+- No call blocks the JavaScript thread, and no thread or task slot is held per live child. One native observer serves all children. Cancel and shutdown complete asynchronously.
+- Panics are contained at entrypoints and in native threads, and the addon is always built with unwinding. A poisoned ledger faults that workspace's custody: launches are refused loudly and `status` and `inspect` say so.
+- The supervisor passes its environment explicitly on each launch, because `env add` and `env remove` change JavaScript's view and may not change the C environment. A bare command name resolves against that environment's `PATH`, as in Go.
+- Exit facts keep Go's shape, including signal names, from per-platform tables.
+- Launch idempotence compares specifications structurally and keys reservations by the owner and key pair. Go's comparison conflates a missing variable with an empty one.
+
+Wait ownership is a precondition, not something to detect afterwards. Nothing else in the process may reap custody's children. A contract test proves that under Bun child churn on each supported platform. If it fails on a platform, custody is not shipped there in-process. At runtime a lost wait status fences that handle from further signals and reports the stop as uncertain; it cannot make an earlier signal safe.
+
+Custody still lasts for the supervisor's lifetime and survives lake restarts.
+
+### Owned jobs
+
+`lake eval` and the install step of `lake start --install` each run one child in its own process group in the caller's session, with redirected descriptors and a group kill on deadline, interrupt or disconnect. They use a small native helper built on the custody platform layer, so the kill has the same anchor as custody. They take no reservation.
+
+### Bridge
+
+An N-API addon built with napi-rs. Calls are coarse: resolve a workspace, take a lock, send a custody request, run an owned job. Nothing crosses the bridge per frame.
+
+| Shared in Rust | Stays in TypeScript |
+| --- | --- |
+| Git and workspace discovery | Wire codecs and framing |
+| Process custody and owned jobs | Lake lifecycle and relay |
+| `flock` for the single-instance lock and the database lease | Result and error rendering for admin commands |
+
+Admin commands load the addon only when they need it: for Git discovery when no workspace is given, and for `lake eval`. If measurement shows that loading it costs more than 5 ms warm, or it cannot be made reliable from a clean install, discovery is ported to TypeScript instead and both implementations run one shared corpus of cases.
+
+If the addon fails to load, the command says which file it tried and why, and exits non-zero.
+
+### Admin commands
+
+One `botlake` executable. Help text, flag handling, exit codes and output match Go. Results are rendered from the original bytes, so large numbers survive. `bin run` replaces the process with `process.execve`. `lake eval` keeps the result on descriptor 3 and the overall deadline. The client keeps Go's one second connect limit and thirty second deadline, extended for an install.
+
+### Failure and inspection
+
+Any supervisor exit is expensive. Lake membership is in memory, so a restarted supervisor comes back empty, and an orderly shutdown terminates every custody tree. Failures are therefore contained in the smallest scope that is still safe.
+
+| Scope | Examples | Response |
+| --- | --- | --- |
+| One request | Malformed frame, relay protocol violation, write error | The caller gets an error frame or end-of-file as Go would give. The cause is logged. |
+| One lake | Bad handshake, failed restart, runner crash | That member fails and follows the recovery policy. Other members continue. |
+| One custody handle | Lost wait status, failed signal | That handle is fenced and reported as uncertain. |
+| One workspace's custody | Poisoned ledger | Launches there are refused loudly. Existing children are left alone. |
+| Supervisor | Lost the instance lock, listener dead, registry corrupt | Log every live custody handle with owner, key, PID, PGID and output paths, then exit non-zero without terminating custody trees. A Go panic leaves them alive in the same way. |
+
+Orderly teardown of custody happens only on `stop` and on the first termination signal. Shutdown has one idempotent owner: acknowledge, refuse new starts and recovery, drain lakes in parallel while `process.*` stays available, then stop custody, end accepted sockets, unlink the socket and release the lock last. A second signal logs the current state and exits at once.
+
+Expected failures are typed errors. Essential fibers are joined or observed, since a forked fiber that fails does not fail its parent.
+
+Logs are JSON lines on stderr, never on the stream that carries the ready line. Every lifecycle transition, relay anomaly and custody anomaly carries the member, generation, request ID and invocation ID that apply.
+
+A new read-only operation, `inspect`, with a matching `botlake inspect` command, reports for the running supervisor:
+
+- runtime and its version, CLI version, addon path and uptime;
+- each member's state, generation, PID, recovery count, last exit and a bounded list of recent transitions;
+- in-flight invocations from admission to terminal: age, phase, and whether each is streaming, quiet or blocked on a slow reader;
+- open connections, upstream exchanges against the limit, buffered bytes, active custody processes and custody faults, memory.
+
+It reads a snapshot without taking the lifecycle lock, and holds no environment values, launch specifications or output.
+
+`status` keeps its Go shape.
+
+### Shipping
+
+`bun build --compile --bytecode --no-compile-autoload-dotenv --no-compile-autoload-bunfig` produces one `botlake` file with the addon embedded. Compiled executables otherwise load `.env` and `bunfig.toml` from the working directory by default, which would leak a workspace's settings into every lake and managed process. The blackbox fixture uses the same kind of artifact so tests exercise what ships.
+
+The artifact is checked from a clean install under a service-like `PATH`, home and working directory, with no checkout and no global Core. Each architecture is built natively or re-signed.
+
+The CLI version stays in `cli/internal/app/VERSION` while Go exists. One build ID is injected into both executables.
+
+`Formula/botlake.rb` is the live tap and describes a tagged archive, so this change does not touch it. The new recipe is written into the release procedure for the release that retires Go.
+
+## Seams kept for later
+
+| Later work | Seam |
+| --- | --- |
+| Lake pools | The lifecycle machine belongs to a member. `LakeHost` is the port that carries members, and the standalone adapter carries one. The database lease is already a per-member descriptor handed to the host. |
+| Custody that outlives the supervisor | The custody crate has no dependency on N-API and speaks in messages, so a separate process could host it. |
+| Restoring lakes after a supervisor restart | Membership changes pass through one registry module, which is where persistence would attach. |
+| Backoff for a lake that keeps crashing | Recovery count and last exit are already tracked per member. |
+
+## Intended divergences
+
+Each is recorded in a machine-readable list that the parity tool uses as its allowlist. The list names specific fields and cases, never whole responses.
+
+| Area | Go | Bun | Why |
+| --- | --- | --- | --- |
+| Invocation payload | Decoded and re-encoded, rounding integers beyond 2^53 | Forwarded as received with the injected keys replaced | Faithful to the caller |
+| Result and error envelopes | Compacted and HTML-escaped | Forwarded as received | Same JSON value, fewer rewrites |
+| Caller disconnect | A quiet upstream is not aborted until its next frame | Aborted promptly | Frees lake work nobody is waiting for |
+| Exit after `stopped` | Unbounded wait | Bounded, then kill and reap | A hung runner cannot pin the lease |
+| Crashed lake logs | Deleted on exit | Last few kept; every unintentional exit logged | Diagnosis |
+| Install locking | Holds the global lifecycle lock | Per-workspace lock | Other lakes can recover meanwhile |
+| Redirects from a lake | Followed | Not followed | A lake never redirects |
+| Supervisor-fatal exit | Panic, exit 2 | Orphan report, non-zero exit | Diagnosis |
+| Launch idempotence | Missing and empty variables compare equal | Structural comparison | Correctness |
+| Inspection | None | `inspect` operation and command | Diagnosis |
+| Decoder messages | Go's JSON error prose | Schema errors with the same frame shape and code | No consumer depends on the prose |
+| Legacy host | Dead code remains | Not ported | Unreachable since the standalone cutover |
+
+## Parity
+
+The fixture selects the supervisor and the admin client independently, at every call site that starts a supervisor or runs an admin command. Because the wire is unchanged, each pairing is a test:
+
+| Supervisor | Admin | Proves          |
+| ---------- | ----- | --------------- |
+| Go         | Go    | Baseline        |
+| Bun        | Go    | Supervisor port |
+| Go         | Bun   | Admin port      |
+| Bun        | Bun   | What ships      |
+
+A transcript tool replays scripted wire and CLI sessions against both supervisors and reports differences outside the allowlist. It sends and compares raw bytes, and compares forwarded values as JSON tokens without rounding numbers. Normalizing PIDs, paths and identifiers keeps their equalities and inequalities across records, and keeps line order, omitted versus null, stdout versus stderr, and terminal frame versus end-of-file. A supervisor killed by the fixture's watchdog is a failure, not a clean stop.
+
+Go has no unit tests, so traces captured from the Go binary are the oracle: wire vectors for the codecs, lifecycle frames for the translator, and custody traces for the Rust ledger. They live in tracked fixture directories.
+
+The same database cannot be live under two supervisors. Side-by-side runs use separate homes and separate database copies.
+
+Go remains buildable and selectable in this change. Removing it, moving `VERSION` and changing the Homebrew formula follow the release decision.
+
+## Tests
+
+| Kind | Scope | Kept |
+| --- | --- | --- |
+| Unit | Domain and application over in-memory ports with a test clock; Rust crates | Yes. This departs from the usual cycle of deleting unit tests, because parity for a long-lived supervisor needs a fast regression check. |
+| Contract | Each adapter against real sockets and processes: descriptors, dispositions and mask seen by a custody child and a lake child, wait ownership under churn, a 310 s quiet stream, transport saturation | Yes, small in number. |
+| Blackbox | The existing suite across the pairings above | Yes. |
+| Soak | Continuous events and a quiet wait, a custody process whose handle and output survive other lakes restarting, a failed recovery, a responsive sibling | Run for at least 24 hours on the candidate. |
+
+The soak passes on conditions agreed before it starts: no lost event or handle, no unsolicited disconnect, and no continued growth in memory, descriptors, threads, native records or queue depth after warm-up. Terminal records kept until acknowledgement are not leaks.
+
+## Risks
+
+| Risk | Handling |
+| --- | --- |
+| No Linux evidence | The custody platform contracts and the addon load run on Linux arm64 in a container early, with a reaping init and a non-root user. Linux x64 is unverified here; the change description says so and Linux does not ship until it is. |
+| Another reaper in the process takes a custody wait status | A precondition proved per platform before custody is built on it. |
+| The runtime's connection limit starves another lake | Saturation probe before the transport is chosen; the supervisor's own counted limit. |
+| Embedded addon is extracted to the temporary directory at load | Verified under a service-like environment; failure names the path. |
+| Memory higher than Go, or growth under slow readers | Bounded reads per connection; measured on the real supervisor and in the soak. |
+| Effect 4 platform modules are marked unstable | Pinned and confined to adapters. |
+| A lake that crashes after every start loops forever | Kept as in Go, one replacement per exit. Every exit is logged and counted in `inspect`. |
+
+## Sequence
+
+Foundations:
+
+1. Scaffold the package, logging, the build and the fixture switch.
+2. Create the Rust workspace, the context crate and the addon; prove the compiled artifact loads it, on macOS and in a Linux container.
+3. Build the parity tool and capture the Go baseline.
+
+Native custody and the pure domain proceed in parallel:
+
+4. Custody platform layer, with its contracts on macOS and Linux and the wait-ownership proof.
+5. Custody ledger against the Go traces.
+6. Addon binding for custody and owned jobs.
+7. Wire codecs, framer and scanner.
+8. Member machine, relay translator and registry.
+9. Listener adapter.
+10. Lake host adapter.
+11. Lake transport, chosen by the saturation probe.
+
+Assembly:
+
+12. Supervisor application and `start`, passing the blackbox cases that need no custody.
+13. Custody integration, passing the rest.
+14. Checkpoint review.
+15. Admin commands, then `bin` and `eval`. These start as soon as the codecs exist and run against the Go supervisor.
+
+Verification and delivery:
+
+16. Full parity pass across the pairings.
+17. Performance and resource measurements; start the soak.
+18. Package, and make Bun the default build.
+19. Refactor, then align the docs.
+20. Build and verify from a clean archive.
+21. High-level review, then open the pull request.
+22. Walk through the change and compare both supervisors by hand, once the soak has passed.
+23. After that decision: remove Go and release.
+
+Changes integrate one at a time onto the feature branch, each rebased and retested on the integrated tip.
