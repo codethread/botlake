@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { Runtime, type Context } from "@botlake/core";
 import { z } from "zod";
 
+import { deferBinEvalExecution } from "./fixtures/executables.ts";
 import { install, requestLine, system } from "./fixtures/system.ts";
 
 const extensionSchema = z.compile(
@@ -140,10 +141,11 @@ export default {name:"outside",activate(ctx){ctx.register(op);ctx.register(defin
     expect(await host.cli(["--workspace", "beta", "peer-echo", "--help"], false)).toContain(
       "Unknown op: peer-echo",
     );
-    expect(await host.botlake(["bin", "list", "--workspace", "alpha"])).toEqual({
-      operation: "bins list",
-      bins: [{ name: "say", description: "External executable" }],
-    });
+    if (!deferBinEvalExecution())
+      expect(await host.botlake(["bin", "list", "--workspace", "alpha"])).toEqual({
+        operation: "bins list",
+        bins: [{ name: "say", description: "External executable" }],
+      });
     const unicode = "世界🙂—".repeat(50000);
     const relayed = z.compile(z.object({ ok: z.literal(true), result: z.string() })).parse(
       JSON.parse(

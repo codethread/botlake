@@ -7,6 +7,11 @@ import { buildCli } from "../../../scripts/build-cli.ts";
 
 type Implementation = "go" | "bun";
 
+export interface Pairing {
+  supervisor: Implementation;
+  admin: Implementation;
+}
+
 export interface Executables {
   /** Runs `start`; chosen by BOTLAKE_SUPERVISOR. */
   supervisor: string;
@@ -15,14 +20,24 @@ export interface Executables {
   bl: string;
 }
 
+export function selectedPairing(): Pairing {
+  return {
+    supervisor: implementation("BOTLAKE_SUPERVISOR"),
+    admin: implementation("BOTLAKE_ADMIN"),
+  };
+}
+
+/** The Bun admin checkpoint checks help but defers bin and eval execution to 648. */
+export function deferBinEvalExecution(): boolean {
+  return selectedPairing().admin === "bun";
+}
+
 /** The CLIs this test run built, with the supervisor and admin implementations selected independently. */
-export async function executables(): Promise<Executables> {
-  const supervisor = implementation("BOTLAKE_SUPERVISOR");
-  const admin = implementation("BOTLAKE_ADMIN");
+export async function executables(pairing = selectedPairing()): Promise<Executables> {
   const bin = await builtCli();
   const path = (selected: Implementation) =>
     join(bin, selected === "go" ? "botlake" : "botlake-bun");
-  return { supervisor: path(supervisor), admin: path(admin), bl: join(bin, "bl") };
+  return { supervisor: path(pairing.supervisor), admin: path(pairing.admin), bl: join(bin, "bl") };
 }
 
 function implementation(variable: "BOTLAKE_SUPERVISOR" | "BOTLAKE_ADMIN"): Implementation {

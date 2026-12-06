@@ -6,8 +6,10 @@
  *   BOTLAKE_SUPERVISOR=bun BOTLAKE_ADMIN=go ...      # independent candidate selectors
  *   ... scripts/supervisor-parity.ts --capture [category]   # explicitly regenerate Go evidence
  *
- * Use the repository CPU queue for full runs. With no selectors the replay is strictly Go/Go:
- * no divergence rules can excuse an unstable capture. In each vectors/<category>/go.json, row
+ * Use the repository CPU queue for full runs. At the Bun admin checkpoint, CLI replay names and
+ * omits only the deferred bin and eval executions; Go replay still requires every row. With no
+ * selectors the replay is strictly Go/Go: no divergence rules can excuse an unstable capture.
+ * In each vectors/<category>/go.json, row
  * order is scenario order; strings are UTF-8 transcripts (not parsed JS numbers). Large padded
  * requests store a byte recipe rather than megabytes of spaces. @parity: labels identify the
  * fixture root, reference build ID and first-seen transient identities, scoped to one fixture.
@@ -27,9 +29,10 @@ import { parseArgs } from "node:util";
 
 import { z } from "zod";
 
+import { selectedPairing } from "../tests/blackbox/fixtures/executables.ts";
 import { source, system } from "../tests/blackbox/fixtures/system.ts";
 import { allowlist, differences } from "./parity/compare.ts";
-import { scenarios } from "./parity/scenarios.ts";
+import { deferredCliCases, scenarios } from "./parity/scenarios.ts";
 import { Trace, tape } from "./parity/trace.ts";
 
 const categories = z.enum(["wire", "lifecycle", "cli", "custody"]);
@@ -41,8 +44,8 @@ const { values, positionals } = parseArgs({
 if (positionals.length > 1)
   throw new Error("Expected at most one category: wire|lifecycle|cli|custody");
 const selected = positionals.length === 0 ? categories.options : [categories.parse(positionals[0])];
-const supervisor = process.env["BOTLAKE_SUPERVISOR"] ?? "go";
-const admin = process.env["BOTLAKE_ADMIN"] ?? "go";
+const pairing = selectedPairing();
+const { supervisor, admin } = pairing;
 if (values.capture === true && (supervisor !== "go" || admin !== "go"))
   throw new Error("Only Go/Go may update the oracle");
 // Give the fixture one path spelling on Darwin too (/tmp is a symlink). Its BL_HOME is private.
@@ -55,8 +58,8 @@ const rules = inventory.filter(
 const problems: string[] = [];
 for (const category of selected) {
   const file = join(root, "test/vectors", category, "go.json");
-  const capture = scenarios[category];
-  const host = await system();
+  const deferred = category === "cli" && admin === "bun" ? deferredCliCases : undefined;
+  const host = await system(pairing);
   let trace: Trace;
   try {
     const go = Bun.spawnSync([join(dirname(host.supervisorBin), "botlake"), "--version"], {
@@ -68,7 +71,8 @@ for (const category of selected) {
       .object({ cli_build_id: z.string().min(1) })
       .parse(JSON.parse(go.stdout.toString()));
     trace = new Trace(host.dir, version.cli_build_id);
-    await capture(host, trace);
+    if (category === "cli") await scenarios.cli(host, trace, deferred);
+    else await scenarios[category](host, trace);
   } finally {
     await host.close();
   }
@@ -85,10 +89,23 @@ for (const category of selected) {
       cwd: source,
     });
     if (!format.success) throw new Error(`Could not format ${file}: ${format.stderr.toString()}`);
-  } else
+  } else {
+    const expected = tape.parse(await Bun.file(file).json());
+    if (deferred !== undefined) {
+      const known = new Set(expected.map((row) => row.case));
+      const unknown = [...deferred].filter((name) => !known.has(name));
+      if (unknown.length > 0) throw new Error(`Unknown deferred CLI cases: ${unknown.join(", ")}`);
+      console.log(`Deferred CLI execution cases (${deferred.size}): ${[...deferred].join(", ")}`);
+    }
     problems.push(
-      ...differences(category, tape.parse(await Bun.file(file).json()), trace.records, rules),
+      ...differences(
+        category,
+        expected.filter((row) => deferred?.has(row.case) !== true),
+        trace.records,
+        rules,
+      ),
     );
+  }
   console.log(
     `${supervisor}/${admin} ${category}: ${trace.records.length} cases ${values.capture === true ? "captured" : "compared"}`,
   );

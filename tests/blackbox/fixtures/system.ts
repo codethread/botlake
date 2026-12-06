@@ -3,7 +3,7 @@ import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { executables } from "./executables.ts";
+import { executables, type Pairing } from "./executables.ts";
 
 export const source = resolve(import.meta.dir, "../../..");
 
@@ -82,19 +82,19 @@ async function within<T>(pending: Promise<T>, ms: number, message: string): Prom
   }
 }
 
-export async function system(): Promise<System> {
+export async function system(pairing?: Pairing): Promise<System> {
   const dir = await mkdtemp(join(tmpdir(), "botlake-system-"));
   try {
-    return await setup(dir);
+    return await setup(dir, pairing);
   } catch (error) {
     await rm(dir, { recursive: true, force: true });
     throw error;
   }
 }
 
-async function setup(dir: string): Promise<System> {
+async function setup(dir: string, pairing: Pairing | undefined): Promise<System> {
   const home = join(dir, "botlake");
-  const { supervisor: supervisorBin, admin: adminBin, bl } = await executables();
+  const { supervisor: supervisorBin, admin: adminBin, bl } = await executables(pairing);
   // PATH finds the selected admin as `botlake`. Tests may add fake programs beside `blBin`.
   const bin = join(dir, "bin");
   const blBin = join(bin, "bl");

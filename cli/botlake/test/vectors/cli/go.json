@@ -423,6 +423,24 @@
     }
   },
   {
+    "case": "help-inspect",
+    "observation": {
+      "exitCode": 1,
+      "signalCode": null,
+      "stdout": "",
+      "stderr": "error [cli]: unknown help topic: botlake inspect\n"
+    }
+  },
+  {
+    "case": "missing-home",
+    "observation": {
+      "exitCode": 2,
+      "signalCode": null,
+      "stdout": "",
+      "stderr": "panic: $HOME is not defined\n"
+    }
+  },
+  {
     "case": "admin-help-default",
     "observation": {
       "exitCode": 0,
@@ -813,6 +831,18 @@
         "bunfig.toml": "# local install policy\n",
         "lake.ts": "import { createLake } from \"@botlake/core\";\nimport { batteries } from \"@botlake/extension-batteries\";\n\nexport const lake = createLake({ extensions: [batteries()] });\n",
         "package.json": "{\n  \"dependencies\": {\n    \"@botlake/core\": \"1.2.3\",\n    \"@botlake/extension-batteries\": \"0.2.0\",\n    \"other\": \"3.4.5\"\n  },\n  \"name\": \"preserve-me\",\n  \"scripts\": {\n    \"example\": \"preserve me\"\n  }\n}\n"
+      }
+    }
+  },
+  {
+    "case": "init-malformed-package",
+    "observation": {
+      "exitCode": 1,
+      "signalCode": null,
+      "stdout": "",
+      "stderr": "No root bun.lock and no root bunfig.toml found.\n{\"code\":\"cli\",\"details\":null,\"message\":\"invalid character '\\\"' in \\\\u hexadecimal character escape\",\"type\":\"local\"}\n",
+      "files": {
+        "package.json": "{\"a\":\"\\u\"}"
       }
     }
   },

@@ -1,0 +1,99 @@
+import { randomBytes } from "node:crypto";
+import { Socket } from "node:net";
+import { join } from "node:path";
+import { getSystemErrorMessage } from "node:util";
+
+import { encodeRequest } from "../domain/wire/client.ts";
+import type { GoJson } from "../domain/wire/encode.ts";
+import { asFailure, printReply } from "./output.ts";
+import { callerCwd } from "./workspace.ts";
+
+const connectTimeout = 1_000;
+const requestTimeout = 30_000;
+const installTimeout = 120_000;
+const base32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+/** Sends one admin request to the supervisor and prints its unary reply. */
+export async function relay(
+  operation: string,
+  workspace = "",
+  payload: GoJson = null,
+): Promise<void> {
+  try {
+    const request = encodeRequest({
+      operation,
+      workspace,
+      cwd: callerCwd(),
+      requestId: Array.from(randomBytes(26), (byte) => base32.charAt(byte % 32)).join(""),
+      payload,
+    });
+    const timeout = requestTimeout + (operation === "lake-install-start" ? installTimeout : 0);
+    printReply(await exchange(socketPath(), request, timeout));
+  } catch (error) {
+    throw asFailure(error);
+  }
+}
+
+function socketPath(): string {
+  const home = process.env["BL_HOME"];
+  if (home !== undefined && home !== "") return join(home, "botlake.sock");
+  const userHome = process.env["HOME"];
+  if (userHome === undefined || userHome === "") throw new Error("$HOME is not defined");
+  return join(userHome, ".botlake", "botlake.sock");
+}
+
+async function exchange(path: string, request: Uint8Array, timeout: number): Promise<Uint8Array> {
+  const socket = new Socket({ allowHalfOpen: true });
+  const chunks: Buffer[] = [];
+  let connected = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await new Promise<Uint8Array>((resolve, reject) => {
+      timer = setTimeout(() => {
+        reject(new Error("i/o timeout"));
+      }, connectTimeout);
+      socket.on("error", reject);
+      socket.once("close", () => {
+        reject(new Error("socket closed before end of response"));
+      });
+      socket.on("data", (chunk: Buffer) => {
+        chunks.push(chunk);
+      });
+      socket.once("end", () => {
+        resolve(Buffer.concat(chunks));
+      });
+      socket.once("connect", () => {
+        connected = true;
+        clearTimeout(timer);
+        let written = false;
+        timer = setTimeout(() => {
+          const local = process.platform === "linux" ? "@" : "";
+          reject(new Error(`${written ? "read" : "write"} unix ${local}->${path}: i/o timeout`));
+        }, timeout);
+        // The newline delimits the request. EOF on our write side would cancel the server's work.
+        socket.write(request, () => {
+          written = true;
+        });
+      });
+      socket.connect(path);
+    });
+  } catch (error) {
+    throw connected ? asFailure(error) : unreachable(path, error);
+  } finally {
+    clearTimeout(timer);
+    socket.destroy();
+  }
+}
+
+function unreachable(path: string, cause: unknown): Error {
+  const errno = cause instanceof Error && "errno" in cause ? cause.errno : undefined;
+  const reason =
+    typeof errno === "number" && errno < 0
+      ? `connect: ${getSystemErrorMessage(errno)}`
+      : cause instanceof Error
+        ? cause.message
+        : String(cause);
+  return new Error(`Botlake is unreachable; run botlake start: dial unix ${path}: ${reason}`, {
+    cause,
+  });
+}

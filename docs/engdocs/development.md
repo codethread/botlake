@@ -52,3 +52,15 @@ bun scripts/runtime-extension-smoke.ts # Typed composition, lifecycle and restar
 ```
 
 Blackbox fixtures build `botlake` with `-trimpath`, `bl` with `--locked` in Cargo's dev profile and `botlake-bun`, once per test run. `BOTLAKE_SUPERVISOR` selects the executable that runs `start`, and `BOTLAKE_ADMIN` selects the one that runs every other `botlake` command, including through `PATH`. Each is `go` (default) or `bun`. The fixtures pack and install packages outside the checkout, then exercise real Go, Rust and Bun processes against disposable databases. Run a single test file with `bun test tests/blackbox/NAME.test.ts`. Schema export also accepts `job`, `agents` or `flags`; each schema is owned by its package. See [Workflow verification](../../extensions/workflow/README.md#persistence), [runtime limits and native smoke verification](LIMITS.md) and [pool measurements](pool-benchmark.json).
+
+For the Bun admin checkpoint (real Go supervisor):
+
+```sh
+mkdir -p /tmp/claude
+export TMPDIR=/tmp/claude BOTLAKE_SUPERVISOR=go BOTLAKE_ADMIN=bun
+qlock exec --lock /tmp/agent-cpu.lock -w 180 -- bun scripts/supervisor-parity.ts cli
+qlock exec --lock /tmp/agent-cpu.lock -w 180 -- bun run test
+qlock exec --lock /tmp/agent-cpu.lock -w 180 -- bun scripts/admin-benchmark.ts > /tmp/claude/admin-benchmark.json
+```
+
+With Bun admin, only the CLI tape's explicitly listed `bin` and `lake eval` execution and usage cases are deferred; help is still compared. Blackbox deferrals are the declared-bin execution test, external `bin list`, the three admin eval calls in the graph CLI test, and the installed CLI evaluator invocation. No deferred command silently falls back to Go. Remove these deferrals in task 648 when the Bun implementations are ready. Go admin still replays every case.

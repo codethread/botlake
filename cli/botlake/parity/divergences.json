@@ -186,8 +186,27 @@
     "component": "admin",
     "compare": "transition",
     "go": 1,
-    "bun": 0,
-    "reserved": true
+    "bun": 0
+  },
+  {
+    "area": "Inspection",
+    "case": "cli/help-inspect",
+    "field": "/stdout",
+    "reason": "The Bun admin documents the new inspect command; Go has no such help topic.",
+    "component": "admin",
+    "compare": "transition",
+    "go": "",
+    "bun": "Usage:\n  botlake inspect\n\nShow a read-only diagnostic snapshot of the running supervisor, its members,\nin-flight invocations, connections, buffers and process custody.\n"
+  },
+  {
+    "area": "Inspection",
+    "case": "cli/help-inspect",
+    "field": "/stderr",
+    "reason": "The Bun admin documents the new inspect command; Go has no such help topic.",
+    "component": "admin",
+    "compare": "transition",
+    "go": "error [cli]: unknown help topic: botlake inspect\n",
+    "bun": ""
   },
   {
     "area": "Legacy host",
@@ -310,5 +329,35 @@
     "member": ["error", "message"],
     "go": "unknown Botlake operation: codec-probe",
     "bun": "json: duplicate field \"operation\""
+  },
+  {
+    "area": "Decoder messages",
+    "case": "cli/init-malformed-package",
+    "field": "/stderr",
+    "reason": "Keep the same init guidance and local error envelope; the shared scanner supplies the JSON syntax diagnostic.",
+    "component": "admin",
+    "compare": "transition",
+    "go": "No root bun.lock and no root bunfig.toml found.\n{\"code\":\"cli\",\"details\":null,\"message\":\"invalid character '\\\"' in \\\\u hexadecimal character escape\",\"type\":\"local\"}\n",
+    "bun": "No root bun.lock and no root bunfig.toml found.\n{\"code\":\"cli\",\"details\":null,\"message\":\"invalid escape\",\"type\":\"local\"}\n"
+  },
+  {
+    "area": "Missing admin home",
+    "case": "cli/missing-home",
+    "field": "/exitCode",
+    "reason": "Report a configuration error without panicking when neither BL_HOME nor HOME is set.",
+    "component": "admin",
+    "compare": "transition",
+    "go": 2,
+    "bun": 1
+  },
+  {
+    "area": "Missing admin home",
+    "case": "cli/missing-home",
+    "field": "/stderr",
+    "reason": "Report a configuration error without panicking when neither BL_HOME nor HOME is set.",
+    "component": "admin",
+    "compare": "transition",
+    "go": "panic: $HOME is not defined\n",
+    "bun": "error [cli]: $HOME is not defined\n"
   }
 ]
