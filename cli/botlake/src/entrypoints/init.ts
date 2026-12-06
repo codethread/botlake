@@ -1,9 +1,9 @@
 import { constants, promises as fs } from "node:fs";
-import { basename, delimiter, dirname, isAbsolute, join, normalize, resolve } from "node:path";
-import { getSystemErrorMessage } from "node:util";
+import { basename, delimiter, isAbsolute, join, normalize } from "node:path";
 
 import * as Result from "effect/Result";
 
+import { canonical, fileFailure, hasCode } from "../adapters/go-path.ts";
 import { encodeLine, encodeValue } from "../domain/wire/encode.ts";
 import { decodeString, isNull, isString, scan, slice } from "../domain/wire/json.ts";
 import { parseFlags } from "./flags.ts";
@@ -11,7 +11,7 @@ import { writeHelp } from "./help.ts";
 import { indentJSON } from "./output.ts";
 import { callerCwd, selectWorkspace } from "./workspace.ts";
 
-const { lstat, mkdir, readFile, readlink, stat, writeFile } = fs;
+const { mkdir, readFile, stat, writeFile } = fs;
 
 const core = "@botlake/core";
 const batteries = "@botlake/extension-batteries";
@@ -35,7 +35,7 @@ export async function initWorkspace(args: string[]): Promise<void> {
   }
   if (rest.length > 0) throw new Error("usage: botlake init [--workspace DIR] [--name NAME]");
 
-  const workspace = await canonical(selectWorkspace(values.workspace));
+  const workspace = canonical(selectWorkspace(values.workspace), callerCwd());
   const lock = await exists(join(workspace, "bun.lock"));
   const rootBunfig = await exists(join(workspace, "bunfig.toml"));
   process.stderr.write(`${bunGuidance(lock, rootBunfig)}\n`);
@@ -90,64 +90,6 @@ export const lake = createLake({${nameField} extensions: [batteries()] });
   await writeConfig(lakeFile, lakeSource);
   if (!lock) await install(config);
   process.stdout.write(encodeLine({ created: true, name, workspace }));
-}
-
-function hasCode(error: unknown, code: string): boolean {
-  return error instanceof Error && "code" in error && error.code === code;
-}
-
-function fileFailure(error: unknown, operation: string, path: string): Error {
-  if (error instanceof Error) {
-    if ("errno" in error && typeof error.errno === "number" && error.errno < 0) {
-      const syscall =
-        "syscall" in error && typeof error.syscall === "string" && error.syscall !== "posix_spawn"
-          ? error.syscall
-          : operation;
-      const message = hasCode(error, "EISDIR")
-        ? "is a directory"
-        : getSystemErrorMessage(error.errno);
-      return new Error(`${syscall} ${path}: ${message}`, { cause: error });
-    }
-    return error;
-  }
-  return new Error(String(error));
-}
-
-/** Go cleans the caller's path first, then follows links without normalizing component case. */
-async function canonical(path: string): Promise<string> {
-  let pending = isAbsolute(path) ? normalize(path) : resolve(callerCwd(), path);
-  if (pending.endsWith("/")) pending = pending.slice(0, -1);
-  let resolved = "/";
-  let links = 0;
-  for (;;) {
-    const start = pending.search(/[^/]/u);
-    if (start < 0) return resolved;
-    const end = pending.indexOf("/", start);
-    const component = end < 0 ? pending.slice(start) : pending.slice(start, end);
-    pending = end < 0 ? "" : pending.slice(end);
-    if (component === ".") continue;
-    if (component === "..") {
-      resolved = dirname(resolved);
-      continue;
-    }
-    const next = join(resolved, component);
-    const entry = await lstat(next).catch((error: unknown) => {
-      throw fileFailure(error, "lstat", next);
-    });
-    if (!entry.isSymbolicLink()) {
-      if (!entry.isDirectory() && pending !== "") throw new Error("not a directory");
-      resolved = next;
-      continue;
-    }
-    links += 1;
-    if (links > 255) throw new Error("EvalSymlinks: too many links");
-    const target = await readlink(next).catch((error: unknown) => {
-      throw fileFailure(error, "readlink", next);
-    });
-    if (isAbsolute(target)) resolved = "/";
-    // A link target's `..` applies after any preceding link, unlike the caller's path.
-    pending = target + pending;
-  }
 }
 
 async function exists(path: string): Promise<boolean> {

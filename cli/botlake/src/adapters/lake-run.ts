@@ -14,6 +14,7 @@ import { join } from "node:path";
 
 import * as Effect from "effect/Effect";
 
+import type { Env } from "../domain/lake/member.ts";
 import { runtimeScriptCandidates, runtimeScriptUnavailable } from "../domain/lake/workspace.ts";
 import { encodeLaunch } from "../domain/wire/lake.ts";
 import type { LeasePort } from "../ports/lease.ts";
@@ -43,7 +44,7 @@ export function createRun(home: string, workspace: string) {
     rmSync(runDir, { recursive: true });
     return path;
   }
-  function spawn(lease: LeasePort, env: Readonly<Record<string, string>>) {
+  function spawn(lease: LeasePort, env: Env) {
     // The process exists before Effect closes the parent log and lease. Keep its handle
     // through that handoff, even if a close fails and the scoped effect cannot return it.
     let child: Bun.Subprocess<"pipe", number, number> | undefined;

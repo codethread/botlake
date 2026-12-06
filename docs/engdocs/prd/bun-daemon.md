@@ -244,6 +244,9 @@ Each is recorded in a machine-readable list that the parity tool uses as its all
 | Exit observed during startup | A buffered ready may still publish, then recovery starts | The start fails; the generation is never published | Never publish an exited process |
 | Invalid stop reply, or a reply read error during a stop | Returns without waiting for the runner | Kills and reaps, then reports | A runner left behind keeps the lease |
 | Unexpected reply while ready | Reported by the next stop | Logged on arrival | The next stop is unrelated |
+| Start during shutdown | Waits for shutdown, then starts a lake the exiting supervisor abandons | Refused with `supervisor is stopping` | Nothing may start once teardown begins |
+| Exited member routing | Routable until recovery holds the lifecycle lock | Withdrawn when the exit is observed | Requests do not meet a dead socket |
+| Second termination signal | Ignored until shutdown finishes | Logs member state and exits 1 at once | An operator can always stop a stuck shutdown |
 
 ## Parity
 

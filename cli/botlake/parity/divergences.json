@@ -479,5 +479,38 @@
     "go": false,
     "bun": true,
     "reserved": true
+  },
+  {
+    "area": "Start during shutdown",
+    "case": "lifecycle/start-during-shutdown",
+    "field": "/lakeStarted",
+    "reason": "A start queued behind an orderly shutdown is refused with `supervisor is stopping`; Go starts a lake that the exiting supervisor then abandons.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": true,
+    "bun": false,
+    "reserved": true
+  },
+  {
+    "area": "Exited member routing",
+    "case": "lifecycle/request-during-recovery",
+    "field": "/routedToExitedMember",
+    "reason": "An unintentionally exited member is withdrawn when its exit is observed; Go keeps it routable until recovery holds the lifecycle lock, so requests meet a dead socket.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": true,
+    "bun": false,
+    "reserved": true
+  },
+  {
+    "area": "Second termination signal",
+    "case": "lifecycle/second-signal",
+    "field": "/exitedAtOnce",
+    "reason": "A second SIGTERM or SIGINT logs every member's state and exits 1 at once; Go ignores it until the orderly shutdown finishes.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": false,
+    "bun": true,
+    "reserved": true
   }
 ]

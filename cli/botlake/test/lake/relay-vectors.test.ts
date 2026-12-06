@@ -113,7 +113,9 @@ describe("relay vectors", () => {
   test("non-200-reply", () => {
     expectFrames(
       "non-200-reply",
-      translate("non-200-reply", [{ type: "rejected", body: bytes("fixture rejected\n") }]),
+      translate("non-200-reply", [
+        { type: "rejected", message: "lake rejected invocation: fixture rejected" },
+      ]),
       frames(observation("non-200-reply")),
     );
   });

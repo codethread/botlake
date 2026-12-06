@@ -41,8 +41,8 @@ export type RelayInput =
   | { readonly type: "end"; readonly error: string | undefined }
   /** The request failed before response headers arrived. */
   | { readonly type: "unavailable"; readonly message: string }
-  /** The lake answered with a status other than 200; `body` is what was read of it. */
-  | { readonly type: "rejected"; readonly body: Uint8Array };
+  /** The lake answered with a status other than 200: `lake rejected invocation: …`. */
+  | { readonly type: "rejected"; readonly message: string };
 
 export interface RelayStep {
   readonly state: RelayState;
@@ -80,10 +80,7 @@ export function relay(state: RelayState, input: RelayInput): RelayStep {
           : frame({ ok: false, error: lifecycleError(state.workspace, state.drain, "uncertain") }),
       );
     case "rejected":
-      return finish(
-        state,
-        errorFrame(`${uncertainPrefix}lake rejected invocation: ${text(input.body).trim()}`),
-      );
+      return finish(state, errorFrame(`${uncertainPrefix}${input.message}`));
     case "frame":
       return translate(state, input.line);
   }
@@ -174,8 +171,4 @@ function errorCode(error: Uint8Array): string {
     if (member.name.toLowerCase() === "code" && isString(error, member.value))
       code = decodeString(error, member.value);
   return code;
-}
-
-function text(bytes: Uint8Array): string {
-  return new TextDecoder().decode(bytes);
 }

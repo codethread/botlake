@@ -3,7 +3,7 @@ import * as Fiber from "effect/Fiber";
 import * as Result from "effect/Result";
 
 import { encodeActivate, encodeDrain } from "../domain/wire/lake.ts";
-import type { HostedMember, LakeHostPort, MemberExit } from "../ports/lake-host.ts";
+import type { Env, HostedMember, LakeHostPort, MemberExit } from "../ports/lake-host.ts";
 import type { LeasePort } from "../ports/lease.ts";
 import { io, asError } from "./io.ts";
 import { lakeReplies, makeReplyQueue } from "./lake-replies.ts";
@@ -24,10 +24,7 @@ export function standaloneLakeHost({
 }: Options): LakeHostPort {
   if (!Number.isSafeInteger(exitGraceMs) || exitGraceMs < 0)
     throw new Error("invalid lake exit grace");
-  const start = Effect.fnUntraced(function* (
-    workspace: string,
-    env: Readonly<Record<string, string>>,
-  ) {
+  const start = Effect.fnUntraced(function* (workspace: string, env: Env) {
     const queue = yield* makeReplyQueue;
     const run = yield* io(() => createRun(home, workspace));
     const { child, process } = yield* run.spawn(lease, env);
@@ -116,6 +113,13 @@ export function standaloneLakeHost({
       socket,
       pid: child.pid,
       exited: Fiber.join(monitor),
+      reaped: () =>
+        child.exitCode === null && child.signalCode === null
+          ? undefined
+          : {
+              code: child.exitCode,
+              signal: child.signalCode === null ? null : String(child.signalCode),
+            },
       nextReply: channel.next,
       kill,
       activate: write(encodeActivate(generation), false),

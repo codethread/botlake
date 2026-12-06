@@ -209,7 +209,9 @@ describe("frame-ordering table", () => {
   });
 
   test("a non-200 reply", () => {
-    expect(run([{ type: "rejected", body: bytes(" fixture rejected\n") }]).frames).toEqual([
+    expect(
+      run([{ type: "rejected", message: "lake rejected invocation: fixture rejected" }]).frames,
+    ).toEqual([
       '{"ok":false,"error":{"code":"botlake","message":"response ended; request delivery uncertain and was not replayed: lake rejected invocation: fixture rejected","type":"error"}}\n',
     ]);
   });

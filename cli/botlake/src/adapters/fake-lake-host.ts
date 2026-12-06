@@ -3,6 +3,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 
+import type { Env, ExitStatus } from "../domain/lake/member.ts";
 import type { DrainReason } from "../domain/wire/client.ts";
 import type { LakeReply } from "../domain/wire/lake.ts";
 import type { LakeHostPort, MemberExit } from "../ports/lake-host.ts";
@@ -11,7 +12,7 @@ type Control = { kind: "activate" } | { kind: "drain"; reason: DrainReason; fini
 
 interface FakeRunner {
   readonly workspace: string;
-  readonly env: Readonly<Record<string, string>>;
+  readonly env: Env;
   readonly generation: string;
   readonly control: Effect.Effect<Control, Cause.Done>;
   readonly reply: (line: LakeReply) => Effect.Effect<boolean>;
@@ -32,8 +33,10 @@ export const makeFakeLakeHost = Effect.gen(function* () {
         const replies = yield* Queue.unbounded<LakeReply, Cause.Done | Error>();
         const controls = yield* Queue.unbounded<Control, Cause.Done>();
         const exited = yield* Deferred.make<MemberExit>();
+        let reaped: ExitStatus | undefined;
         const exit = (status: MemberExit) =>
           Effect.gen(function* () {
+            reaped ??= { code: status.code, signal: status.signal };
             yield* Queue.end(controls);
             yield* Queue.end(replies);
             yield* Deferred.succeed(exited, status);
@@ -80,6 +83,7 @@ export const makeFakeLakeHost = Effect.gen(function* () {
             ),
           ),
           exited: Deferred.await(exited),
+          reaped: () => reaped,
         };
       }),
   };

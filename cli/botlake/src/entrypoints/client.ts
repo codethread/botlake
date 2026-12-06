@@ -34,12 +34,17 @@ export async function relay(
   }
 }
 
-function socketPath(): string {
+/** The supervisor home: BL_HOME, else ~/.botlake. */
+export function botlakeHome(): string {
   const home = process.env["BL_HOME"];
-  if (home !== undefined && home !== "") return join(home, "botlake.sock");
+  if (home !== undefined && home !== "") return home;
   const userHome = process.env["HOME"];
   if (userHome === undefined || userHome === "") throw new Error("$HOME is not defined");
-  return join(userHome, ".botlake", "botlake.sock");
+  return join(userHome, ".botlake");
+}
+
+function socketPath(): string {
+  return join(botlakeHome(), "botlake.sock");
 }
 
 async function exchange(path: string, request: Uint8Array, timeout: number): Promise<Uint8Array> {
