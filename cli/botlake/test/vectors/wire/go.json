@@ -1,0 +1,321 @@
+[
+  {
+    "case": "status-empty",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"status\"}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":true,\"result\":{\"activeProcesses\":{},\"botlakeVersion\":\"0.3.4\",\"hostError\":\"\",\"hostPid\":0,\"hostReady\":true,\"lakePids\":{},\"members\":[],\"pid\":1,\"protocolVersion\":1,\"supervisorBuildId\":\"@parity:build\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "unknown-field",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"status\",\"extra\":true}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"json: unknown field \\\"extra\\\"\",\"type\":\"error\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "trailing-value",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"status\"} {}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"expected one JSON value\",\"type\":\"error\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "bad-syntax",
+    "observation": {
+      "request": "{oops\n",
+      "halfClose": false,
+      "reply": "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"invalid character 'o' looking for beginning of object key string\",\"type\":\"error\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "bad-version-type",
+    "observation": {
+      "request": "{\"protocol_version\":\"1\",\"request_id\":\"wire-1\",\"operation\":\"status\"}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"json: cannot unmarshal string into Go struct field Request.protocol_version of type int\",\"type\":\"error\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "null",
+    "observation": {
+      "request": "null\n",
+      "halfClose": false,
+      "reply": "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"protocol_version=1 and request_id are required\",\"type\":\"error\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "missing-version",
+    "observation": {
+      "request": "{\"request_id\":\"wire\",\"operation\":\"status\"}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"protocol_version=1 and request_id are required\",\"type\":\"error\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "missing-id",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"operation\":\"status\"}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"protocol_version=1 and request_id are required\",\"type\":\"error\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "blank",
+    "observation": {
+      "request": "\n",
+      "halfClose": false,
+      "reply": "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"EOF\",\"type\":\"error\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "crlf",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"status\"}\r\n",
+      "halfClose": false,
+      "reply": "{\"ok\":true,\"result\":{\"activeProcesses\":{},\"botlakeVersion\":\"0.3.4\",\"hostError\":\"\",\"hostPid\":0,\"hostReady\":true,\"lakePids\":{},\"members\":[],\"pid\":1,\"protocolVersion\":1,\"supervisorBuildId\":\"@parity:build\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "eof-no-newline",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"status\"}",
+      "halfClose": true,
+      "reply": "{\"ok\":true,\"result\":{\"activeProcesses\":{},\"botlakeVersion\":\"0.3.4\",\"hostError\":\"\",\"hostPid\":0,\"hostReady\":true,\"lakePids\":{},\"members\":[],\"pid\":1,\"protocolVersion\":1,\"supervisorBuildId\":\"@parity:build\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "boundary-accepted",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"status\"}",
+      "padWithSpacesTo": 4194303,
+      "suffix": "\n",
+      "halfClose": false,
+      "reply": "{\"ok\":true,\"result\":{\"activeProcesses\":{},\"botlakeVersion\":\"0.3.4\",\"hostError\":\"\",\"hostPid\":0,\"hostReady\":true,\"lakePids\":{},\"members\":[],\"pid\":1,\"protocolVersion\":1,\"supervisorBuildId\":\"@parity:build\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "boundary-rejected",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"status\"}",
+      "padWithSpacesTo": 4194304,
+      "suffix": "\n",
+      "halfClose": false,
+      "reply": "",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "case-fold",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"Operation\":\"codec-probe\"}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"unknown Botlake operation: codec-probe\",\"type\":\"error\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "duplicate-key",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"status\",\"operation\":\"codec-probe\"}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"unknown Botlake operation: codec-probe\",\"type\":\"error\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "two-lines",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"status\"}\n{}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":true,\"result\":{\"activeProcesses\":{},\"botlakeVersion\":\"0.3.4\",\"hostError\":\"\",\"hostPid\":0,\"hostReady\":true,\"lakePids\":{},\"members\":[],\"pid\":1,\"protocolVersion\":1,\"supervisorBuildId\":\"@parity:build\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "lake-start",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"lake-start\",\"workspace\":\"@parity:root/wire\",\"payload\":{\"env\":{}}}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":true,\"result\":{\"path\":\"@parity:root/wire\",\"name\":\"wire\",\"coreVersion\":\"0.7.6\",\"lakeWireVersion\":1}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "lake-install-start",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"lake-install-start\",\"workspace\":\"@parity:root/wire\",\"payload\":{\"env\":{}}}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":true,\"result\":{\"path\":\"@parity:root/wire\",\"name\":\"wire\",\"coreVersion\":\"0.7.6\",\"lakeWireVersion\":1}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "status",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"status\",\"workspace\":\"@parity:root/wire\"}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":true,\"result\":{\"activeProcesses\":{},\"botlakeVersion\":\"0.3.4\",\"hostError\":\"\",\"hostPid\":0,\"hostReady\":true,\"lakePids\":{\"@parity:root/wire\":2},\"members\":[{\"path\":\"@parity:root/wire\",\"name\":\"wire\",\"coreVersion\":\"0.7.6\",\"lakeWireVersion\":1}],\"pid\":1,\"protocolVersion\":1,\"supervisorBuildId\":\"@parity:build\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "lake-list",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"lake-list\",\"workspace\":\"@parity:root/wire\"}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":true,\"result\":[{\"path\":\"@parity:root/wire\",\"name\":\"wire\",\"coreVersion\":\"0.7.6\",\"lakeWireVersion\":1}]}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "lake-resolve",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"lake-resolve\",\"workspace\":\"@parity:root/wire\"}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":true,\"result\":{\"path\":\"@parity:root/wire\",\"name\":\"wire\",\"coreVersion\":\"0.7.6\",\"lakeWireVersion\":1}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "lake-status",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"lake-status\",\"workspace\":\"@parity:root/wire\"}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":true,\"result\":{\"coreVersion\":\"0.7.6\",\"lakeWireVersion\":1,\"name\":\"wire\",\"path\":\"@parity:root/wire\",\"pid\":2,\"ready\":true}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "lake-info",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"lake-info\",\"workspace\":\"@parity:root/wire\"}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":true,\"result\":{\"configPath\":\"@parity:root/wire/.botlake/lake.ts\",\"coreVersion\":\"0.7.6\",\"extensions\":[],\"lakeWireVersion\":1,\"name\":\"wire\",\"packageJson\":\"@parity:root/wire/.botlake/package.json\",\"path\":\"@parity:root/wire\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "host-status",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"host-status\",\"workspace\":\"@parity:root/wire\"}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":true,\"result\":{\"coreVersion\":\"0.7.6\",\"members\":1}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "restart-host",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"restart-host\",\"workspace\":\"@parity:root/wire\"}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":true,\"result\":{\"ready\":true}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "status-after-host-restart",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"lake-status\",\"workspace\":\"@parity:root/wire\"}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":true,\"result\":{\"coreVersion\":\"0.7.6\",\"lakeWireVersion\":1,\"name\":\"wire\",\"path\":\"@parity:root/wire\",\"pid\":3,\"ready\":true}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "env-add",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"env-add\",\"workspace\":\"@parity:root/wire\",\"payload\":{\"name\":\"BOTLAKE_PARITY_VALUE\",\"value\":\"sample\"}}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":true,\"result\":{\"action\":\"add\",\"name\":\"BOTLAKE_PARITY_VALUE\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "env-remove",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"env-remove\",\"workspace\":\"@parity:root/wire\",\"payload\":{\"name\":\"BOTLAKE_PARITY_VALUE\"}}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":true,\"result\":{\"action\":\"remove\",\"name\":\"BOTLAKE_PARITY_VALUE\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "unknown",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"unknown\",\"workspace\":\"@parity:root/wire\"}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"unknown Botlake operation: unknown\",\"type\":\"error\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "invoke-null",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"invoke\",\"workspace\":\"@parity:root/wire\",\"payload\":null}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"invoke payload must be an object\",\"type\":\"error\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "unknown-payload-field",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"lake-start\",\"workspace\":\"@parity:root/wire\",\"payload\":{\"surplus\":true}}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"json: unknown field \\\"surplus\\\"\",\"type\":\"error\"}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "lake-restart",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"lake-restart\",\"workspace\":\"@parity:root/wire\",\"payload\":{\"env\":{}}}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":true,\"result\":{\"path\":\"@parity:root/wire\",\"name\":\"wire\",\"coreVersion\":\"0.7.6\",\"lakeWireVersion\":1}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "status-after-lake-restart",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"lake-status\",\"workspace\":\"@parity:root/wire\"}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":true,\"result\":{\"coreVersion\":\"0.7.6\",\"lakeWireVersion\":1,\"name\":\"wire\",\"path\":\"@parity:root/wire\",\"pid\":4,\"ready\":true}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "lake-stop",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"lake-stop\",\"workspace\":\"@parity:root/wire\",\"payload\":{\"env\":{}}}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":true,\"result\":{\"path\":\"@parity:root/wire\",\"name\":\"wire\",\"coreVersion\":\"0.7.6\",\"lakeWireVersion\":1}}\n",
+      "close": "eof"
+    }
+  },
+  {
+    "case": "stop",
+    "observation": {
+      "request": "{\"protocol_version\":1,\"request_id\":\"wire-1\",\"operation\":\"stop\",\"workspace\":\"@parity:root/wire\"}\n",
+      "halfClose": false,
+      "reply": "{\"ok\":true,\"result\":{\"stopping\":true}}\n",
+      "close": "eof"
+    }
+  }
+]

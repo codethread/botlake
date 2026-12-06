@@ -1,0 +1,248 @@
+[
+  {
+    "area": "Invocation payload",
+    "case": "lifecycle/invocation-payload",
+    "field": "/post/input",
+    "reason": "Forward the precise caller token rather than rounding it through float64.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": "9007199254740992",
+    "bun": "9007199254740993"
+  },
+  {
+    "area": "Result and error envelopes",
+    "case": "lifecycle/unary-result",
+    "field": "/frames/0",
+    "reason": "Go compacts and HTML-escapes RawMessage; compare the forwarded tokens without rounding any number.",
+    "component": "supervisor",
+    "compare": "json-tokens",
+    "member": ["result"]
+  },
+  {
+    "area": "Result and error envelopes",
+    "case": "lifecycle/lake-error-before-opener",
+    "field": "/frames/0",
+    "reason": "Go compacts and HTML-escapes RawMessage; compare the forwarded tokens without rounding any number.",
+    "component": "supervisor",
+    "compare": "json-tokens",
+    "member": ["error"]
+  },
+  {
+    "area": "Result and error envelopes",
+    "case": "lifecycle/lake-error-after-opener",
+    "field": "/frames/2",
+    "reason": "Go compacts and HTML-escapes RawMessage; compare the forwarded tokens without rounding any number.",
+    "component": "supervisor",
+    "compare": "json-tokens",
+    "member": ["error"]
+  },
+  {
+    "area": "Caller disconnect",
+    "case": "lifecycle/disconnected-quiet-upstream",
+    "field": "/abortedBeforeNextFrame",
+    "reason": "Release lake work when its caller has gone away.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": false,
+    "bun": true,
+    "reserved": true
+  },
+  {
+    "area": "Exit after stopped",
+    "case": "lifecycle/hung-after-stopped",
+    "field": "/reapedWithinBudget",
+    "reason": "Bound the wait so a hung runner cannot pin its lease.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": false,
+    "bun": true,
+    "reserved": true
+  },
+  {
+    "area": "Crashed lake logs",
+    "case": "lifecycle/unintentional-exit",
+    "field": "/runtimeLogRetained",
+    "reason": "Keep the last crash logs for diagnosis.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": false,
+    "bun": true,
+    "reserved": true
+  },
+  {
+    "area": "Crashed lake logs",
+    "case": "lifecycle/unintentional-exit",
+    "field": "/exitLogged",
+    "reason": "Every unintentional exit gets a diagnostic.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": false,
+    "bun": true,
+    "reserved": true
+  },
+  {
+    "area": "Install locking",
+    "case": "lifecycle/unrelated-lake-during-install",
+    "field": "/recoveredBeforeInstallCompleted",
+    "reason": "An install may lock its own workspace, not an unrelated recovery.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": false,
+    "bun": true,
+    "reserved": true
+  },
+  {
+    "area": "Redirects from a lake",
+    "case": "lifecycle/redirect",
+    "field": "/followupRequests",
+    "reason": "A lake never redirects; do not forward the caller to a different endpoint.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": 1,
+    "bun": 0,
+    "reserved": true
+  },
+  {
+    "area": "Supervisor-fatal exit",
+    "case": "lifecycle/fatal",
+    "field": "/orphanReportEmitted",
+    "reason": "Report live custody for diagnosis before nonzero exit.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": false,
+    "bun": true,
+    "reserved": true
+  },
+  {
+    "area": "Launch idempotence",
+    "case": "custody/missing-versus-empty-env",
+    "field": "/sameLaunchAccepted",
+    "reason": "A missing variable is structurally distinct from an empty variable.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": true,
+    "bun": false
+  },
+  {
+    "area": "Inspection",
+    "case": "wire/inspect",
+    "field": "/inspectSupported",
+    "reason": "Expose supervisor diagnostics.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": false,
+    "bun": true,
+    "reserved": true
+  },
+  {
+    "area": "Inspection",
+    "case": "cli/help-inspect",
+    "field": "/exitCode",
+    "reason": "The Bun admin documents the new inspect command; Go has no such help topic.",
+    "component": "admin",
+    "compare": "transition",
+    "go": 1,
+    "bun": 0,
+    "reserved": true
+  },
+  {
+    "area": "Legacy host",
+    "case": "wire/status-empty",
+    "field": "/reply",
+    "reason": "The old host code is unreachable after standalone cutover; no client-visible field changes.",
+    "component": "supervisor",
+    "compare": "unchanged",
+    "member": ["result", "hostPid"]
+  },
+  {
+    "area": "Decoder messages",
+    "case": "wire/unknown-field",
+    "field": "/reply",
+    "reason": "Schema diagnostics replace Go decoder prose, not the rejection frame, type or code.",
+    "component": "supervisor",
+    "compare": "decoder-prose",
+    "member": ["error", "message"]
+  },
+  {
+    "area": "Decoder messages",
+    "case": "wire/trailing-value",
+    "field": "/reply",
+    "reason": "Schema diagnostics replace Go decoder prose, not the rejection frame, type or code.",
+    "component": "supervisor",
+    "compare": "decoder-prose",
+    "member": ["error", "message"]
+  },
+  {
+    "area": "Decoder messages",
+    "case": "wire/bad-syntax",
+    "field": "/reply",
+    "reason": "Schema diagnostics replace Go decoder prose, not the rejection frame, type or code.",
+    "component": "supervisor",
+    "compare": "decoder-prose",
+    "member": ["error", "message"]
+  },
+  {
+    "area": "Decoder messages",
+    "case": "wire/bad-version-type",
+    "field": "/reply",
+    "reason": "Schema diagnostics replace Go decoder prose, not the rejection frame, type or code.",
+    "component": "supervisor",
+    "compare": "decoder-prose",
+    "member": ["error", "message"]
+  },
+  {
+    "area": "Decoder messages",
+    "case": "wire/null",
+    "field": "/reply",
+    "reason": "Schema diagnostics replace Go decoder prose, not the rejection frame, type or code.",
+    "component": "supervisor",
+    "compare": "decoder-prose",
+    "member": ["error", "message"]
+  },
+  {
+    "area": "Decoder messages",
+    "case": "wire/missing-version",
+    "field": "/reply",
+    "reason": "Schema diagnostics replace Go decoder prose, not the rejection frame, type or code.",
+    "component": "supervisor",
+    "compare": "decoder-prose",
+    "member": ["error", "message"]
+  },
+  {
+    "area": "Decoder messages",
+    "case": "wire/missing-id",
+    "field": "/reply",
+    "reason": "Schema diagnostics replace Go decoder prose, not the rejection frame, type or code.",
+    "component": "supervisor",
+    "compare": "decoder-prose",
+    "member": ["error", "message"]
+  },
+  {
+    "area": "Decoder messages",
+    "case": "wire/blank",
+    "field": "/reply",
+    "reason": "Schema diagnostics replace Go decoder prose, not the rejection frame, type or code.",
+    "component": "supervisor",
+    "compare": "decoder-prose",
+    "member": ["error", "message"]
+  },
+  {
+    "area": "Decoder messages",
+    "case": "wire/unknown-payload-field",
+    "field": "/reply",
+    "reason": "Schema diagnostics replace Go decoder prose, not the rejection frame, type or code.",
+    "component": "supervisor",
+    "compare": "decoder-prose",
+    "member": ["error", "message"]
+  },
+  {
+    "area": "Supervisor-fatal exit",
+    "case": "lifecycle/fatal",
+    "field": "/exitCode",
+    "reason": "A supervisor-fatal exit stays nonzero; the orphan report need not use the Go panic exit code. The signal field remains exact.",
+    "component": "supervisor",
+    "compare": "nonzero-exit",
+    "go": 2,
+    "reserved": true
+  }
+]

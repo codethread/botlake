@@ -1,0 +1,687 @@
+[
+  {
+    "case": "graceful-stop",
+    "observation": {
+      "launch": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-1\",\"owner\":\"parity-owner\",\"key\":\"graceful\",\"phase\":\"starting\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-1/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-1/stderr.log\"}}}\n",
+      "before": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-1\",\"owner\":\"parity-owner\",\"key\":\"graceful\",\"phase\":\"running\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-1/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-1/stderr.log\"}}}\n",
+      "cancel": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-1\",\"owner\":\"parity-owner\",\"key\":\"graceful\",\"phase\":\"terminal\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-1/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-1/stderr.log\"},\"cancellation\":{\"reason\":\"cancelled by owner\",\"stop\":\"graceful\",\"observed_exit\":{\"code\":-1,\"signal\":\"terminated\"}}}}\n",
+      "repeatCancel": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-1\",\"owner\":\"parity-owner\",\"key\":\"graceful\",\"phase\":\"terminal\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-1/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-1/stderr.log\"},\"cancellation\":{\"reason\":\"cancelled by owner\",\"stop\":\"graceful\",\"observed_exit\":{\"code\":-1,\"signal\":\"terminated\"}}}}\n",
+      "output": {
+        "stdout": "ready\n",
+        "stderr": "diagnostic\n"
+      }
+    }
+  },
+  {
+    "case": "forced-stop",
+    "observation": {
+      "launch": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-2\",\"owner\":\"parity-owner\",\"key\":\"forced\",\"phase\":\"starting\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-2/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-2/stderr.log\"}}}\n",
+      "before": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-2\",\"owner\":\"parity-owner\",\"key\":\"forced\",\"phase\":\"running\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-2/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-2/stderr.log\"}}}\n",
+      "cancel": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-2\",\"owner\":\"parity-owner\",\"key\":\"forced\",\"phase\":\"terminal\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-2/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-2/stderr.log\"},\"cancellation\":{\"reason\":\"cancelled by owner\",\"stop\":\"forced\",\"observed_exit\":{\"code\":-1,\"signal\":\"killed\"}}}}\n",
+      "output": {
+        "stdout": "ready\n",
+        "stderr": "ignoring TERM\n"
+      }
+    }
+  },
+  {
+    "case": "grandchild-outliving-leader",
+    "observation": {
+      "launch": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-3\",\"owner\":\"parity-owner\",\"key\":\"tree\",\"phase\":\"starting\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-3/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-3/stderr.log\"}}}\n",
+      "before": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-3\",\"owner\":\"parity-owner\",\"key\":\"tree\",\"phase\":\"running\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-3/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-3/stderr.log\"}}}\n",
+      "grandchild": {
+        "pid": 1,
+        "before": "present",
+        "after": "ESRCH"
+      },
+      "cancel": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-3\",\"owner\":\"parity-owner\",\"key\":\"tree\",\"phase\":\"terminal\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-3/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-3/stderr.log\"},\"cancellation\":{\"reason\":\"cancelled by owner\",\"stop\":\"forced\",\"observed_exit\":{\"code\":-1,\"signal\":\"terminated\"}}}}\n",
+      "output": {
+        "stdout": "ready\n",
+        "stderr": "grandchild ready\n"
+      }
+    }
+  },
+  {
+    "case": "launch-missing",
+    "observation": {
+      "launch": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-4\",\"owner\":\"parity-owner\",\"key\":\"missing\",\"phase\":\"terminal\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-4/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-4/stderr.log\"},\"launch_failure\":{\"message\":\"fork/exec @parity:root/custody/missing-command: no such file or directory\"}}}\n",
+      "retained": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-4\",\"owner\":\"parity-owner\",\"key\":\"missing\",\"phase\":\"terminal\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-4/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-4/stderr.log\"},\"launch_failure\":{\"message\":\"fork/exec @parity:root/custody/missing-command: no such file or directory\"}}}\n",
+      "output": {
+        "stdout": "",
+        "stderr": ""
+      }
+    }
+  },
+  {
+    "case": "launch-non-executable",
+    "observation": {
+      "launch": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-5\",\"owner\":\"parity-owner\",\"key\":\"non-executable\",\"phase\":\"terminal\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-5/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-5/stderr.log\"},\"launch_failure\":{\"message\":\"fork/exec @parity:root/custody/non-executable-command: permission denied\"}}}\n",
+      "retained": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-5\",\"owner\":\"parity-owner\",\"key\":\"non-executable\",\"phase\":\"terminal\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-5/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-5/stderr.log\"},\"launch_failure\":{\"message\":\"fork/exec @parity:root/custody/non-executable-command: permission denied\"}}}\n",
+      "output": {
+        "stdout": "",
+        "stderr": ""
+      }
+    }
+  },
+  {
+    "case": "repeated-launch",
+    "observation": {
+      "launch": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-6\",\"owner\":\"parity-owner\",\"key\":\"repeat\",\"phase\":\"starting\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-6/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-6/stderr.log\"}}}\n",
+      "before": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-6\",\"owner\":\"parity-owner\",\"key\":\"repeat\",\"phase\":\"running\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-6/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-6/stderr.log\"}}}\n",
+      "sameSpec": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-6\",\"owner\":\"parity-owner\",\"key\":\"repeat\",\"phase\":\"running\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-6/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-6/stderr.log\"}}}\n",
+      "differentSpec": "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"custody key \\\"repeat\\\" for owner \\\"parity-owner\\\" was already reserved with a different launch spec\",\"type\":\"error\"}}\n",
+      "retained": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-6\",\"owner\":\"parity-owner\",\"key\":\"repeat\",\"phase\":\"running\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-6/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-6/stderr.log\"}}}\n",
+      "cancel": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-6\",\"owner\":\"parity-owner\",\"key\":\"repeat\",\"phase\":\"terminal\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-6/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-6/stderr.log\"},\"cancellation\":{\"reason\":\"cancelled by owner\",\"stop\":\"graceful\",\"observed_exit\":{\"code\":-1,\"signal\":\"terminated\"}}}}\n"
+    }
+  },
+  {
+    "case": "missing-versus-empty-env",
+    "observation": {
+      "launch": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-7\",\"owner\":\"parity-owner\",\"key\":\"missing-versus-empty-env\",\"phase\":\"starting\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-7/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-7/stderr.log\"}}}\n",
+      "before": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-7\",\"owner\":\"parity-owner\",\"key\":\"missing-versus-empty-env\",\"phase\":\"running\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-7/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-7/stderr.log\"}}}\n",
+      "sameLaunchAccepted": true,
+      "retained": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-7\",\"owner\":\"parity-owner\",\"key\":\"missing-versus-empty-env\",\"phase\":\"running\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-7/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-7/stderr.log\"}}}\n",
+      "cancel": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-7\",\"owner\":\"parity-owner\",\"key\":\"missing-versus-empty-env\",\"phase\":\"terminal\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-7/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-7/stderr.log\"},\"cancellation\":{\"reason\":\"cancelled by owner\",\"stop\":\"graceful\",\"observed_exit\":{\"code\":-1,\"signal\":\"terminated\"}}}}\n"
+    }
+  },
+  {
+    "case": "cancel-wrong-owner",
+    "observation": {
+      "launch": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-8\",\"owner\":\"parity-owner\",\"key\":\"fenced\",\"phase\":\"starting\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-8/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-8/stderr.log\"}}}\n",
+      "before": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-8\",\"owner\":\"parity-owner\",\"key\":\"fenced\",\"phase\":\"running\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-8/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-8/stderr.log\"}}}\n",
+      "cancel": "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"custody handle belongs to a different owner\",\"type\":\"error\"}}\n",
+      "listOther": "{\"ok\":true,\"result\":[]}\n",
+      "retained": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-8\",\"owner\":\"parity-owner\",\"key\":\"fenced\",\"phase\":\"running\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-8/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-8/stderr.log\"}}}\n",
+      "cancelAsOwner": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-8\",\"owner\":\"parity-owner\",\"key\":\"fenced\",\"phase\":\"terminal\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-8/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-8/stderr.log\"},\"cancellation\":{\"reason\":\"cancelled by owner\",\"stop\":\"graceful\",\"observed_exit\":{\"code\":-1,\"signal\":\"terminated\"}}}}\n"
+    }
+  },
+  {
+    "case": "acknowledge-then-relaunch",
+    "observation": {
+      "launch": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-9\",\"owner\":\"parity-owner\",\"key\":\"acknowledge\",\"phase\":\"starting\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-9/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-9/stderr.log\"}}}\n",
+      "premature": "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"custody handle is not terminal\",\"type\":\"error\"}}\n",
+      "terminal": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-9\",\"owner\":\"parity-owner\",\"key\":\"acknowledge\",\"phase\":\"terminal\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-9/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-9/stderr.log\"},\"exit\":{\"code\":143,\"signal\":null}}}\n",
+      "acknowledge": "{\"ok\":true,\"result\":{\"acknowledged\":true}}\n",
+      "outputAfterAck": {
+        "stdout": "ENOENT",
+        "stderr": "ENOENT"
+      },
+      "getAfterAck": "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"unknown custody handle \\\"@parity:handle-9\\\"\",\"type\":\"error\"}}\n",
+      "relaunch": "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"custody key \\\"acknowledge\\\" for owner \\\"parity-owner\\\" was already acknowledged and cannot be relaunched\",\"type\":\"error\"}}\n",
+      "output": {
+        "stdout": "ready\nfinished\n",
+        "stderr": "retained diagnostic\n"
+      }
+    }
+  },
+  {
+    "case": "shutdown",
+    "observation": {
+      "launch": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-10\",\"owner\":\"parity-owner\",\"key\":\"shutdown\",\"phase\":\"starting\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-10/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-10/stderr.log\"}}}\n",
+      "before": "{\"ok\":true,\"result\":{\"handle\":\"@parity:handle-10\",\"owner\":\"parity-owner\",\"key\":\"shutdown\",\"phase\":\"running\",\"output\":{\"stdout_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-10/stdout.log\",\"stderr_ref\":\"@parity:root/botlake/processes/@parity:workspace-hash-1/@parity:handle-10/stderr.log\"}}}\n",
+      "child": {
+        "pid": 2,
+        "before": "present",
+        "after": "ESRCH"
+      },
+      "socket": {
+        "before": "socket",
+        "after": "ENOENT"
+      },
+      "output": {
+        "stdout": "ready\nreceived TERM\n",
+        "stderr": ""
+      }
+    }
+  },
+  {
+    "case": "signal-names-darwin",
+    "observation": {
+      "signals": [
+        {
+          "number": -1,
+          "name": "signal -1"
+        },
+        {
+          "number": 0,
+          "name": "signal 0"
+        },
+        {
+          "number": 1,
+          "name": "hangup"
+        },
+        {
+          "number": 2,
+          "name": "interrupt"
+        },
+        {
+          "number": 3,
+          "name": "quit"
+        },
+        {
+          "number": 4,
+          "name": "illegal instruction"
+        },
+        {
+          "number": 5,
+          "name": "trace/BPT trap"
+        },
+        {
+          "number": 6,
+          "name": "abort trap"
+        },
+        {
+          "number": 7,
+          "name": "EMT trap"
+        },
+        {
+          "number": 8,
+          "name": "floating point exception"
+        },
+        {
+          "number": 9,
+          "name": "killed"
+        },
+        {
+          "number": 10,
+          "name": "bus error"
+        },
+        {
+          "number": 11,
+          "name": "segmentation fault"
+        },
+        {
+          "number": 12,
+          "name": "bad system call"
+        },
+        {
+          "number": 13,
+          "name": "broken pipe"
+        },
+        {
+          "number": 14,
+          "name": "alarm clock"
+        },
+        {
+          "number": 15,
+          "name": "terminated"
+        },
+        {
+          "number": 16,
+          "name": "urgent I/O condition"
+        },
+        {
+          "number": 17,
+          "name": "suspended (signal)"
+        },
+        {
+          "number": 18,
+          "name": "suspended"
+        },
+        {
+          "number": 19,
+          "name": "continued"
+        },
+        {
+          "number": 20,
+          "name": "child exited"
+        },
+        {
+          "number": 21,
+          "name": "stopped (tty input)"
+        },
+        {
+          "number": 22,
+          "name": "stopped (tty output)"
+        },
+        {
+          "number": 23,
+          "name": "I/O possible"
+        },
+        {
+          "number": 24,
+          "name": "cputime limit exceeded"
+        },
+        {
+          "number": 25,
+          "name": "filesize limit exceeded"
+        },
+        {
+          "number": 26,
+          "name": "virtual timer expired"
+        },
+        {
+          "number": 27,
+          "name": "profiling timer expired"
+        },
+        {
+          "number": 28,
+          "name": "window size changes"
+        },
+        {
+          "number": 29,
+          "name": "information request"
+        },
+        {
+          "number": 30,
+          "name": "user defined signal 1"
+        },
+        {
+          "number": 31,
+          "name": "user defined signal 2"
+        },
+        {
+          "number": 32,
+          "name": "signal 32"
+        },
+        {
+          "number": 33,
+          "name": "signal 33"
+        },
+        {
+          "number": 34,
+          "name": "signal 34"
+        },
+        {
+          "number": 35,
+          "name": "signal 35"
+        },
+        {
+          "number": 36,
+          "name": "signal 36"
+        },
+        {
+          "number": 37,
+          "name": "signal 37"
+        },
+        {
+          "number": 38,
+          "name": "signal 38"
+        },
+        {
+          "number": 39,
+          "name": "signal 39"
+        },
+        {
+          "number": 40,
+          "name": "signal 40"
+        },
+        {
+          "number": 41,
+          "name": "signal 41"
+        },
+        {
+          "number": 42,
+          "name": "signal 42"
+        },
+        {
+          "number": 43,
+          "name": "signal 43"
+        },
+        {
+          "number": 44,
+          "name": "signal 44"
+        },
+        {
+          "number": 45,
+          "name": "signal 45"
+        },
+        {
+          "number": 46,
+          "name": "signal 46"
+        },
+        {
+          "number": 47,
+          "name": "signal 47"
+        },
+        {
+          "number": 48,
+          "name": "signal 48"
+        },
+        {
+          "number": 49,
+          "name": "signal 49"
+        },
+        {
+          "number": 50,
+          "name": "signal 50"
+        },
+        {
+          "number": 51,
+          "name": "signal 51"
+        },
+        {
+          "number": 52,
+          "name": "signal 52"
+        },
+        {
+          "number": 53,
+          "name": "signal 53"
+        },
+        {
+          "number": 54,
+          "name": "signal 54"
+        },
+        {
+          "number": 55,
+          "name": "signal 55"
+        },
+        {
+          "number": 56,
+          "name": "signal 56"
+        },
+        {
+          "number": 57,
+          "name": "signal 57"
+        },
+        {
+          "number": 58,
+          "name": "signal 58"
+        },
+        {
+          "number": 59,
+          "name": "signal 59"
+        },
+        {
+          "number": 60,
+          "name": "signal 60"
+        },
+        {
+          "number": 61,
+          "name": "signal 61"
+        },
+        {
+          "number": 62,
+          "name": "signal 62"
+        },
+        {
+          "number": 63,
+          "name": "signal 63"
+        },
+        {
+          "number": 64,
+          "name": "signal 64"
+        },
+        {
+          "number": 65,
+          "name": "signal 65"
+        }
+      ]
+    }
+  },
+  {
+    "case": "signal-names-linux",
+    "observation": {
+      "signals": [
+        {
+          "number": -1,
+          "name": "signal -1"
+        },
+        {
+          "number": 0,
+          "name": "signal 0"
+        },
+        {
+          "number": 1,
+          "name": "hangup"
+        },
+        {
+          "number": 2,
+          "name": "interrupt"
+        },
+        {
+          "number": 3,
+          "name": "quit"
+        },
+        {
+          "number": 4,
+          "name": "illegal instruction"
+        },
+        {
+          "number": 5,
+          "name": "trace/breakpoint trap"
+        },
+        {
+          "number": 6,
+          "name": "aborted"
+        },
+        {
+          "number": 7,
+          "name": "bus error"
+        },
+        {
+          "number": 8,
+          "name": "floating point exception"
+        },
+        {
+          "number": 9,
+          "name": "killed"
+        },
+        {
+          "number": 10,
+          "name": "user defined signal 1"
+        },
+        {
+          "number": 11,
+          "name": "segmentation fault"
+        },
+        {
+          "number": 12,
+          "name": "user defined signal 2"
+        },
+        {
+          "number": 13,
+          "name": "broken pipe"
+        },
+        {
+          "number": 14,
+          "name": "alarm clock"
+        },
+        {
+          "number": 15,
+          "name": "terminated"
+        },
+        {
+          "number": 16,
+          "name": "stack fault"
+        },
+        {
+          "number": 17,
+          "name": "child exited"
+        },
+        {
+          "number": 18,
+          "name": "continued"
+        },
+        {
+          "number": 19,
+          "name": "stopped (signal)"
+        },
+        {
+          "number": 20,
+          "name": "stopped"
+        },
+        {
+          "number": 21,
+          "name": "stopped (tty input)"
+        },
+        {
+          "number": 22,
+          "name": "stopped (tty output)"
+        },
+        {
+          "number": 23,
+          "name": "urgent I/O condition"
+        },
+        {
+          "number": 24,
+          "name": "CPU time limit exceeded"
+        },
+        {
+          "number": 25,
+          "name": "file size limit exceeded"
+        },
+        {
+          "number": 26,
+          "name": "virtual timer expired"
+        },
+        {
+          "number": 27,
+          "name": "profiling timer expired"
+        },
+        {
+          "number": 28,
+          "name": "window changed"
+        },
+        {
+          "number": 29,
+          "name": "I/O possible"
+        },
+        {
+          "number": 30,
+          "name": "power failure"
+        },
+        {
+          "number": 31,
+          "name": "bad system call"
+        },
+        {
+          "number": 32,
+          "name": "signal 32"
+        },
+        {
+          "number": 33,
+          "name": "signal 33"
+        },
+        {
+          "number": 34,
+          "name": "signal 34"
+        },
+        {
+          "number": 35,
+          "name": "signal 35"
+        },
+        {
+          "number": 36,
+          "name": "signal 36"
+        },
+        {
+          "number": 37,
+          "name": "signal 37"
+        },
+        {
+          "number": 38,
+          "name": "signal 38"
+        },
+        {
+          "number": 39,
+          "name": "signal 39"
+        },
+        {
+          "number": 40,
+          "name": "signal 40"
+        },
+        {
+          "number": 41,
+          "name": "signal 41"
+        },
+        {
+          "number": 42,
+          "name": "signal 42"
+        },
+        {
+          "number": 43,
+          "name": "signal 43"
+        },
+        {
+          "number": 44,
+          "name": "signal 44"
+        },
+        {
+          "number": 45,
+          "name": "signal 45"
+        },
+        {
+          "number": 46,
+          "name": "signal 46"
+        },
+        {
+          "number": 47,
+          "name": "signal 47"
+        },
+        {
+          "number": 48,
+          "name": "signal 48"
+        },
+        {
+          "number": 49,
+          "name": "signal 49"
+        },
+        {
+          "number": 50,
+          "name": "signal 50"
+        },
+        {
+          "number": 51,
+          "name": "signal 51"
+        },
+        {
+          "number": 52,
+          "name": "signal 52"
+        },
+        {
+          "number": 53,
+          "name": "signal 53"
+        },
+        {
+          "number": 54,
+          "name": "signal 54"
+        },
+        {
+          "number": 55,
+          "name": "signal 55"
+        },
+        {
+          "number": 56,
+          "name": "signal 56"
+        },
+        {
+          "number": 57,
+          "name": "signal 57"
+        },
+        {
+          "number": 58,
+          "name": "signal 58"
+        },
+        {
+          "number": 59,
+          "name": "signal 59"
+        },
+        {
+          "number": 60,
+          "name": "signal 60"
+        },
+        {
+          "number": 61,
+          "name": "signal 61"
+        },
+        {
+          "number": 62,
+          "name": "signal 62"
+        },
+        {
+          "number": 63,
+          "name": "signal 63"
+        },
+        {
+          "number": 64,
+          "name": "signal 64"
+        },
+        {
+          "number": 65,
+          "name": "signal 65"
+        }
+      ]
+    }
+  }
+]

@@ -1,0 +1,477 @@
+[
+  {
+    "case": "unary-result",
+    "observation": {
+      "frames": [
+        "{\"content_type\":\"application/json\",\"ok\":true,\"result\":{\"markup\":\"\\u003c\\u0026\\u003e\",\"raw\":[1e2,-0,9007199254740993]}}\n"
+      ],
+      "close": "eof"
+    }
+  },
+  {
+    "case": "stream",
+    "observation": {
+      "frames": [
+        "{\"protocol_version\":1,\"request_id\":\"stream\",\"stream\":true}\n",
+        "{\"emoji\":\"😀\",\"pid\":9007199254740993,\"handle\":\"process-00000000000000000000000000000001\",\"escaped\":\"\\u0061 \\\\\\\"\", \"raw\":[1e2, -0, 9007199254740993]}\n",
+        "null\n",
+        "{\"done\":true,\"protocol_version\":1,\"request_id\":\"stream\",\"result\":null,\"success\":true}\n"
+      ],
+      "close": "eof"
+    }
+  },
+  {
+    "case": "lake-error-before-opener",
+    "observation": {
+      "frames": [
+        "{\"error\":{\"type\":\"error\",\"code\":\"fixture\",\"message\":\"fixture \\u003c\\u0026\\u003e error\",\"details\":{\"raw\":[1e2,-0,9007199254740993]}},\"ok\":false}\n"
+      ],
+      "close": "eof"
+    }
+  },
+  {
+    "case": "lake-error-after-opener",
+    "observation": {
+      "frames": [
+        "{\"protocol_version\":1,\"request_id\":\"lake-error-after-opener\",\"stream\":true}\n",
+        "{\"emoji\":\"😀\",\"pid\":9007199254740993,\"handle\":\"process-00000000000000000000000000000001\",\"escaped\":\"\\u0061 \\\\\\\"\", \"raw\":[1e2, -0, 9007199254740993]}\n",
+        "{\"done\":true,\"error\":{\"type\":\"error\",\"code\":\"fixture\",\"message\":\"fixture \\u003c\\u0026\\u003e error\",\"details\":{\"raw\":[1e2,-0,9007199254740993]}},\"protocol_version\":1,\"request_id\":\"lake-error-after-opener\",\"success\":false}\n"
+      ],
+      "close": "eof"
+    }
+  },
+  {
+    "case": "non-200-reply",
+    "observation": {
+      "frames": [
+        "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"response ended; request delivery uncertain and was not replayed: lake rejected invocation: fixture rejected\",\"type\":\"error\"}}\n"
+      ],
+      "close": "eof"
+    }
+  },
+  {
+    "case": "relay-unknown-field",
+    "observation": {
+      "frames": [
+        "{\"protocol_version\":1,\"request_id\":\"relay-unknown-field\",\"stream\":true}\n",
+        "{\"emoji\":\"😀\",\"pid\":9007199254740993,\"handle\":\"process-00000000000000000000000000000001\",\"escaped\":\"\\u0061 \\\\\\\"\", \"raw\":[1e2, -0, 9007199254740993]}\n"
+      ],
+      "close": "eof"
+    }
+  },
+  {
+    "case": "relay-trailing-value",
+    "observation": {
+      "frames": [
+        "{\"protocol_version\":1,\"request_id\":\"relay-trailing-value\",\"stream\":true}\n"
+      ],
+      "close": "eof"
+    }
+  },
+  {
+    "case": "relay-wrong-id",
+    "observation": {
+      "frames": ["{\"protocol_version\":1,\"request_id\":\"relay-wrong-id\",\"stream\":true}\n"],
+      "close": "eof"
+    }
+  },
+  {
+    "case": "relay-no-opener",
+    "observation": {
+      "frames": [],
+      "close": "eof"
+    }
+  },
+  {
+    "case": "relay-duplicate-opener",
+    "observation": {
+      "frames": [
+        "{\"protocol_version\":1,\"request_id\":\"relay-duplicate-opener\",\"stream\":true}\n"
+      ],
+      "close": "eof"
+    }
+  },
+  {
+    "case": "relay-omitted-item",
+    "observation": {
+      "frames": [
+        "{\"protocol_version\":1,\"request_id\":\"relay-omitted-item\",\"stream\":true}\n"
+      ],
+      "close": "eof"
+    }
+  },
+  {
+    "case": "invocation-payload",
+    "observation": {
+      "frames": ["{\"content_type\":\"\",\"ok\":true,\"result\":null}\n"],
+      "close": "eof",
+      "request_id": "invocation-payload",
+      "method": "POST",
+      "path": "/v1/invoke",
+      "activation": [
+        {
+          "kind": "activate",
+          "generation": "@parity:id-1",
+          "v": 1
+        }
+      ],
+      "routes": [
+        {
+          "generation": "@parity:id-1",
+          "invocation_id": "@parity:id-2",
+          "request_id": "unary-result",
+          "workspace": "@parity:root/relay"
+        },
+        {
+          "generation": "@parity:id-1",
+          "invocation_id": "@parity:id-3",
+          "request_id": "stream",
+          "workspace": "@parity:root/relay"
+        },
+        {
+          "generation": "@parity:id-1",
+          "invocation_id": "@parity:id-4",
+          "request_id": "lake-error-before-opener",
+          "workspace": "@parity:root/relay"
+        },
+        {
+          "generation": "@parity:id-1",
+          "invocation_id": "@parity:id-5",
+          "request_id": "lake-error-after-opener",
+          "workspace": "@parity:root/relay"
+        },
+        {
+          "generation": "@parity:id-1",
+          "invocation_id": "@parity:id-6",
+          "request_id": "non-200-reply",
+          "workspace": "@parity:root/relay"
+        },
+        {
+          "generation": "@parity:id-1",
+          "invocation_id": "@parity:id-7",
+          "request_id": "relay-unknown-field",
+          "workspace": "@parity:root/relay"
+        },
+        {
+          "generation": "@parity:id-1",
+          "invocation_id": "@parity:id-8",
+          "request_id": "relay-trailing-value",
+          "workspace": "@parity:root/relay"
+        },
+        {
+          "generation": "@parity:id-1",
+          "invocation_id": "@parity:id-9",
+          "request_id": "relay-wrong-id",
+          "workspace": "@parity:root/relay"
+        },
+        {
+          "generation": "@parity:id-1",
+          "invocation_id": "@parity:id-10",
+          "request_id": "relay-no-opener",
+          "workspace": "@parity:root/relay"
+        },
+        {
+          "generation": "@parity:id-1",
+          "invocation_id": "@parity:id-11",
+          "request_id": "relay-duplicate-opener",
+          "workspace": "@parity:root/relay"
+        },
+        {
+          "generation": "@parity:id-1",
+          "invocation_id": "@parity:id-12",
+          "request_id": "relay-omitted-item",
+          "workspace": "@parity:root/relay"
+        },
+        {
+          "generation": "@parity:id-1",
+          "invocation_id": "@parity:id-13",
+          "request_id": "invocation-payload",
+          "workspace": "@parity:root/relay"
+        }
+      ],
+      "post": {
+        "generation": "@parity:id-1",
+        "input": "9007199254740992",
+        "invocation_id": "@parity:id-13",
+        "name": "invocation-payload",
+        "request_id": "invocation-payload",
+        "workspace": "@parity:root/relay"
+      },
+      "postKeys": ["generation", "input", "invocation_id", "name", "request_id", "workspace"]
+    }
+  },
+  {
+    "case": "stop-drain",
+    "observation": {
+      "before": {
+        "frames": [
+          "{\"ok\":true,\"result\":{\"coreVersion\":\"0.0.0-parity\",\"lakeWireVersion\":1,\"name\":\"stop-drain\",\"path\":\"@parity:root/stop-drain\",\"pid\":1,\"ready\":true}}\n"
+        ],
+        "close": "eof"
+      },
+      "control": [
+        {
+          "kind": "activate",
+          "generation": "@parity:id-14",
+          "v": 1
+        },
+        {
+          "kind": "drain",
+          "generation": "@parity:id-14",
+          "finish_ms": 5000,
+          "reason": "stop",
+          "v": 1
+        }
+      ],
+      "action": {
+        "frames": [
+          "{\"ok\":true,\"result\":{\"path\":\"@parity:root/stop-drain\",\"name\":\"stop-drain\",\"coreVersion\":\"0.0.0-parity\",\"lakeWireVersion\":1}}\n"
+        ],
+        "close": "eof"
+      },
+      "after": {
+        "frames": [
+          "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"unknown workspace: stop-drain\",\"type\":\"error\"}}\n"
+        ],
+        "close": "eof"
+      },
+      "postedOperations": ["held-unary", "complete-during-drain", "held-stream", "late-opener"],
+      "notAdmitted": {
+        "frames": [
+          "{\"ok\":false,\"error\":{\"code\":\"lake-stopping\",\"details\":{\"delivery\":\"not-admitted\",\"workspace\":\"@parity:root/stop-drain\"},\"message\":\"Lake is stopping\",\"type\":\"error\"}}\n"
+        ],
+        "close": "eof"
+      },
+      "uncertain": {
+        "frames": [
+          "{\"error\":{\"code\":\"lake-stopping\",\"details\":{\"delivery\":\"uncertain\",\"workspace\":\"@parity:root/stop-drain\"},\"message\":\"Lake is stopping\",\"type\":\"error\"},\"ok\":false}\n"
+        ],
+        "close": "eof"
+      },
+      "completed": {
+        "frames": ["{\"content_type\":\"\",\"ok\":true,\"result\":\"finished while draining\"}\n"],
+        "close": "eof"
+      },
+      "interruptedStream": {
+        "frames": [
+          "{\"protocol_version\":1,\"request_id\":\"held-stream\",\"stream\":true}\n",
+          "{\"emoji\":\"😀\",\"pid\":9007199254740993,\"handle\":\"process-00000000000000000000000000000001\",\"escaped\":\"\\u0061 \\\\\\\"\", \"raw\":[1e2, -0, 9007199254740993]}\n",
+          "{\"done\":true,\"error\":{\"code\":\"lake-stopping\",\"details\":{\"delivery\":\"uncertain\",\"workspace\":\"@parity:root/stop-drain\"},\"message\":\"Lake is stopping\",\"type\":\"error\"},\"protocol_version\":1,\"request_id\":\"held-stream\",\"success\":false}\n"
+        ],
+        "close": "eof"
+      },
+      "openerDuringDrain": {
+        "frames": [
+          "{\"protocol_version\":1,\"request_id\":\"late-opener\",\"stream\":true}\n",
+          "{\"done\":true,\"error\":{\"code\":\"lake-stopping\",\"details\":{\"delivery\":\"uncertain\",\"workspace\":\"@parity:root/stop-drain\"},\"message\":\"Lake is stopping\",\"type\":\"error\"},\"protocol_version\":1,\"request_id\":\"late-opener\",\"success\":false}\n"
+        ],
+        "close": "eof"
+      }
+    }
+  },
+  {
+    "case": "restart-drain",
+    "observation": {
+      "before": {
+        "frames": [
+          "{\"ok\":true,\"result\":{\"coreVersion\":\"0.0.0-parity\",\"lakeWireVersion\":1,\"name\":\"restart-drain\",\"path\":\"@parity:root/restart-drain\",\"pid\":2,\"ready\":true}}\n"
+        ],
+        "close": "eof"
+      },
+      "control": [
+        {
+          "kind": "activate",
+          "generation": "@parity:id-15",
+          "v": 1
+        },
+        {
+          "kind": "drain",
+          "generation": "@parity:id-15",
+          "finish_ms": 5000,
+          "reason": "restart",
+          "v": 1
+        },
+        {
+          "kind": "activate",
+          "generation": "@parity:id-16",
+          "v": 1
+        }
+      ],
+      "action": {
+        "frames": [
+          "{\"ok\":true,\"result\":{\"path\":\"@parity:root/restart-drain\",\"name\":\"restart-drain\",\"coreVersion\":\"0.0.0-parity\",\"lakeWireVersion\":1}}\n"
+        ],
+        "close": "eof"
+      },
+      "after": {
+        "frames": [
+          "{\"ok\":true,\"result\":{\"coreVersion\":\"0.0.0-parity\",\"lakeWireVersion\":1,\"name\":\"restart-drain\",\"path\":\"@parity:root/restart-drain\",\"pid\":3,\"ready\":true}}\n"
+        ],
+        "close": "eof"
+      },
+      "postedOperations": ["held-unary", "complete-during-drain", "held-stream", "late-opener"],
+      "notAdmitted": {
+        "frames": [
+          "{\"ok\":false,\"error\":{\"code\":\"lake-restarting\",\"details\":{\"delivery\":\"not-admitted\",\"workspace\":\"@parity:root/restart-drain\"},\"message\":\"Lake is restarting\",\"type\":\"error\"}}\n"
+        ],
+        "close": "eof"
+      },
+      "uncertain": {
+        "frames": [
+          "{\"error\":{\"code\":\"lake-restarting\",\"details\":{\"delivery\":\"uncertain\",\"workspace\":\"@parity:root/restart-drain\"},\"message\":\"Lake is restarting\",\"type\":\"error\"},\"ok\":false}\n"
+        ],
+        "close": "eof"
+      },
+      "completed": {
+        "frames": ["{\"content_type\":\"\",\"ok\":true,\"result\":\"finished while draining\"}\n"],
+        "close": "eof"
+      },
+      "interruptedStream": {
+        "frames": [
+          "{\"protocol_version\":1,\"request_id\":\"held-stream\",\"stream\":true}\n",
+          "{\"emoji\":\"😀\",\"pid\":9007199254740993,\"handle\":\"process-00000000000000000000000000000001\",\"escaped\":\"\\u0061 \\\\\\\"\", \"raw\":[1e2, -0, 9007199254740993]}\n",
+          "{\"done\":true,\"error\":{\"code\":\"lake-restarting\",\"details\":{\"delivery\":\"uncertain\",\"workspace\":\"@parity:root/restart-drain\"},\"message\":\"Lake is restarting\",\"type\":\"error\"},\"protocol_version\":1,\"request_id\":\"held-stream\",\"success\":false}\n"
+        ],
+        "close": "eof"
+      },
+      "openerDuringDrain": {
+        "frames": [
+          "{\"protocol_version\":1,\"request_id\":\"late-opener\",\"stream\":true}\n",
+          "{\"done\":true,\"error\":{\"code\":\"lake-restarting\",\"details\":{\"delivery\":\"uncertain\",\"workspace\":\"@parity:root/restart-drain\"},\"message\":\"Lake is restarting\",\"type\":\"error\"},\"protocol_version\":1,\"request_id\":\"late-opener\",\"success\":false}\n"
+        ],
+        "close": "eof"
+      }
+    }
+  },
+  {
+    "case": "lake-death-mid-stream",
+    "observation": {
+      "frames": [
+        "{\"protocol_version\":1,\"request_id\":\"lake-death-mid-stream\",\"stream\":true}\n",
+        "{\"emoji\":\"😀\",\"pid\":9007199254740993,\"handle\":\"process-00000000000000000000000000000001\",\"escaped\":\"\\u0061 \\\\\\\"\", \"raw\":[1e2, -0, 9007199254740993]}\n"
+      ],
+      "close": "eof",
+      "before": {
+        "frames": [
+          "{\"ok\":true,\"result\":{\"coreVersion\":\"0.0.0-parity\",\"lakeWireVersion\":1,\"name\":\"crash\",\"path\":\"@parity:root/crash\",\"pid\":4,\"ready\":true}}\n"
+        ],
+        "close": "eof"
+      },
+      "after": {
+        "frames": [
+          "{\"ok\":true,\"result\":{\"coreVersion\":\"0.0.0-parity\",\"lakeWireVersion\":1,\"name\":\"crash\",\"path\":\"@parity:root/crash\",\"pid\":5,\"ready\":true}}\n"
+        ],
+        "close": "eof"
+      },
+      "control": [
+        {
+          "kind": "activate",
+          "generation": "@parity:id-17",
+          "v": 1
+        },
+        {
+          "kind": "activate",
+          "generation": "@parity:id-18",
+          "v": 1
+        }
+      ],
+      "replacementReply": {
+        "frames": ["{\"content_type\":\"\",\"ok\":true,\"result\":null}\n"],
+        "close": "eof"
+      },
+      "postedOperations": ["lake-death-mid-stream", "ping"]
+    }
+  },
+  {
+    "case": "duplicate-name",
+    "observation": {
+      "frames": [
+        "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"duplicate workspace name: owner\",\"type\":\"error\"}}\n"
+      ],
+      "close": "eof",
+      "control": [],
+      "members": {
+        "frames": [
+          "{\"ok\":true,\"result\":[{\"path\":\"@parity:root/crash\",\"name\":\"crash\",\"coreVersion\":\"0.0.0-parity\",\"lakeWireVersion\":1},{\"path\":\"@parity:root/owner\",\"name\":\"owner\",\"coreVersion\":\"0.0.0-parity\",\"lakeWireVersion\":1},{\"path\":\"@parity:root/relay\",\"name\":\"relay\",\"coreVersion\":\"0.0.0-parity\",\"lakeWireVersion\":1},{\"path\":\"@parity:root/restart-drain\",\"name\":\"restart-drain\",\"coreVersion\":\"0.0.0-parity\",\"lakeWireVersion\":1}]}\n"
+        ],
+        "close": "eof"
+      }
+    }
+  },
+  {
+    "case": "incompatible-lake-wire-version",
+    "observation": {
+      "frames": [
+        "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"incompatible lake wire protocol: supervisor lakeWireVersion=1, lake lakeWireVersion=2 (frame v=1); install compatible supervisor and @botlake/core versions\",\"type\":\"error\"}}\n"
+      ],
+      "close": "eof",
+      "control": [],
+      "resolved": {
+        "frames": [
+          "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"unknown workspace: incompatible\",\"type\":\"error\"}}\n"
+        ],
+        "close": "eof"
+      },
+      "retry": {
+        "frames": [
+          "{\"ok\":true,\"result\":{\"path\":\"@parity:root/incompatible\",\"name\":\"incompatible\",\"coreVersion\":\"0.0.0-parity\",\"lakeWireVersion\":1}}\n"
+        ],
+        "close": "eof"
+      }
+    }
+  },
+  {
+    "case": "lease-already-owned",
+    "observation": {
+      "frames": [
+        "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"lake database is already owned by another supervisor\",\"type\":\"error\"}}\n"
+      ],
+      "close": "eof",
+      "members": {
+        "frames": ["{\"ok\":true,\"result\":[]}\n"],
+        "close": "eof"
+      },
+      "released": {
+        "frames": [
+          "{\"ok\":true,\"result\":{\"path\":\"@parity:root/owner\",\"name\":\"owner\",\"coreVersion\":\"0.0.0-parity\",\"lakeWireVersion\":1}}\n"
+        ],
+        "close": "eof"
+      },
+      "acquired": {
+        "frames": [
+          "{\"ok\":true,\"result\":{\"path\":\"@parity:root/owner\",\"name\":\"owner\",\"coreVersion\":\"0.0.0-parity\",\"lakeWireVersion\":1}}\n"
+        ],
+        "close": "eof"
+      }
+    }
+  },
+  {
+    "case": "stop-cleanup-failure",
+    "observation": {
+      "stdout": "",
+      "stderr": "error [botlake]: lake drain failed: map[code:runtime details:<nil> message:cleanup-boom type:error]\n",
+      "exitCode": 1,
+      "signalCode": null,
+      "control": [
+        {
+          "kind": "activate",
+          "generation": "@parity:id-19",
+          "v": 1
+        },
+        {
+          "kind": "drain",
+          "generation": "@parity:id-19",
+          "finish_ms": 5000,
+          "reason": "stop",
+          "v": 1
+        }
+      ],
+      "resolved": {
+        "frames": [
+          "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"unknown workspace: cleanup\",\"type\":\"error\"}}\n"
+        ],
+        "close": "eof"
+      }
+    }
+  }
+]

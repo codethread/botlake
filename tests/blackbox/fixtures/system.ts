@@ -11,8 +11,8 @@ type Env = Record<string, string | undefined>;
 
 export interface Supervisor {
   pid: number;
-  /** Stops through the admin CLI; throws if the watchdog had to kill the process. */
-  stop(): Promise<void>;
+  /** Stop through the admin CLI (or a supplied wire request). A signal, nonzero exit or watchdog fails the test. */
+  stop(issueStop?: () => Promise<void>): Promise<void>;
   /** Last-resort cleanup after a failed test; a no-op once stopped. */
   kill(): void;
 }
@@ -33,9 +33,9 @@ interface System {
   cli(args: string[], ok?: boolean): Promise<unknown>;
   /** Starts another supervisor, for tests that need a second home. */
   startSupervisor(env: Env): Promise<Supervisor>;
-  /** Sends exactly these bytes on one supervisor connection and returns the reply. */
-  wire(bytes: string | Uint8Array): Promise<string>;
-  stopSupervisor(): Promise<void>;
+  /** Send exactly these bytes, optionally end the write half, and read UTF-8 through peer EOF. */
+  wire(bytes: string | Uint8Array, halfClose?: boolean): Promise<string>;
+  stopSupervisor(issueStop?: () => Promise<void>): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -66,8 +66,33 @@ export async function install(path: string, dependencies: Record<string, string>
   if (code !== 0) throw new Error(error);
 }
 
+async function within<T>(pending: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      pending,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(message));
+        }, ms);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function system(): Promise<System> {
   const dir = await mkdtemp(join(tmpdir(), "botlake-system-"));
+  try {
+    return await setup(dir);
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function setup(dir: string): Promise<System> {
   const home = join(dir, "botlake");
   const { supervisor: supervisorBin, admin: adminBin, bl } = await executables();
   // PATH finds the selected admin as `botlake`. Tests may add fake programs beside `blBin`.
@@ -125,55 +150,80 @@ export async function system(): Promise<System> {
     PATH: `${bin}:${process.env["PATH"] ?? ""}`,
   };
 
+  let supervisorCount = 0;
   async function startSupervisor(supervisorEnv: Env): Promise<Supervisor> {
+    // Keep diagnostics without waiting for stderr EOF from any descendants.
+    const stderr = Bun.file(join(dir, `supervisor-${++supervisorCount}.stderr`));
     const daemon = Bun.spawn([supervisorBin, "start"], {
       env: supervisorEnv,
       stdout: "pipe",
-      stderr: "pipe",
+      stderr,
     });
-    const stderr = new Response(daemon.stderr).text();
+    const running = () => daemon.exitCode === null && daemon.signalCode === null;
+    const kill = () => {
+      if (running()) daemon.kill("SIGKILL");
+    };
     const reader = daemon.stdout.getReader();
-    const first = await reader.read();
-    reader.releaseLock();
-    if (!new TextDecoder().decode(first.value).includes('"ready":true')) {
-      daemon.kill("SIGKILL");
-      throw new Error(`${supervisorBin} start did not become ready:\n${await stderr}`);
+    const readReady = async () => {
+      const expected = '{"ready":true}\n';
+      let line = "";
+      while (line.length < expected.length) {
+        const { done, value } = await reader.read();
+        if (done) throw new Error("EOF before the supervisor ready line");
+        // Check the exact bytes through LF and reject a bad prefix without buffering more.
+        line += Buffer.from(value).toString("latin1", 0, expected.length - line.length);
+        if (!expected.startsWith(line))
+          throw new Error(`Invalid supervisor ready line: ${JSON.stringify(line)}`);
+      }
+    };
+    try {
+      await within(readReady(), 10_000, "No supervisor ready line within 10 s");
+    } catch (cause) {
+      kill();
+      await daemon.exited;
+      throw new Error(`${supervisorBin} start did not become ready:\n${await stderr.text()}`, {
+        cause,
+      });
+    } finally {
+      reader.releaseLock();
     }
-    return {
-      pid: daemon.pid,
-      async stop() {
-        // Go allows a lake 10 s to reply stopped, so a stuck lake can hold `stop` that long.
-        // On timeout the watchdog kills the supervisor and the admin `stop` alike.
-        const watchdog = new AbortController();
-        const timer = setTimeout(() => {
-          watchdog.abort();
-          daemon.kill("SIGKILL");
-        }, 20000);
-        let failure: Error | undefined;
-        try {
-          if (daemon.exitCode === null && daemon.signalCode === null)
-            await run(adminBin, ["stop"], true, supervisorEnv, watchdog.signal);
-        } catch (error) {
-          failure = error instanceof Error ? error : new Error(String(error));
-          daemon.kill("SIGKILL");
+
+    async function stop(issueStop?: () => Promise<void>): Promise<void> {
+      const admin = new AbortController();
+      const stopAndWait = async () => {
+        if (running()) {
+          if (issueStop === undefined)
+            await run(adminBin, ["stop"], true, supervisorEnv, admin.signal);
+          else await issueStop();
         }
         await daemon.exited;
-        clearTimeout(timer);
-        if (watchdog.signal.aborted)
-          throw new Error(`Supervisor ${daemon.pid} did not stop within 20 s:\n${await stderr}`, {
-            cause: failure,
-          });
-        if (failure !== undefined) throw failure;
-      },
-      kill() {
-        if (daemon.exitCode === null && daemon.signalCode === null) daemon.kill("SIGKILL");
-      },
-    };
+      };
+      try {
+        await within(stopAndWait(), 20_000, `Supervisor ${daemon.pid} did not stop within 20 s`);
+      } catch (error) {
+        admin.abort();
+        // Signal only our daemon. Give this independent shutdown the full 10 s lake
+        // stop budget plus time for custody cleanup before escalating to SIGKILL.
+        if (running()) {
+          daemon.kill("SIGTERM");
+          const timer = setTimeout(kill, 20_000);
+          try {
+            await daemon.exited;
+          } finally {
+            clearTimeout(timer);
+          }
+        }
+        throw error;
+      }
+      if (daemon.signalCode !== null || daemon.exitCode !== 0)
+        throw new Error(
+          `Supervisor ${daemon.pid} exited ${daemon.signalCode ?? String(daemon.exitCode)}:\n${await stderr.text()}`,
+        );
+    }
+
+    let stopping: Promise<void> | undefined;
+    return { pid: daemon.pid, stop: (issueStop) => (stopping ??= stop(issueStop)), kill };
   }
-  const supervisor = await startSupervisor(env).catch(async (error: unknown) => {
-    await rm(dir, { recursive: true, force: true });
-    throw error;
-  });
 
   async function run(
     binary: string,
@@ -208,6 +258,8 @@ export async function system(): Promise<System> {
 
     return JSON.parse(output);
   }
+
+  const supervisor = await startSupervisor(env);
   return {
     dir,
     home,
@@ -243,28 +295,37 @@ export async function system(): Promise<System> {
       run(blBin, ["--workspace", workspace, "--input", JSON.stringify(input), op], ok),
     cli: (args, ok) => run(blBin, args, ok),
     startSupervisor,
-    wire(bytes) {
+    wire(bytes, halfClose = false) {
       return new Promise((resolveResult, reject) => {
         const connection = createConnection({ path: join(home, "botlake.sock") });
-        connection.setEncoding("utf8");
-        let buffer = "";
+        const chunks: Buffer[] = [];
         connection.setTimeout(5000, () => {
           connection.destroy(new Error("Wire response timed out"));
         });
         connection.on("connect", () => {
-          connection.write(bytes);
+          if (halfClose) connection.end(bytes);
+          else connection.write(bytes);
         });
-        connection.on("data", (chunk: string) => {
-          buffer += chunk;
+        connection.on("data", (chunk: Buffer) => {
+          chunks.push(chunk);
         });
         connection.on("end", () => {
-          resolveResult(buffer);
-          connection.destroy();
+          try {
+            resolveResult(
+              new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
+                Buffer.concat(chunks),
+              ),
+            );
+          } catch (cause) {
+            reject(new Error("Non-UTF-8 wire response", { cause }));
+          } finally {
+            connection.destroy();
+          }
         });
         connection.on("error", reject);
       });
     },
-    stopSupervisor: () => supervisor.stop(),
+    stopSupervisor: (issueStop) => supervisor.stop(issueStop),
     async close() {
       try {
         await supervisor.stop();
