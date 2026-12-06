@@ -133,8 +133,10 @@ describe("lifecycle vectors", () => {
       expect(state.controls).toEqual(controls(recorded));
       expect(state.settled.at(-1)).toMatchObject({ operation: reason, outcome: { ok: true } });
 
-      // Go answers stop and restart with the member as it was resolved before the drain.
-      expect([ok(memberResult(before))]).toEqual(frames(recorded["action"]));
+      // Go answers a stop with the member it resolved, and a restart with the replacement.
+      const answered = reason === "stop" ? before : publishedAt(state.registry, path);
+      expect(answered.generation).toBe(reason === "stop" ? first : "@parity:id-16");
+      expect([ok(memberResult(answered))]).toEqual(frames(recorded["action"]));
 
       const after = resolve(state.registry, name, "", identity);
       expect([

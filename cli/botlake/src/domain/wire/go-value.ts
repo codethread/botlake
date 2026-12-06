@@ -2,17 +2,52 @@
  * JSON values as Go sees them after decoding into `any`: numbers become float64, objects become
  * maps. Used where Go re-encodes or prints a value the supervisor did not write itself.
  */
-import type { GoJson } from "./encode.ts";
+import { quote } from "./encode.ts";
 
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 /**
- * A validated JSON value decoded as Go decodes into `any`, ready for `encodeLine`: keys sort as a
- * Go map's, the last duplicate wins and numbers round through float64. Go's float64 encoding and
- * JavaScript's number formatting agree except for negative zero.
+ * A validated JSON value as Go re-encodes it after decoding into `any`: keys sort as a Go map's,
+ * the last duplicate wins, strings take Go's escaping and numbers round through float64. Go's
+ * float64 encoding and JavaScript's number formatting agree except for negative zero. Written with
+ * an explicit stack, since values may nest as deep as the scanner allows.
  */
-export function goValue(bytes: Uint8Array): GoJson {
-  return toGo(parse(bytes));
+export function goValue(bytes: Uint8Array): Uint8Array {
+  const out: string[] = [];
+  const work: ({ readonly value: Json } | string)[] = [{ value: parse(bytes) }];
+  for (let next = work.pop(); next !== undefined; next = work.pop()) {
+    if (typeof next === "string") {
+      out.push(next);
+      continue;
+    }
+    const { value } = next;
+    if (value === null || typeof value !== "object") {
+      out.push(scalar(value));
+      continue;
+    }
+    const entries = isArray(value)
+      ? value.map((item) => ["", item] as const)
+      : Object.entries(value)
+          .toSorted(([a], [b]) => compareBytes(a, b))
+          .map(([key, item]) => [`${quote(key)}:`, item] as const);
+    const parts: ({ readonly value: Json } | string)[] = [isArray(value) ? "[" : "{"];
+    for (const [index, [prefix, item]] of entries.entries())
+      parts.push(`${index > 0 ? "," : ""}${prefix}`, { value: item });
+    parts.push(isArray(value) ? "]" : "}");
+    work.push(...parts.toReversed());
+  }
+  return encoder.encode(out.join(""));
+}
+
+/** False when Go could not decode the value into `any`: a number overflows float64. */
+export function fitsFloat64(bytes: Uint8Array): boolean {
+  const work: Json[] = [parse(bytes)];
+  for (let value = work.pop(); value !== undefined; value = work.pop()) {
+    if (typeof value === "number" && !Number.isFinite(value)) return false;
+    if (value !== null && typeof value === "object")
+      work.push(...(isArray(value) ? value : Object.values(value)));
+  }
+  return true;
 }
 
 /** A JSON value, or its absence (Go's nil), as `fmt` prints it with `%v`. */
@@ -41,15 +76,10 @@ function parse(bytes: Uint8Array): Json {
   return JSON.parse(utf8.decode(bytes)) as Json;
 }
 
-function toGo(value: Json): GoJson {
-  if (typeof value === "number") return new TextEncoder().encode(formatNumber(value));
-  if (value === null || typeof value !== "object") return value;
-  if (isArray(value)) return value.map((item) => toGo(item));
-  return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, toGo(item)]));
-}
-
-function formatNumber(value: number): string {
-  return Object.is(value, -0) ? "-0" : String(value);
+function scalar(value: null | boolean | number | string): string {
+  if (typeof value === "string") return quote(value);
+  if (typeof value === "number") return Object.is(value, -0) ? "-0" : String(value);
+  return String(value);
 }
 
 function formatValue(value: Json): string {

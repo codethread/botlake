@@ -146,6 +146,20 @@ describe("frame-ordering table", () => {
     expect(wrongLater.anomaly).toBe("lake returned a mismatched invocation ID");
   });
 
+  test("the drained code is read as Go reads it: any case, last string wins", () => {
+    for (const error of [
+      '{"Code":"drained"}',
+      '{"code":"drained","code":null}',
+      '{"code":1,"CODE":"drained"}',
+    ])
+      expect(run([drain(), frame("error", `,"error":${error}`)]).frames).toEqual([
+        uncertainUnary(),
+      ]);
+    expect(run([frame("error", ',"error":{"code":"drained","code":"other"}')]).frames).toEqual([
+      '{"error":{"code":"drained","code":"other"},"ok":false}\n',
+    ]);
+  });
+
   test("the runner's drained error without a drain is a protocol violation", () => {
     expect(run([drained])).toMatchObject({
       frames: [],

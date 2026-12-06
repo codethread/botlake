@@ -575,7 +575,14 @@ const machine = machineSetup.createMachine({
         {
           guard: (args: Args) => stopFailure(args.context) !== undefined,
           target: "failed",
-          actions: [failWith(({ context }) => stopFailure(context) ?? ""), withdraw, discard, fail],
+          actions: [
+            failWith(({ context }) => stopFailure(context) ?? ""),
+            // Relays of a withdrawn generation settle unseen; keep none for inspection.
+            assign({ invocations: {} }),
+            withdraw,
+            discard,
+            fail,
+          ],
         },
         {
           guard: ({ context }: Args) => context.replace,

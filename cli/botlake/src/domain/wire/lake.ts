@@ -6,8 +6,9 @@
 import * as Result from "effect/Result";
 
 import type { DrainReason } from "./client.ts";
-import { type DecodeError, decodeObject } from "./decode.ts";
+import { DecodeError, decodeObject } from "./decode.ts";
 import { encodeLine, encodeValue } from "./encode.ts";
+import { fitsFloat64 } from "./go-value.ts";
 
 export const lakeWireVersion = 1;
 
@@ -57,7 +58,7 @@ export interface LakeReply {
 }
 
 export function decodeLakeReply(line: Uint8Array): Result.Result<LakeReply, DecodeError> {
-  return Result.map(
+  const decoded = Result.map(
     decodeObject(line, {
       v: "integer",
       kind: "string",
@@ -80,6 +81,13 @@ export function decodeLakeReply(line: Uint8Array): Result.Result<LakeReply, Deco
       phase: reply.phase,
       error: reply.error,
     }),
+  );
+  // Go decodes `info` and `error` into `any`, where a number that overflows float64 fails.
+  if (Result.isFailure(decoded)) return decoded;
+  const { info, error } = decoded.success;
+  if ([info, error].every((value) => value === undefined || fitsFloat64(value))) return decoded;
+  return Result.fail(
+    new DecodeError({ message: "json: cannot unmarshal number into Go value of type float64" }),
   );
 }
 

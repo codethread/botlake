@@ -426,6 +426,20 @@ describe("stop", () => {
     expect(settled(driven)).toMatchObject({ outcome: { ok: true } });
   });
 
+  test("a failed stop keeps no in-flight invocations", () => {
+    const driven = drive(
+      [
+        admit("i1"),
+        stop,
+        { type: "DEADLINE", generation: "g1", deadline: "stop" },
+        exit("g1", { code: null, signal: "SIGKILL" }),
+      ],
+      readyMember(),
+    );
+    expect(driven.snapshot.value).toBe("failed");
+    expect(driven.snapshot.context.invocations).toEqual({});
+  });
+
   test("a restart whose drain fails starts no replacement", () => {
     const driven = drive(
       [

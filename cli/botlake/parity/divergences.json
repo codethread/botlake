@@ -413,5 +413,16 @@
     "go": true,
     "bun": false,
     "reserved": true
+  },
+  {
+    "area": "Invalid stop reply",
+    "case": "lifecycle/stop-reply-read-error",
+    "field": "/killedAndReaped",
+    "reason": "Go returns the read or decode error without waiting for the runner, which may keep the lease; kill and reap it before reporting.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": false,
+    "bun": true,
+    "reserved": true
   }
 ]

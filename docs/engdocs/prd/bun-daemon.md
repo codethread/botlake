@@ -238,7 +238,7 @@ Each is recorded in a machine-readable list that the parity tool uses as its all
 | Legacy host | Dead code remains | Not ported | Unreachable since the standalone cutover |
 | Result inside a stream | Written after the opener | Response ended without a terminal | One terminal per response |
 | Exit observed during startup | A buffered ready may still publish, then recovery starts | The start fails; the generation is never published | Never publish an exited process |
-| Invalid stop reply | Returns without waiting for the runner | Kills and reaps, then reports | A runner left behind keeps the lease |
+| Invalid stop reply, or a reply read error during a stop | Returns without waiting for the runner | Kills and reaps, then reports | A runner left behind keeps the lease |
 | Unexpected reply while ready | Reported by the next stop | Logged on arrival | The next stop is unrelated |
 
 ## Parity

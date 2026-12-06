@@ -25,6 +25,8 @@ export function validateEnvChange(
   if (operation === "env-add") {
     if (change.value === undefined)
       return Result.fail("env add requires a value (use an empty string to set an empty value)");
+    // Go's os.Setenv refuses this; Bun would accept it, then fail every later spawn.
+    if (change.value.includes("\0")) return Result.fail("setenv: invalid argument");
     return Result.succeed({ action: "add", name: change.name, value: change.value });
   }
   if (change.value !== undefined) return Result.fail("env remove takes only a name");

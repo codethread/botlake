@@ -21,7 +21,6 @@ import {
   runtimeScriptUnavailable,
 } from "../../src/domain/lake/workspace.ts";
 import { frame } from "../../src/domain/wire/client.ts";
-import { goQuote, sprint } from "../../src/domain/wire/go-value.ts";
 import { wireReply } from "./go-vectors.ts";
 import { bytes, reply, text } from "./support.ts";
 
@@ -86,6 +85,19 @@ describe("visibility", () => {
   test("a rejected event leaves the registry untouched", () => {
     const registry = feed(emptyRegistry, "/a", started("/a", "a", "g"));
     expect(apply(registry, "/a", { type: "ACTIVATED", generation: "old" }).registry).toBe(registry);
+  });
+
+  test("during shutdown starts and restarts are refused; stops proceed", () => {
+    const registry = beginShutdown(feed(emptyRegistry, "/a", started("/a", "a", "g")));
+    for (const event of [
+      { type: "START", env: null },
+      { type: "RESTART", env: null },
+    ] as const) {
+      const refused = apply(registry, event.type === "START" ? "/b" : "/a", event);
+      expect(refused.step).toMatchObject({ accepted: false, commands: [] });
+      expect(refused.registry).toBe(registry);
+    }
+    expect(apply(registry, "/a", { type: "STOP", reason: "stop" }).step.accepted).toBe(true);
   });
 
   test("during shutdown an exit removes the member without a replacement", () => {
@@ -221,6 +233,7 @@ describe("environment changes", () => {
     ["env-remove", "A", "", "env remove takes only a name"],
     ["env-add", "A", "", undefined],
     ["env-remove", "A", undefined, undefined],
+    ["env-add", "A", "a\0b", "setenv: invalid argument"],
   ])("%s %j %j", (operation, name, value, message) => {
     const result = validateEnvChange(operation, { name, value });
     if (message === undefined) expect(Result.isSuccess(result)).toBe(true);
@@ -236,44 +249,5 @@ describe("environment changes", () => {
     expect(text(frame({ ok: true, result: envChangeResult(valid.success) }))).toBe(
       wireReply(operation),
     );
-  });
-});
-
-describe("Go formatting", () => {
-  // Captured from Go 1.26 with fmt.Sprintf("%v") of json.Unmarshal into any, and "%q".
-  test.each([
-    ["null", "<nil>"],
-    ["true", "true"],
-    ['"s p"', "s p"],
-    ["-0", "-0"],
-    ["5000", "5000"],
-    ["123456", "123456"],
-    ["1234567", "1.234567e+06"],
-    ["1e6", "1e+06"],
-    ["0.0001", "0.0001"],
-    ["0.00001", "1e-05"],
-    ["-2.25e-7", "-2.25e-07"],
-    ["9007199254740993", "9.007199254740992e+15"],
-    ["1e21", "1e+21"],
-    ["123456789012", "1.23456789012e+11"],
-    ['[1,"a",[true,null],{}]', "[1 a [true <nil>] map[]]"],
-    ['{"b":{"z":1,"a":[]},"a":"x y","é":2,"A":3}', "map[A:3 a:x y b:map[a:[] z:1] é:2]"],
-  ])("%%v of %s", (json, expected) => {
-    expect(sprint(bytes(json))).toBe(expected);
-  });
-
-  test("%v of absence", () => {
-    expect(sprint()).toBe("<nil>");
-  });
-
-  test.each([
-    ["ok", '"ok"'],
-    ['a"b\\c', '"a\\"b\\\\c"'],
-    ["tab\tnl\n\u0001\u007F", '"tab\\tnl\\n\\x01\\x7f"'],
-    ["é😀", '"é😀"'],
-    [" ", '"\\u2028"'],
-    ["", '""'],
-  ])("%%q of %j", (value, expected) => {
-    expect(goQuote(value)).toBe(expected);
   });
 });

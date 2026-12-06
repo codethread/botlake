@@ -23,7 +23,7 @@ import {
 
 export interface Registry {
   readonly members: ReadonlyMap<string, MemberSnapshot>;
-  /** Set once shutdown begins: an exit then removes its member without a replacement. */
+  /** Set once shutdown begins: starts and restarts are refused, and an exit removes its member. */
   readonly stopping: boolean;
 }
 
@@ -63,6 +63,8 @@ export function apply(
   event: RegistryEvent,
 ): { readonly registry: Registry; readonly step: Step } {
   const current = registry.members.get(path) ?? createMember(path);
+  if (registry.stopping && (event.type === "START" || event.type === "RESTART"))
+    return { registry, step: { snapshot: current, commands: [], accepted: false } };
   const result = step(current, complete(registry, path, event));
   if (!result.accepted) return { registry, step: result };
   const members = new Map(registry.members);
@@ -79,10 +81,7 @@ export function member(registry: Registry, path: string): Member | undefined {
 
 /** Published members sorted by path, as Go sorts them. */
 export function published(registry: Registry): readonly Member[] {
-  return [...registry.members.values()]
-    .map((snapshot) => view(snapshot))
-    .filter((found): found is Member => found !== undefined)
-    .toSorted((a, b) => compareBytes(a.path, b.path));
+  return visible(registry).toSorted((a, b) => compareBytes(a.path, b.path));
 }
 
 /**
@@ -100,7 +99,7 @@ export function resolve(
   const named =
     pathLike || target === ""
       ? undefined
-      : published(registry).find((candidate) => candidate.name === target);
+      : visible(registry).find((candidate) => candidate.name === target);
   if (named !== undefined) return Result.succeed(named);
   const canonicalPath = canonical(isAbsolute(target) || cwd === "" ? target : join(cwd, target));
   const found = canonicalPath === undefined ? undefined : member(registry, canonicalPath);
@@ -176,13 +175,19 @@ export function status(registry: Registry, facts: SupervisorFacts): GoJson {
 
 function complete(registry: Registry, path: string, event: RegistryEvent): MemberEvent {
   if (event.type === "REPLY") {
-    const nameTaken = published(registry).some(
+    const nameTaken = visible(registry).some(
       (other) => other.path !== path && other.name === event.reply.name,
     );
     return { ...event, nameTaken };
   }
   if (event.type === "EXIT") return { ...event, recover: !registry.stopping };
   return event;
+}
+
+function visible(registry: Registry): Member[] {
+  return [...registry.members.values()]
+    .map((snapshot) => view(snapshot))
+    .filter((found): found is Member => found !== undefined);
 }
 
 function view(snapshot: MemberSnapshot): Member | undefined {

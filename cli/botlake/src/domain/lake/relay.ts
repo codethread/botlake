@@ -162,12 +162,18 @@ function abandon(state: RelayState, anomaly: string): RelayStep {
   return { state: { ...state, phase: "done" }, frames: [], anomaly };
 }
 
-/** The error's string `code`, as Go reads it into a struct; `""` when there is none. */
+/**
+ * The error's `code`, as Go reads it into `struct{ Code string }` ignoring the error: names match
+ * case-insensitively, the last string wins, and null or other types leave it unchanged.
+ */
 function errorCode(error: Uint8Array): string {
   const scanned = scan(error);
   if (Result.isFailure(scanned)) return "";
-  const code = scanned.success.members?.findLast((member) => member.name === "code");
-  return code !== undefined && isString(error, code.value) ? decodeString(error, code.value) : "";
+  let code = "";
+  for (const member of scanned.success.members ?? [])
+    if (member.name.toLowerCase() === "code" && isString(error, member.value))
+      code = decodeString(error, member.value);
+  return code;
 }
 
 function text(bytes: Uint8Array): string {
