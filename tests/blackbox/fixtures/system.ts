@@ -1,26 +1,47 @@
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, symlink } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { buildCli } from "../../../scripts/build-cli.ts";
+import { executables } from "./executables.ts";
 
 export const source = resolve(import.meta.dir, "../../..");
+
+type Env = Record<string, string | undefined>;
+
+export interface Supervisor {
+  pid: number;
+  /** Stops through the admin CLI; throws if the watchdog had to kill the process. */
+  stop(): Promise<void>;
+  /** Last-resort cleanup after a failed test; a no-op once stopped. */
+  kill(): void;
+}
 
 interface System {
   dir: string;
   home: string;
-  botlakeBin: string;
+  /** Selected by BOTLAKE_SUPERVISOR; only ever runs `start`. */
+  supervisorBin: string;
+  /** Selected by BOTLAKE_ADMIN; also the `botlake` found through PATH. */
+  adminBin: string;
   blBin: string;
-  env: Record<string, string | undefined>;
+  env: Env;
   packages: Record<string, string>;
   workspace(name: string, extensions: string[]): Promise<string>;
   botlake(args: string[], ok?: boolean): Promise<unknown>;
   bl(workspace: string, op: string, input: unknown, ok?: boolean): Promise<unknown>;
   cli(args: string[], ok?: boolean): Promise<unknown>;
-  wire(request: unknown): Promise<string>;
+  /** Starts another supervisor, for tests that need a second home. */
+  startSupervisor(env: Env): Promise<Supervisor>;
+  /** Sends exactly these bytes on one supervisor connection and returns the reply. */
+  wire(bytes: string): Promise<string>;
   stopSupervisor(): Promise<void>;
   close(): Promise<void>;
+}
+
+/** One newline-terminated JSON request, for `wire`. */
+export function requestLine(request: unknown): string {
+  return `${JSON.stringify(request)}\n`;
 }
 
 export async function install(path: string, dependencies: Record<string, string>): Promise<void> {
@@ -48,10 +69,13 @@ export async function install(path: string, dependencies: Record<string, string>
 export async function system(): Promise<System> {
   const dir = await mkdtemp(join(tmpdir(), "botlake-system-"));
   const home = join(dir, "botlake");
+  const { supervisor: supervisorBin, admin: adminBin, bl } = await executables();
+  // PATH finds the selected admin as `botlake`. Tests may add fake programs beside `blBin`.
   const bin = join(dir, "bin");
-  const botlakeBin = join(bin, "botlake");
   const blBin = join(bin, "bl");
-  await buildCli(bin, "dev");
+  await mkdir(bin);
+  await symlink(adminBin, join(bin, "botlake"));
+  await symlink(bl, blBin);
 
   async function pack(path: string, name: string): Promise<string> {
     const tarball = join(dir, `${name}.tgz`);
@@ -101,16 +125,67 @@ export async function system(): Promise<System> {
     PATH: `${bin}:${process.env["PATH"] ?? ""}`,
   };
 
-  const daemon = Bun.spawn([botlakeBin, "start"], { env, stdout: "pipe", stderr: "pipe" });
-  const stderr = new Response(daemon.stderr).text();
-  const reader = daemon.stdout.getReader();
-  const first = await reader.read();
-  reader.releaseLock();
-  if (!new TextDecoder().decode(first.value).includes('"ready":true'))
-    throw new Error(await stderr);
+  async function startSupervisor(supervisorEnv: Env): Promise<Supervisor> {
+    const daemon = Bun.spawn([supervisorBin, "start"], {
+      env: supervisorEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const stderr = new Response(daemon.stderr).text();
+    const reader = daemon.stdout.getReader();
+    const first = await reader.read();
+    reader.releaseLock();
+    if (!new TextDecoder().decode(first.value).includes('"ready":true')) {
+      daemon.kill("SIGKILL");
+      throw new Error(`${supervisorBin} start did not become ready:\n${await stderr}`);
+    }
+    return {
+      pid: daemon.pid,
+      async stop() {
+        // Go allows a lake 10 s to reply stopped, so a stuck lake can hold `stop` that long.
+        let killed = false;
+        const watchdog = setTimeout(() => {
+          killed = true;
+          daemon.kill("SIGKILL");
+        }, 20000);
+        let failure: Error | undefined;
+        try {
+          if (daemon.exitCode === null && daemon.signalCode === null)
+            await run(adminBin, ["stop"], true, supervisorEnv);
+        } catch (error) {
+          failure = error instanceof Error ? error : new Error(String(error));
+          daemon.kill("SIGKILL");
+        }
+        await daemon.exited;
+        clearTimeout(watchdog);
+        if (killed)
+          throw new Error(`Supervisor ${daemon.pid} did not stop within 20 s:\n${await stderr}`, {
+            cause: failure,
+          });
+        if (failure !== undefined) throw failure;
+      },
+      kill() {
+        if (daemon.exitCode === null && daemon.signalCode === null) daemon.kill("SIGKILL");
+      },
+    };
+  }
+  const supervisor = await startSupervisor(env).catch(async (error: unknown) => {
+    await rm(dir, { recursive: true, force: true });
+    throw error;
+  });
 
-  async function run(binary: string, args: string[], ok = true): Promise<unknown> {
-    const child = Bun.spawn([binary, ...args], { cwd: dir, env, stdout: "pipe", stderr: "pipe" });
+  async function run(
+    binary: string,
+    args: string[],
+    ok = true,
+    runEnv: Env = env,
+  ): Promise<unknown> {
+    const child = Bun.spawn([binary, ...args], {
+      cwd: dir,
+      env: runEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
     const [code, output, error] = await Promise.all([
       child.exited,
       new Response(child.stdout).text(),
@@ -130,22 +205,11 @@ export async function system(): Promise<System> {
 
     return JSON.parse(output);
   }
-  async function stopSupervisor(): Promise<void> {
-    const timeout = setTimeout(() => {
-      daemon.kill("SIGKILL");
-    }, 10000);
-    try {
-      if (daemon.exitCode === null) await run(botlakeBin, ["stop"]);
-      await daemon.exited;
-    } finally {
-      clearTimeout(timeout);
-    }
-  }
-
   return {
     dir,
     home,
-    botlakeBin,
+    supervisorBin,
+    adminBin,
     blBin,
     env,
     packages,
@@ -171,11 +235,12 @@ export async function system(): Promise<System> {
       await install(path, { ...packages, zod: "^4.6.7" });
       return path;
     },
-    botlake: (args, ok) => run(botlakeBin, args, ok),
+    botlake: (args, ok) => run(adminBin, args, ok),
     bl: (workspace, op, input, ok) =>
       run(blBin, ["--workspace", workspace, "--input", JSON.stringify(input), op], ok),
     cli: (args, ok) => run(blBin, args, ok),
-    wire(request) {
+    startSupervisor,
+    wire(bytes) {
       return new Promise((resolveResult, reject) => {
         const connection = createConnection({ path: join(home, "botlake.sock") });
         connection.setEncoding("utf8");
@@ -184,7 +249,7 @@ export async function system(): Promise<System> {
           connection.destroy(new Error("Wire response timed out"));
         });
         connection.on("connect", () => {
-          connection.write(`${JSON.stringify(request)}\n`);
+          connection.write(bytes);
         });
         connection.on("data", (chunk: string) => {
           buffer += chunk;
@@ -196,10 +261,10 @@ export async function system(): Promise<System> {
         connection.on("error", reject);
       });
     },
-    stopSupervisor,
+    stopSupervisor: () => supervisor.stop(),
     async close() {
       try {
-        await stopSupervisor();
+        await supervisor.stop();
       } finally {
         await rm(dir, { recursive: true, force: true });
       }

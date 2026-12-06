@@ -1,7 +1,18 @@
+import { existsSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
+
+/** How every Bun executable is compiled; the blackbox suite proves the autoload flags hold. */
+export const bunCompileFlags = [
+  "--compile",
+  "--bytecode",
+  "--format=esm",
+  // Compiled executables otherwise read .env and bunfig.toml from the working directory.
+  "--no-compile-autoload-dotenv",
+  "--no-compile-autoload-bunfig",
+];
 
 export async function buildCli(destination: string, profile: "dev" | "release" = "release") {
   const output = resolve(destination);
@@ -31,6 +42,35 @@ export async function buildCli(destination: string, profile: "dev" | "release" =
     join(root, "cli/bl"),
   );
   await run(["install", "-m", "755", executable(messages), join(output, "bl")], root);
+  await buildBunSupervisor(output);
+}
+
+async function buildBunSupervisor(output: string): Promise<void> {
+  const cwd = join(root, "cli/botlake");
+  if (!existsSync(join(cwd, "node_modules")))
+    throw new Error(`${cwd} has no dependencies; run bun install --frozen-lockfile there`);
+  // Go derives the build ID from its VCS stamp; reuse it so both executables report one ID.
+  const version: unknown = JSON.parse(await run([join(output, "botlake"), "--version"], root));
+  if (
+    typeof version !== "object" ||
+    version === null ||
+    !("cli_build_id" in version) ||
+    typeof version.cli_build_id !== "string"
+  )
+    throw new Error("Go botlake --version did not report a cli_build_id");
+  await run(
+    [
+      "bun",
+      "build",
+      ...bunCompileFlags,
+      "--define",
+      `BOTLAKE_BUILD_ID=${JSON.stringify(version.cli_build_id)}`,
+      "--outfile",
+      join(output, "botlake-bun"),
+      "src/entrypoints/main.ts",
+    ],
+    cwd,
+  );
 }
 
 function executable(messages: string): string {

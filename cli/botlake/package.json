@@ -1,0 +1,18 @@
+{
+  "name": "@botlake/supervisor",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "bun test"
+  },
+  "dependencies": {
+    "effect": "4.2.0",
+    "xstate": "5.33.3"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.4"
+  },
+  "patchedDependencies": {
+    "xstate@5.33.3": "../../patches/xstate@5.33.3.patch"
+  }
+}

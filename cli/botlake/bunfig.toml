@@ -1,0 +1,8 @@
+# Repeats the root install policy; Bun reads bunfig.toml only from the install directory.
+# The root's minimumReleaseAgeExcludes list only covers @botlake packages, which this package never installs.
+[install]
+registry = "https://registry.npmjs.org"
+linker = "isolated"
+minimumReleaseAge = 604800 # 7 days
+# Pinned exactly and evaluated by the Effect spike before the plan adopted it.
+minimumReleaseAgeExcludes = ["effect"]

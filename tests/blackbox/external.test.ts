@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import { Runtime, type Context } from "@botlake/core";
 import { z } from "zod";
 
-import { system, install } from "./fixtures/system.ts";
+import { install, requestLine, system } from "./fixtures/system.ts";
 
 const extensionSchema = z.compile(
   z.object({
@@ -107,13 +107,15 @@ export default {name:"outside",activate(ctx){ctx.register(op);ctx.register(defin
     expect(
       z.compile(z.object({ ok: z.literal(true), result: z.literal("wire-caller") })).parse(
         JSON.parse(
-          await host.wire({
-            protocol_version: 1,
-            request_id: "identity",
-            operation: "invoke",
-            workspace: "beta",
-            payload: { name: "caller", input: {}, identity: " wire-caller " },
-          }),
+          await host.wire(
+            requestLine({
+              protocol_version: 1,
+              request_id: "identity",
+              operation: "invoke",
+              workspace: "beta",
+              payload: { name: "caller", input: {}, identity: " wire-caller " },
+            }),
+          ),
         ),
       ).result,
     ).toBe("wire-caller");
@@ -145,13 +147,15 @@ export default {name:"outside",activate(ctx){ctx.register(op);ctx.register(defin
     const unicode = "世界🙂—".repeat(50000);
     const relayed = z.compile(z.object({ ok: z.literal(true), result: z.string() })).parse(
       JSON.parse(
-        await host.wire({
-          protocol_version: 1,
-          request_id: "unicode-peer",
-          operation: "invoke",
-          workspace: "alpha",
-          payload: { name: "relay", input: { value: unicode } },
-        }),
+        await host.wire(
+          requestLine({
+            protocol_version: 1,
+            request_id: "unicode-peer",
+            operation: "invoke",
+            workspace: "alpha",
+            payload: { name: "relay", input: { value: unicode } },
+          }),
+        ),
       ),
     );
     expect(relayed.result === unicode).toBe(true);
@@ -166,13 +170,15 @@ export default {name:"outside",activate(ctx){ctx.register(op);ctx.register(defin
     });
     expect(await new Response(streamCli.stdout).text()).toBe("1\n2\n");
     expect(await streamCli.exited).toBe(0);
-    const streaming = await host.wire({
-      protocol_version: 1,
-      request_id: "stream",
-      operation: "invoke",
-      workspace: "alpha",
-      payload: { name: "numbers", input: {} },
-    });
+    const streaming = await host.wire(
+      requestLine({
+        protocol_version: 1,
+        request_id: "stream",
+        operation: "invoke",
+        workspace: "alpha",
+        payload: { name: "numbers", input: {} },
+      }),
+    );
     const frames: unknown[] = streaming
       .trim()
       .split("\n")

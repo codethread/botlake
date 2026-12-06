@@ -18,7 +18,7 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
-import { source, system } from "../tests/blackbox/fixtures/system.ts";
+import { source, type Supervisor, system } from "../tests/blackbox/fixtures/system.ts";
 
 const token = process.env["NPM_TOKEN"];
 assert.ok(
@@ -49,7 +49,7 @@ const verdict = z.object({
 });
 
 const host = await system();
-let supervisor: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined;
+let supervisor: Supervisor | undefined;
 try {
   const origin = join(host.dir, "origin.git");
   const repo = join(host.dir, "repo");
@@ -143,12 +143,7 @@ export const lake = createLake({
 
   log("restart the lake with NPM_TOKEN and retry");
   await host.stopSupervisor();
-  supervisor = Bun.spawn([host.botlakeBin, "start"], {
-    env: { ...host.env, NPM_TOKEN: token },
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  await waitForReady(supervisor.stdout);
+  supervisor = await host.startSupervisor({ ...host.env, NPM_TOKEN: token });
   await host.botlake(["lake", "start", "--workspace", repo]);
   await cli(["workflow", "complete", fixAccess, "retry"]);
 
@@ -351,11 +346,12 @@ export const lake = createLake({
     throw new Error(`Timed out waiting for gate ${title}`);
   }
 } finally {
-  if (supervisor !== undefined) {
-    Bun.spawnSync([host.botlakeBin, "stop"], { env: host.env });
-    await supervisor.exited;
+  try {
+    await supervisor?.stop();
+  } finally {
+    supervisor?.kill();
+    await host.close();
   }
-  await host.close();
 }
 
 async function retitleChangelog(repo: string, version: string, title: string): Promise<void> {
@@ -369,13 +365,6 @@ async function retitleChangelog(repo: string, version: string, title: string): P
 
 function manifestVersion(text: string): string {
   return z.object({ version: z.string() }).parse(JSON.parse(text)).version;
-}
-
-async function waitForReady(stdout: ReadableStream<Uint8Array>): Promise<void> {
-  const reader = stdout.getReader();
-  const first = await reader.read();
-  reader.releaseLock();
-  assert.match(new TextDecoder().decode(first.value), /"ready":true/u);
 }
 
 function sh(argv: string[], cwd: string): string {

@@ -14,7 +14,7 @@
     "format:check": "oxfmt --check . .botlake",
     "lint": "oxlint --deny-warnings . .botlake",
     "lint:fix": "oxlint --fix --deny-warnings . .botlake",
-    "typecheck": "tsc --noEmit && tsc -p plugins/paseo/tsconfig.json",
+    "typecheck": "tsc --noEmit && tsc -p plugins/paseo/tsconfig.json && tsc -p cli/botlake/tsconfig.json",
     "check": "bun run changelog:check && bun run typecheck && bun run lint && bun run format:check",
     "changelog": "bun scripts/changelog.ts query",
     "changelog:generate": "bun scripts/changelog.ts generate",
@@ -23,6 +23,7 @@
     "prepare": "husky",
     "build:cli": "bun scripts/build-cli.ts",
     "test": "bun test tests/blackbox --parallel --randomize",
+    "test:botlake": "cd cli/botlake && bun test",
     "check:go": "cd cli && go vet ./...",
     "check:rust": "cd cli/bl && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings"
   },

@@ -9,9 +9,11 @@ enable_tools = ["bun", "go", "rust"]
 
 [tasks.bootstrap]
 alias = "default"
-description = "Restore agent skills, install workspace dependencies and build the Botlake CLIs"
+description = "Restore agent skills, install workspace and supervisor dependencies and build the Botlake CLIs"
 run = '''
 bun install --frozen-lockfile
+# The Bun supervisor package keeps its own lockfile outside the root workspace.
+(cd cli/botlake && bun install --frozen-lockfile)
 bun run -- skillbox sync
 bun run build:cli
 '''

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { ManualClock, Runtime } from "@botlake/core";
 import { z } from "zod";
 
-import { system } from "./fixtures/system.ts";
+import { requestLine, system } from "./fixtures/system.ts";
 
 const lakes = z.compile(z.array(z.object({ name: z.string() })));
 const status = z.compile(z.object({ hostPid: z.number() }));
@@ -92,12 +92,14 @@ export default {name:"probe",activate(ctx){
     for (let attempt = 0; attempt < 1000; attempt++) {
       const response = frame.parse(
         JSON.parse(
-          await host.wire({
-            protocol_version: 1,
-            request_id: crypto.randomUUID(),
-            operation: "lake-status",
-            workspace: "alpha",
-          }),
+          await host.wire(
+            requestLine({
+              protocol_version: 1,
+              request_id: crypto.randomUUID(),
+              operation: "lake-status",
+              workspace: "alpha",
+            }),
+          ),
         ),
       );
       if (response.ok) {

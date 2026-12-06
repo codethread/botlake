@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
-import { system } from "./fixtures/system.ts";
+import { type Supervisor, system } from "./fixtures/system.ts";
 
 async function run(
   binary: string,
@@ -294,7 +294,7 @@ test("incompatible runner wire versions fail before publication and release the 
 test("an overdue resource stop is force killed and releases its lease", async () => {
   const host = await system();
   const secondHome = join(host.dir, "forced-second-home");
-  let second: ReturnType<typeof Bun.spawn> | undefined;
+  let second: Supervisor | undefined;
   try {
     const workspace = await host.workspace("forced-stop", ["./stuck.ts"]);
     await Bun.write(
@@ -312,23 +312,14 @@ test("an overdue resource stop is force killed and releases its lease", async ()
 
     await mkdir(secondHome);
     const secondEnv = { ...host.env, BL_HOME: secondHome };
-    const daemon = Bun.spawn([host.botlakeBin, "start"], {
-      env: secondEnv,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    second = daemon;
-    const reader = daemon.stdout.getReader();
-    expect(new TextDecoder().decode((await reader.read()).value)).toContain('"ready":true');
-    reader.releaseLock();
+    second = await host.startSupervisor(secondEnv);
     expect(
-      (await run(host.botlakeBin, ["lake", "start", "--workspace", workspace], secondEnv)).code,
+      (await run(host.adminBin, ["lake", "start", "--workspace", workspace], secondEnv)).code,
     ).toBe(0);
-    expect((await run(host.botlakeBin, ["stop"], secondEnv)).code).toBe(0);
-    await second.exited;
+    await second.stop();
     second = undefined;
   } finally {
-    second?.kill("SIGKILL");
+    second?.kill();
     await host.close();
     await rm(secondHome, { recursive: true, force: true });
   }
@@ -354,7 +345,7 @@ export default {name:"descriptor",activate(ctx){ctx.register(defineOp({name:"lea
 test("failed and competing starts do not publish or retain the database lease", async () => {
   const host = await system();
   const secondHome = join(host.dir, "second-home");
-  let second: ReturnType<typeof Bun.spawn> | undefined;
+  let second: Supervisor | undefined;
   try {
     const first = await host.workspace("first", []);
     const { version: coreVersion } = z
@@ -381,33 +372,24 @@ test("failed and competing starts do not publish or retain the database lease", 
 
     await mkdir(secondHome);
     const secondEnv = { ...host.env, BL_HOME: secondHome };
-    const daemon = Bun.spawn([host.botlakeBin, "start"], {
-      env: secondEnv,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    second = daemon;
-    const reader = daemon.stdout.getReader();
-    expect(new TextDecoder().decode((await reader.read()).value)).toContain('"ready":true');
-    reader.releaseLock();
+    second = await host.startSupervisor(secondEnv);
     const alias = join(host.dir, "first-alias");
     await symlink(first, alias);
-    const rejected = await run(host.botlakeBin, ["lake", "start", "--workspace", alias], secondEnv);
+    const rejected = await run(host.adminBin, ["lake", "start", "--workspace", alias], secondEnv);
     expect(rejected.code).not.toBe(0);
     expect(rejected.stderr).toContain("already owned by another supervisor");
 
     await host.botlake(["lake", "stop", "--workspace", first]);
     expect(
-      (await run(host.botlakeBin, ["lake", "start", "--workspace", alias], secondEnv)).code,
+      (await run(host.adminBin, ["lake", "start", "--workspace", alias], secondEnv)).code,
     ).toBe(0);
-    expect(
-      (await run(host.botlakeBin, ["lake", "stop", "--workspace", alias], secondEnv)).code,
-    ).toBe(0);
-    expect((await run(host.botlakeBin, ["stop"], secondEnv)).code).toBe(0);
-    await second.exited;
+    expect((await run(host.adminBin, ["lake", "stop", "--workspace", alias], secondEnv)).code).toBe(
+      0,
+    );
+    await second.stop();
     second = undefined;
   } finally {
-    second?.kill("SIGKILL");
+    second?.kill();
     await host.close();
     await rm(secondHome, { recursive: true, force: true });
   }

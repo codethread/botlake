@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
-import { install, system } from "./fixtures/system.ts";
+import { install, requestLine, system } from "./fixtures/system.ts";
 
 interface CliResult {
   code: number;
@@ -43,7 +43,7 @@ export default {name:"caller",activate(ctx){ctx.register(defineOp({name:"caller"
       ["lake", "start", "--workspace", workspace],
       "",
       { BL_ACTOR: "lake-startup" },
-      host.botlakeBin,
+      host.adminBin,
     );
     expect(started.code).toBe(0);
 
@@ -93,7 +93,7 @@ export default {name:"caller",activate(ctx){ctx.register(defineOp({name:"caller"
       ],
       "",
       {},
-      host.botlakeBin,
+      host.adminBin,
     );
     expect(evaluated.code).toBe(0);
     expect(evaluated.stderr).toContain("diagnostic");
@@ -109,7 +109,7 @@ export default {name:"caller",activate(ctx){ctx.register(defineOp({name:"caller"
       ],
       "",
       { BL_ACTOR: "eval-environment" },
-      host.botlakeBin,
+      host.adminBin,
     );
     expect(JSON.parse(evalCaller.stdout)).toEqual({
       forwarded: {
@@ -128,7 +128,7 @@ export default {name:"caller",activate(ctx){ctx.register(defineOp({name:"caller"
       ["lake", "eval", "--workspace", "nodes", "--identity", "invalid", "return null;"],
       "",
       {},
-      host.botlakeBin,
+      host.adminBin,
     );
     expect(evalIdentityFlag.code).toBe(1);
     expect(evalIdentityFlag.stderr).toContain("flag provided but not defined: -identity");
@@ -192,13 +192,15 @@ export default {name:"commands",activate(ctx){
     );
 
     const invalid: unknown = JSON.parse(
-      await host.wire({
-        protocol_version: 1,
-        request_id: "invalid-invoke",
-        operation: "invoke",
-        workspace: "cli",
-        payload: null,
-      }),
+      await host.wire(
+        requestLine({
+          protocol_version: 1,
+          request_id: "invalid-invoke",
+          operation: "invoke",
+          workspace: "cli",
+          payload: null,
+        }),
+      ),
     );
     expect(invalid).toMatchObject({
       ok: false,
@@ -302,7 +304,7 @@ process.exit(Number(process.env.BIN_EXIT??0));
     });
     const args = ["--workspace", "literal", "@not-a-file", ":stdin", "--", "", "--help"];
     const child = Bun.spawn(
-      [host.botlakeBin, "bin", "run", "--workspace", "executables", "probe", ...args],
+      [host.adminBin, "bin", "run", "--workspace", "executables", "probe", ...args],
       {
         cwd: host.dir,
         env: { ...host.env, BIN_VALUE: "caller", BIN_EXIT: "7" },
@@ -330,11 +332,11 @@ process.exit(Number(process.env.BIN_EXIT??0));
       host,
       ["bin", "run", "--workspace", "executables", "probe"],
       true,
-      host.botlakeBin,
+      host.adminBin,
     );
     expect(terminal.code).toBe(0);
     expect(JSON.parse(terminal.output)).toMatchObject({ tty: true, columns: 64, input: null });
-    const cat = Bun.spawn([host.botlakeBin, "bin", "--workspace", "executables", "run", "cat"], {
+    const cat = Bun.spawn([host.adminBin, "bin", "--workspace", "executables", "run", "cat"], {
       cwd: host.dir,
       env: host.env,
       stdin: new Blob(["unquoted text\n"]),
@@ -378,7 +380,7 @@ test("botlake init bootstraps Batteries without replacing selected configuration
       ["init", "--workspace", workspace, "--name", "fresh"],
       "",
       {},
-      host.botlakeBin,
+      host.adminBin,
     );
     expect(initialized.code).toBe(0);
     expect(JSON.parse(initialized.stdout)).toMatchObject({ created: true, name: "fresh" });
@@ -601,9 +603,8 @@ export default {name:"payloads",activate(ctx){
     const unavailable = { BL_HOME: join(host.dir, "absent") };
     expect((await runCli(host, ["--help"], "", unavailable)).stdout).toContain("--identity");
     expect((await runCli(host, ["--identity", "offline", "--help"], "", unavailable)).code).toBe(0);
-    const completion = (
-      await runCli(host, ["completions", "zsh"], "", unavailable, host.botlakeBin)
-    ).stdout;
+    const completion = (await runCli(host, ["completions", "zsh"], "", unavailable, host.adminBin))
+      .stdout;
     expect(completion).toContain("--identity=[Set caller identity (overrides BL_ACTOR)]");
     expect(completion).toContain("for key in workspace cwd worktree-root git-common-dir identity");
     const blankIdentity = await runCli(
