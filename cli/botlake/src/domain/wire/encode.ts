@@ -39,33 +39,13 @@ export function encodeValue(value: GoJson): Uint8Array {
   return concat(parts);
 }
 
-const shortEscapes: ReadonlyMap<number, string> = new Map([
-  [0x22, '\\"'],
-  [0x5c, "\\\\"],
-  [0x0a, "\\n"],
-  [0x0d, "\\r"],
-  [0x09, "\\t"],
-  [0x08, "\\b"],
-  [0x0c, "\\f"],
-]);
-
-/** Code points Go writes as `\\u` escapes besides other control characters: HTML and JS line breaks. */
-const unicodeEscapes: ReadonlySet<number> = new Set([0x3c, 0x3e, 0x26, 0x2028, 0x2029]);
-
-/** A string as Go quotes it, including its HTML escaping. */
+/** JSON's built-in quoter plus Go's HTML/line-break escaping and lone-surrogate replacement. */
 export function quote(value: string): string {
-  let out = '"';
-  for (const char of value) {
-    const code = char.codePointAt(0) ?? 0;
-    const short = shortEscapes.get(code);
-    if (short !== undefined) out += short;
-    else if (code < 0x20 || unicodeEscapes.has(code))
-      out += `\\u${code.toString(16).padStart(4, "0")}`;
-    // Go decodes a lone surrogate escape to the replacement character, then writes it as is.
-    else if (code >= 0xd800 && code <= 0xdfff) out += "\uFFFD";
-    else out += char;
-  }
-  return `${out}"`;
+  return JSON.stringify(value.toWellFormed()).replaceAll(
+    /[<>&\u2028\u2029]/gu,
+    // oxlint-disable-next-line unicorn/prefer-code-point -- each match is exactly one BMP code unit.
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
 }
 
 function write(value: GoJson, parts: (string | Uint8Array)[]): void {
@@ -120,12 +100,19 @@ function compareBytes(a: string, b: string): number {
 }
 
 export function concat(parts: readonly (string | Uint8Array)[]): Uint8Array {
-  const chunks = parts.map((part) => (typeof part === "string" ? encoder.encode(part) : part));
-  const out = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.length, 0));
+  // Encode into the final frame, rather than allocating a byte array for every key and separator.
+  const size = parts.reduce(
+    (n, part) => n + (typeof part === "string" ? Buffer.byteLength(part) : part.byteLength),
+    0,
+  );
+  const out = Buffer.allocUnsafe(size);
   let offset = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, offset);
-    offset += chunk.length;
+  for (const part of parts) {
+    if (typeof part === "string") offset += out.write(part, offset);
+    else {
+      out.set(part, offset);
+      offset += part.byteLength;
+    }
   }
   return out;
 }

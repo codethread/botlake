@@ -202,3 +202,35 @@ test("a persistently broken sink is written once per line after the first failed
   expect(sizes.reduce((sum, size) => sum + size, 0)).toBeLessThanOrEqual(2 * 100 * line.length);
   expect(sink.inspect()).toMatchObject({ bufferedBytes: 0, droppedLines: 99 });
 });
+
+test("a file batch reports drops after the batch; a cut notice retains its OS error", async () => {
+  const first = Promise.withResolvers<void>();
+  const batch = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const writes: string[] = [];
+  const sink = stderrLogging(async (bytes) => {
+    writes.push(bytes.toString());
+    if (writes.length === 1) await first.promise;
+    if (writes.length === 2) {
+      started.resolve();
+      await batch.promise;
+    }
+    if (writes.length === 3) throw new WriteFailure(1, new Error("ENOSPC"));
+  }, 6);
+  for (const line of ["a\n", "b\n", "c\n"]) sink.enqueue(line);
+  first.resolve();
+  await started.promise;
+  sink.enqueue("full\n");
+  batch.resolve();
+  await sink.flush();
+  expect(writes.slice(0, 2)).toEqual(["a\n", "b\nc\n"]);
+  expect(writes[2]).toContain('"droppedLines":1');
+  expect(sink.inspect()).toEqual({
+    bufferedBytes: 0,
+    droppedLines: 1,
+    lastWriteError: "Error: ENOSPC",
+  });
+  sink.enqueue("x\n");
+  await sink.flush();
+  expect(writes[4]).toContain('"droppedLines":1');
+});

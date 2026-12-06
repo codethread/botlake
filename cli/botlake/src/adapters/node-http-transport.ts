@@ -1,4 +1,4 @@
-import { type IncomingMessage, request } from "node:http";
+import { type ClientRequest, type IncomingMessage, request } from "node:http";
 
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -33,29 +33,27 @@ export const nodeHttpTransport: LakeTransport = {
     Effect.gen(function* () {
       let incoming: IncomingMessage | undefined;
       let rejectedBytes = 0;
-      const abort = new AbortController();
+      let call: ClientRequest | undefined;
       const cancel = Effect.sync(() => {
-        abort.abort();
+        call?.destroy();
       });
       yield* Effect.addFinalizer(() => cancel);
       const reply = yield* Effect.callback<IncomingMessage, LakeRequestFailed>((resume) => {
-        const call = request(
+        const req = request(
           {
             socketPath: socket,
             path: "/v1/invoke",
             method: "POST",
             agent: false,
             headers: { "content-type": "application/json", "content-length": body.byteLength },
-            signal: abort.signal,
           },
           (response) => {
             incoming = response;
             resume(Effect.succeed(response));
           },
         );
-        observeBuffer?.(
-          () => call.writableLength + (incoming?.readableLength ?? 0) + rejectedBytes,
-        );
+        call = req;
+        observeBuffer?.(() => req.writableLength + (incoming?.readableLength ?? 0) + rejectedBytes);
         const fail = (cause: unknown) => {
           resume(
             Effect.fail(
@@ -63,9 +61,9 @@ export const nodeHttpTransport: LakeTransport = {
             ),
           );
         };
-        call.on("error", fail);
+        req.on("error", fail);
         // A lake never upgrades; the request would otherwise wait for a response that never comes.
-        call.on("upgrade", (response, connection) => {
+        req.on("upgrade", (response, connection) => {
           connection.destroy();
           resume(
             Effect.fail(
@@ -76,11 +74,11 @@ export const nodeHttpTransport: LakeTransport = {
             ),
           );
         });
-        // Only the first resume counts, so this settles a request that closed with no reply.
-        call.on("close", () => {
-          fail("connection closed before a reply");
+        // A normal close after headers already settled the request; only a missing reply is a failure.
+        req.on("close", () => {
+          if (incoming === undefined) fail("connection closed before a reply");
         });
-        call.end(body);
+        req.end(body);
         return cancel;
       });
       if (reply.statusCode !== 200) {

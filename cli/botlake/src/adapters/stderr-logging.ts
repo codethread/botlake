@@ -1,4 +1,4 @@
-import { write } from "node:fs";
+import { fstatSync, write } from "node:fs";
 
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
@@ -10,6 +10,17 @@ const newlineByte = 0x0a;
 
 /** One OS write carries whatever is already queued, up to this many bytes (the first line always goes). */
 const maxBatchBytes = 64 * 1024;
+
+/** Don't combine writes to a pipe: a short source line must retain its PIPE_BUF atomicity. */
+function stderrBatchBytes(): number {
+  try {
+    return fstatSync(2).isFile() ? maxBatchBytes : 0;
+  } catch (error) {
+    // With no inherited stderr, keep serving and account for EBADF on each actual write.
+    if (error instanceof Error && "code" in error && error.code === "EBADF") return 0;
+    throw error;
+  }
+}
 
 // fs.write runs off the JS thread without changing flags on the inherited file description.
 function writePart(bytes: Buffer, offset: number): Promise<number> {
@@ -64,10 +75,12 @@ interface Entry {
  * descriptor costs one syscall per batch rather than per line.
  */
 export function stderrLogging(
-  writeBatch: (bytes: Buffer) => Promise<void> = stderrWriter(),
+  writer?: (bytes: Buffer) => Promise<void>,
   limit = 1024 * 1024,
   exitReserve = limit,
 ) {
+  const batchLimit = writer === undefined ? stderrBatchBytes() : maxBatchBytes;
+  const writeBatch = writer ?? stderrWriter();
   // The live region is queue[head..]. Lines are encoded once, when their batch is built;
   // consumed entries release their text immediately and are compacted away in bulk.
   const queue: Entry[] = [];
@@ -83,7 +96,7 @@ export function stderrLogging(
       await writeBatch(bytes);
       return true;
     } catch (error) {
-      lastWriteError = String(error);
+      lastWriteError = String(error instanceof WriteFailure ? error.cause : error);
       return false;
     }
   }
@@ -94,7 +107,7 @@ export function stderrLogging(
 
   /** The queued lines that fit one write: as many as fit the cap, and always at least one. */
   function nextBatch() {
-    const cap = solo ? 0 : maxBatchBytes;
+    const cap = solo ? 0 : batchLimit;
     let end = head;
     let bytes = 0;
     for (

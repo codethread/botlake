@@ -24,7 +24,7 @@ Four throwaway spikes on macOS arm64 with Bun 1.4.2 informed these decisions. No
 | `bun:ffi` is documented as experimental. An N-API addon loaded from source and from a compiled executable on arm64 and x64. | The bridge is a narrow N-API addon. |
 | Compiled with bytecode, warm `botlake status` took about 8 ms against 6 ms for Go; from source with Effect imported eagerly it took about 64 ms. | Ship a compiled executable and keep admin commands off the supervisor's import graph. |
 | `process.execve` preserved PID, terminal and exit status. | `bin run` needs no native helper. |
-| Relay latency matched Go at concurrency 1, 8 and 32. Idle memory after load was 76 MiB against 22 MiB. | No Rust relay. Memory is measured again on the real implementation. |
+| The relay spike matched Go at concurrency 1, 8 and 32. The [implemented relay](../LIMITS.md#measurements) misses the raw c8 tail target. Idle memory after load was 76 MiB against 22 MiB. | No Rust relay. Memory is measured again on the real implementation. |
 
 ## Shape
 
@@ -88,7 +88,7 @@ The request router and the member registry are a dispatch table and a keyed coll
 
 The transport is a port, and the adapter is `node:http` with `socketPath` and no agent. A saturation probe (`cli/botlake/test/contract/transport/saturation-probe.ts`) held 300 quiet exchanges against one lake, then invoked another, on Bun 1.4.2 from source and compiled. `fetch` delivered 256 and queued the rest silently, including the other lake's call; setting `BUN_CONFIG_MAX_HTTP_REQUESTS` inside the process had no effect, so raising it would need the variable at process start. `node:http` delivered 3,000 with the other lake answering in milliseconds and has no runtime queue to strip from children. The transport gets no idle timeout. The supervisor counts open upstream exchanges, refuses loudly at its own limit of 1,024 before anything is sent, and reports the count in `inspect`.
 
-Requests use no keep-alive, no timeout, no redirects and an abort signal owned by the invocation's scope from before the response headers.
+Requests use no keep-alive, timeout or redirects. The invocation's scope owns the HTTP request from before response headers and destroys it on exit.
 
 A bounded byte framer splits NDJSON at 16 MiB per frame. A small scanner locates the top-level members of each frame, validates the envelope strictly, reads the short members and forwards `value` and `error` as the original bytes. It pulls a bounded amount per connection, so a stalled reader cannot grow a queue.
 
@@ -190,7 +190,7 @@ Expected failures are typed errors. Essential fibers are joined or observed, sin
 
 Logs are JSON lines on stderr, never on the stream that carries the ready line. Every lifecycle transition, relay anomaly and custody anomaly carries the member, generation, request ID and invocation ID that apply.
 
-Stderr writes run off the JavaScript thread, one at a time in FIFO order, without changing flags on the inherited descriptor. A failed write or a full 1 MiB queue drops the source line, not the request. Only exit diagnostics can use an additional 1 MiB of headroom in the same FIFO; a saturated ordinary queue cannot consume that reserve. After a successful write, one warning reports unreported drops. A stalled reader cannot block serving. Shutdown attempts the last lines, but never waits indefinitely for a reader: fatal reporting and its flush share two seconds (100 ms reserved for the final diagnostic); an orderly exit allows two seconds after teardown and a second signal allows only the final 100 ms. A pipe that never drains cannot receive an orphan report.
+Stderr writes run off the JavaScript thread, one at a time in FIFO order, without changing flags on the inherited descriptor. Already queued regular-file lines can share a write (up to 64 KiB, or one larger line); pipes keep individual writes. A failed write or a full 1 MiB queue drops the affected source line, not the request. Only exit diagnostics can use an additional 1 MiB of headroom in the same FIFO; a saturated ordinary queue cannot consume that reserve. After a successful write, one warning reports unreported drops; for a file batch it follows the whole batch. A stalled reader cannot block serving. Shutdown attempts the last lines, but never waits indefinitely for a reader: fatal reporting and its flush share two seconds (100 ms reserved for the final diagnostic); an orderly exit allows two seconds after teardown and a second signal allows only the final 100 ms. A pipe that never drains cannot receive an orphan report.
 
 A new read-only operation, `inspect`, with a matching `botlake inspect` command, reports for the running supervisor:
 

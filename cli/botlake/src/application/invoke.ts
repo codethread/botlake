@@ -63,10 +63,7 @@ export const invoke = Effect.fnUntraced(function* (
         const was = state.phase;
         const result = relay(state, next);
         state = result.state;
-        if (was === "awaiting" && state.phase === "streaming") {
-          deps.members.streaming(target, invocationId);
-          diagnostics.streaming();
-        }
+        if (was === "awaiting" && state.phase === "streaming") diagnostics.streaming();
         if (state.phase === "done") diagnostics.phase("terminal");
         if (result.anomaly !== undefined)
           yield* Effect.logWarning("relay anomaly; response ended without a terminal frame").pipe(
@@ -144,7 +141,7 @@ export const invoke = Effect.fnUntraced(function* (
     }
   }).pipe(Effect.scoped);
 
-  const callerGone = Effect.raceFirst(aborted(reply.readEOF), aborted(reply.disconnected)).pipe(
+  const callerGone = aborted(AbortSignal.any([reply.readEOF, reply.disconnected])).pipe(
     Effect.andThen(Effect.logInfo("caller disconnected; lake exchange aborted")),
   );
   yield* Effect.raceFirst(exchange, callerGone).pipe(
