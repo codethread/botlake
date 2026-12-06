@@ -557,6 +557,17 @@
     "reserved": true
   },
   {
+    "area": "Orphan watchdog",
+    "case": "lifecycle/orphan-watchdog-set",
+    "field": "/started",
+    "reason": "With BUN_FEATURE_FLAG_NO_ORPHANS set, Bun waits for any child and could take a custody wait status, so start refuses before taking the instance lock; the variable means nothing to Go.",
+    "component": "supervisor",
+    "compare": "transition",
+    "go": true,
+    "bun": false,
+    "reserved": true
+  },
+  {
     "area": "Eval group stop failure",
     "case": "cli/eval-stop-failure",
     "field": "/stderr",
