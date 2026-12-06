@@ -298,7 +298,7 @@ Go remains buildable and selectable in this change. Removing it, moving `VERSION
 
 An early 24-hour run starts as soon as the soak script exists, as a warning. The run that counts is the candidate's: it starts from the clean-archive build, after the refactor.
 
-The soak passes on conditions agreed before it starts: no lost event or handle, no unsolicited disconnect, and no continued growth in memory, descriptors, threads, native records or queue depth after warm-up. Terminal records kept until acknowledgement are not leaks.
+The soak passes on conditions agreed before it starts: no lost event or handle, no unsolicited disconnect, and no continued growth in memory, descriptors, threads, native records or queue depth after warm-up. Terminal records kept until acknowledgement are not leaks. The [soak driver](../../../scripts/supervisor-soak.ts) records its numerical policy before startup. It compares like phases (steady and paused reader) and counts the owner’s ledger records, not private key reservations. The workload uses one custody key throughout.
 
 ## Risks
 

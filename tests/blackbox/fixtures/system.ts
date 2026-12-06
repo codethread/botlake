@@ -3,7 +3,7 @@ import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { executables, type Pairing } from "./executables.ts";
+import { executables, type Executables, type Pairing } from "./executables.ts";
 
 export const source = resolve(import.meta.dir, "../../..");
 
@@ -17,7 +17,7 @@ export interface Supervisor {
   kill(): void;
 }
 
-interface System {
+export interface System {
   dir: string;
   home: string;
   /** Selected by BOTLAKE_SUPERVISOR; only ever runs `start`. */
@@ -44,7 +44,11 @@ export function requestLine(request: unknown): string {
   return `${JSON.stringify(request)}\n`;
 }
 
-export async function install(path: string, dependencies: Record<string, string>): Promise<void> {
+export async function install(
+  path: string,
+  dependencies: Record<string, string>,
+  commandTimeoutMs?: number,
+): Promise<void> {
   await Bun.write(
     join(path, "package.json"),
     JSON.stringify({
@@ -59,11 +63,16 @@ export async function install(path: string, dependencies: Record<string, string>
   );
   const child = Bun.spawn(["bun", "install", "--ignore-scripts"], {
     cwd: path,
-    stdout: "pipe",
+    ...watchdog(commandTimeoutMs),
+    stdout: "ignore",
     stderr: "pipe",
   });
   const [code, error] = await Promise.all([child.exited, new Response(child.stderr).text()]);
   if (code !== 0) throw new Error(error);
+}
+
+function watchdog(ms: number | undefined) {
+  return ms === undefined ? {} : { timeout: ms, killSignal: "SIGKILL" as const };
 }
 
 async function within<T>(pending: Promise<T>, ms: number, message: string): Promise<T> {
@@ -83,18 +92,26 @@ async function within<T>(pending: Promise<T>, ms: number, message: string): Prom
 }
 
 export async function system(pairing?: Pairing): Promise<System> {
+  return systemWithExecutables(await executables(pairing));
+}
+
+/** Exercise already-built artifacts (e.g. a clean-archive candidate) without rebuilding them. */
+export async function systemWithExecutables(
+  bins: Executables,
+  commandTimeoutMs?: number,
+): Promise<System> {
   const dir = await mkdtemp(join(tmpdir(), "botlake-system-"));
   try {
-    return await setup(dir, pairing);
+    return await setup(dir, bins, commandTimeoutMs);
   } catch (error) {
     await rm(dir, { recursive: true, force: true });
     throw error;
   }
 }
 
-async function setup(dir: string, pairing: Pairing | undefined): Promise<System> {
+async function setup(dir: string, bins: Executables, commandTimeoutMs?: number): Promise<System> {
   const home = join(dir, "botlake");
-  const { supervisor: supervisorBin, admin: adminBin, bl } = await executables(pairing);
+  const { supervisor: supervisorBin, admin: adminBin, bl } = bins;
   // PATH finds the selected admin as `botlake`. Tests may add fake programs beside `blBin`.
   const bin = join(dir, "bin");
   const blBin = join(bin, "bl");
@@ -106,7 +123,8 @@ async function setup(dir: string, pairing: Pairing | undefined): Promise<System>
     const tarball = join(dir, `${name}.tgz`);
     const child = Bun.spawn(["bun", "pm", "pack", "--ignore-scripts", "--filename", tarball], {
       cwd: join(source, path),
-      stdout: "pipe",
+      ...watchdog(commandTimeoutMs),
+      stdout: "ignore",
       stderr: "pipe",
     });
     const [code, error] = await Promise.all([child.exited, new Response(child.stderr).text()]);
@@ -139,7 +157,7 @@ async function setup(dir: string, pairing: Pairing | undefined): Promise<System>
   packages["@botlake/identity"] = await pack("plugins/identity", "native-identity");
 
   const engine = join(dir, "engine");
-  await install(engine, { "@botlake/core": core });
+  await install(engine, { "@botlake/core": core }, commandTimeoutMs);
   const env = {
     ...process.env,
     BL_ACTOR: "fixture",
@@ -235,6 +253,7 @@ async function setup(dir: string, pairing: Pairing | undefined): Promise<System>
     const child = Bun.spawn([binary, ...args], {
       cwd: dir,
       env: runEnv,
+      ...watchdog(commandTimeoutMs),
       ...(signal === undefined ? {} : { signal, killSignal: "SIGKILL" as const }),
       stdout: "pipe",
       stderr: "pipe",
@@ -287,7 +306,7 @@ async function setup(dir: string, pairing: Pairing | undefined): Promise<System>
         join(path, ".botlake/lake.ts"),
         `${imports.join("\n")}\nimport {createLake} from "@botlake/core";\nexport const lake=createLake({name:${JSON.stringify(name)},extensions:[${extensions.map((_, index) => `extension${index}`).join(",")}]});\n`,
       );
-      await install(path, { ...packages, zod: "^4.6.7" });
+      await install(path, { ...packages, zod: "^4.6.7" }, commandTimeoutMs);
       return path;
     },
     botlake: (args, ok) => run(adminBin, args, ok),
