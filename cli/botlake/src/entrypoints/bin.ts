@@ -1,6 +1,6 @@
 /** `botlake bin`: list, build and run the programs a lake declares, on the caller's side. */
 import { accessSync, constants, statSync } from "node:fs";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { getSystemErrorMessage } from "node:util";
 
 import { encodeLine } from "../domain/wire/encode.ts";
@@ -8,7 +8,7 @@ import { goQuote } from "../domain/wire/go-value.ts";
 import { call } from "./client.ts";
 import { parseFlags } from "./flags.ts";
 import { helpPath } from "./help.ts";
-import { jsonFailure, readReply, replyFailure } from "./output.ts";
+import { jsonFailure, printFailure, readReply, replyFailure } from "./output.ts";
 import { selectWorkspace } from "./workspace.ts";
 
 type Action = "list" | "build" | "run";
@@ -103,10 +103,17 @@ async function perform(action: Action, args: string[], explicit = ""): Promise<v
   // status. The supervisor never owns an interactive bin.
   if (process.execve === undefined)
     throw new Error("process.execve is unavailable in this runtime");
+  // Bun ignores SIGPIPE and exec keeps ignored dispositions; a caught signal is reset to default.
+  const onPipe = () => {};
+  process.on("SIGPIPE", onPipe);
   try {
     process.execve(path, [path, ...passthrough], env);
   } catch (error) {
-    throw new Error(errnoMessage(error), { cause: error });
+    process.off("SIGPIPE", onPipe);
+    // Exit before the next tick: Bun queues an experimental-feature warning for stderr even when
+    // execve fails, and Go prints only the JSON error.
+    printFailure(jsonFailure(new Error(errnoMessage(error), { cause: error })));
+    process.exit(1);
   }
 }
 
@@ -115,10 +122,10 @@ async function build(plan: Plan, env: Record<string, string>): Promise<void> {
   const [command = "", ...args] = plan.build.argv;
   const { cwd } = plan.build;
   const failed = (reason: string) => new Error(`bin ${plan.bin} build failed: ${reason}`);
-  let file: string;
+  let file = command;
   try {
-    // Go resolves a bare name against the caller's PATH, and any other path against the recipe's cwd.
-    file = command.includes("/") ? resolve(cwd, command) : lookPath(command);
+    // Go searches the caller's PATH for a bare name; any other path is used as given, from cwd.
+    if (!command.includes("/")) file = lookPath(command);
   } catch (error) {
     throw failed(error instanceof Error ? error.message : String(error));
   }
@@ -152,6 +159,7 @@ function readPlan(raw: Uint8Array | undefined, name: string): Plan {
     return field;
   };
   const operation = text(plan["operation"], "operation");
+  text(plan["description"], "description");
   const result: Plan = {
     bin: text(plan["bin"], "bin"),
     runnable: optionalBoolean(plan["runnable"]),
@@ -228,7 +236,9 @@ function environment(overlay: Readonly<Record<string, string>>): Record<string, 
 
 /** Go's `exec.LookPath` for a bare name against the caller's PATH, with its `ErrDot` rule. */
 function lookPath(command: string): string {
-  for (const entry of (process.env["PATH"] ?? "").split(":")) {
+  const search = process.env["PATH"] ?? "";
+  // Go's filepath.SplitList: an empty PATH has no entries; an empty entry of a longer one is ".".
+  for (const entry of search === "" ? [] : search.split(":")) {
     const candidate = join(entry === "" ? "." : entry, command);
     if (!executable(candidate)) continue;
     if (!isAbsolute(candidate))

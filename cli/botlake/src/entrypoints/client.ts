@@ -47,17 +47,22 @@ export async function call(
   return exchange(socketPath(), request, timeout);
 }
 
-/** The member path `lake-resolve` selects from `cwd`, decoded strictly as Go decodes `Member`. */
+/**
+ * The member path `lake-resolve` selects from `cwd`. Go decodes the whole reply, `Member` result
+ * included, strictly before looking at `ok`.
+ */
 export async function resolveLake(workspace: string, cwd: string): Promise<string> {
   const reply = readStrictReply(await call("lake-resolve", workspace, null, cwd));
+  const member = Result.getOrThrow(
+    decodeObject(reply.result ?? new TextEncoder().encode("null"), {
+      path: "string",
+      name: "string",
+      coreVersion: "string",
+      lakeWireVersion: "integer",
+    }),
+  );
   if (!reply.ok) throw replyFailure(reply.error);
-  const member = decodeObject(reply.result ?? new TextEncoder().encode("null"), {
-    path: "string",
-    name: "string",
-    coreVersion: "string",
-    lakeWireVersion: "integer",
-  });
-  return Result.getOrThrow(member).path;
+  return member.path;
 }
 
 /** The supervisor home: BL_HOME, else ~/.botlake. */

@@ -239,6 +239,9 @@ Each is recorded in a machine-readable list that the parity tool uses as its all
 | Child environment entries | A NUL byte fails the start with `exec`'s message; a name containing `=` is passed through | Either is a launch failure from the spawn layer | Neither entry has one faithful meaning |
 | Missing admin home (`BL_HOME` and `HOME` empty) | Panics | Reports a local CLI error and exits 1, without connecting | Invalid caller configuration is not a supervisor failure |
 | Inspection | None | `inspect` operation and command | Diagnosis |
+| Eval group stop failure | Reports the interrupt or deadline | Reports that stopping the evaluator's process group failed, with the reason | The group's state is unknown |
+| Bin plan member names | Matched case-insensitively | Matched exactly; a differently cased member leaves the plan malformed | An ambiguous plan fails loudly |
+| Bin environment order | Bytewise | Bytewise, except integer-like names first | `process.execve` takes an object |
 | Decoder messages | Go's JSON error prose | Bun's decoder prose with the same frame shape and code | No consumer depends on the prose |
 | Member names in strictly decoded JSON (request envelope, typed payloads, lake replies, invocation frames) | Matched case-insensitively; a repeated member keeps the last value | Matched exactly; a repeated member is refused | No consumer relies on either; an ambiguous message fails loudly |
 | Malformed UTF-8 inside a JSON string | Replaced with U+FFFD | Refused as malformed JSON | Raw values are forwarded, so they must be valid as received |

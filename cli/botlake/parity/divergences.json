@@ -523,5 +523,38 @@
     "go": false,
     "bun": true,
     "reserved": true
+  },
+  {
+    "area": "Eval group stop failure",
+    "case": "cli/eval-stop-failure",
+    "field": "/stderr",
+    "reason": "A failed wait for the killed evaluator leaves its process group unknown; say so instead of reporting a clean interrupt or deadline.",
+    "component": "admin",
+    "compare": "transition",
+    "go": "{\"code\":\"cli\",\"details\":null,\"message\":\"eval interrupted; completed operations are not rolled back\",\"type\":\"local\"}\n",
+    "bun": "{\"code\":\"cli\",\"details\":null,\"message\":\"eval interrupted, but stopping its process group failed: REASON; completed operations are not rolled back\",\"type\":\"local\"}\n",
+    "reserved": true
+  },
+  {
+    "area": "Bin plan member names",
+    "case": "cli/bin-plan-member-case",
+    "field": "/exitCode",
+    "reason": "Plan members are matched by exact name; a differently cased member is ignored and the plan is refused as malformed.",
+    "component": "admin",
+    "compare": "transition",
+    "go": 0,
+    "bun": 1,
+    "reserved": true
+  },
+  {
+    "area": "Bin environment order",
+    "case": "cli/bin-run-numeric-env",
+    "field": "/environOrder",
+    "reason": "process.execve takes an object, so integer-like variable names come first; every other name keeps Go's bytewise order.",
+    "component": "admin",
+    "compare": "transition",
+    "go": "bytewise",
+    "bun": "integer-like names first",
+    "reserved": true
   }
 ]

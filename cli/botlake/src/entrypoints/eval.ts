@@ -1,7 +1,7 @@
 /** `botlake lake eval`: run trusted JavaScript in a caller-side Bun process against a running lake. */
 /* oxlint-disable import/max-dependencies -- the composition root for one evaluator run. */
 import { randomInt } from "node:crypto";
-import { closeSync, openSync, readFileSync, rmSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
@@ -68,29 +68,35 @@ async function run(
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
   try {
-    const deadlineAt = performance.now() + timeoutMs;
-    const input = encodeValue({
-      socket,
-      workspace,
-      cwd,
-      source,
-      filename,
-      deadline: Date.now() + timeoutMs,
-    });
-    // A separate result descriptor keeps arbitrary script stdout out of the JSON output.
+    // A separate result descriptor keeps arbitrary script stdout out of the JSON output. Only the
+    // descriptor is needed, so nothing can replace or remove the file under it.
     const resultPath = join(tmpdir(), `botlake-eval-${randomInt(2 ** 32)}`);
     const resultFd = openSync(resultPath, "wx+", 0o600);
+    rmSync(resultPath);
     try {
+      const env = Object.fromEntries(
+        Object.entries(process.env).filter(
+          (entry): entry is [string, string] => entry[1] !== undefined,
+        ),
+      );
+      // Go's os/exec keeps PWD accurate when it sets the directory of an inherited environment.
+      env["PWD"] = cwd;
+      const input = encodeValue({
+        socket,
+        workspace,
+        cwd,
+        source,
+        filename,
+        deadline: Date.now() + timeoutMs,
+      });
+      // The job's native timer starts at admission, just after this instant.
+      const deadlineAt = performance.now() + timeoutMs;
       const spec: JobSpec = {
         argv: ["bun", script],
-        env: Object.fromEntries(
-          Object.entries(process.env).filter(
-            (entry): entry is [string, string] => entry[1] !== undefined,
-          ),
-        ),
+        env,
         cwd,
         stdin: input,
-        timeoutMs: Math.max(0, Math.ceil(deadlineAt - performance.now())),
+        timeoutMs,
         fds: [
           { source: 2, target: 1 },
           { source: 2, target: 2 },
@@ -105,10 +111,9 @@ async function run(
           ),
         ),
       );
-      render(ended, readFileSync(resultPath));
+      render(ended, () => readFrom(resultFd));
     } finally {
       closeSync(resultFd);
-      rmSync(resultPath, { force: true });
     }
   } finally {
     process.off("SIGINT", onSignal);
@@ -116,12 +121,19 @@ async function run(
   }
 }
 
-function render(ended: Ending, raw: Uint8Array): void {
-  if (ended.kind === "deadline")
-    throw new Error("eval deadline exceeded; completed operations are not rolled back");
-  if (ended.kind === "interrupt")
-    throw new Error("eval interrupted; completed operations are not rolled back");
+const rollback = "completed operations are not rolled back";
+
+/** Go's order: a kill decides first, and only then is the result read. */
+function render(ended: Ending, result: () => Uint8Array): void {
+  if (ended.kind === "deadline") throw new Error(`eval deadline exceeded; ${rollback}`);
+  if (ended.kind === "interrupt") throw new Error(`eval interrupted; ${rollback}`);
+  if (ended.kind === "stop-failed")
+    throw new Error(
+      `eval ${ended.reason === "deadline" ? "deadline exceeded" : "interrupted"}, but stopping its process group failed: ${ended.error.message}; ${rollback}`,
+      { cause: ended.error },
+    );
   const failure = ended.kind === "failed" ? ended.error : exitFailure(ended.exit);
+  const raw = result();
   if (raw.length === 0) {
     if (failure !== undefined) throw failure;
     throw new Error("eval exited without a result; use return instead of process.exit");
@@ -130,6 +142,18 @@ function render(ended: Ending, raw: Uint8Array): void {
   if (!frame.ok) throw replyFailure(frame.error);
   if (failure !== undefined) throw failure;
   printJsonResult(frame.result);
+}
+
+/** The whole file from offset zero; the child moved the shared offset as it wrote. */
+function readFrom(fd: number): Uint8Array {
+  const bytes = new Uint8Array(fstatSync(fd).size);
+  let read = 0;
+  while (read < bytes.length) {
+    const count = readSync(fd, bytes, read, bytes.length - read, read);
+    if (count === 0) break;
+    read += count;
+  }
+  return bytes.subarray(0, read);
 }
 
 /** Go's `*exec.ExitError` text for an unsuccessful leader. */
