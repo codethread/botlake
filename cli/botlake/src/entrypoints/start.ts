@@ -29,10 +29,12 @@ import { cliBuildId, cliVersion } from "./version.ts";
 export function start(): Promise<number> {
   // Wait ownership is a precondition of in-process custody, not something to detect afterwards:
   // Bun's opt-in orphan watchdog waits for any child and could take a custody wait status.
+  // Refuse whatever the value: which spellings Bun reads as off is its business, and a wrong
+  // guess here would be silent.
   if (process.env["BUN_FEATURE_FLAG_NO_ORPHANS"] !== undefined)
     return Promise.reject(
       new Error(
-        "BUN_FEATURE_FLAG_NO_ORPHANS is set: process custody must be the only reaper of its children; unset it and start again",
+        "BUN_FEATURE_FLAG_NO_ORPHANS is defined: process custody must be the only reaper of its children; remove it from the environment and start again",
       ),
     );
   return runSupervisor((home, listenerStats) =>

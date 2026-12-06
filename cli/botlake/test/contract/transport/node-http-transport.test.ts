@@ -61,10 +61,14 @@ test("a non-200 reply becomes Go's rejection, capped at 4 MiB + 1 and trimmed", 
   expect(unicode.message).toBe("lake rejected invocation: \uFEFFx\uFEFF");
 
   // Trimming is linear: a long interior run of spaces must not stall every other lake's relay.
+  // Measured here, because a test timeout cannot fire while the thread is held. A pattern
+  // anchored at the end took minutes on this input.
   const interior = `a${" ".repeat(1024 * 1024)}b`;
+  const began = performance.now();
   const spaced = await Effect.runPromise(
     Effect.flip(collect(a, { route: "reject", text: ` ${interior}\n` })),
   );
+  expect(performance.now() - began).toBeLessThan(2000);
   expect(spaced.message).toBe(`lake rejected invocation: ${interior}`);
 });
 

@@ -227,28 +227,32 @@ test("a second termination signal reports member state and exits without waiting
   );
 });
 
-test("start refuses Bun's orphan watchdog before taking the instance lock", async () => {
-  await mkdir(tmp, { recursive: true });
-  const home = await mkdtemp(join(tmp, "start-"));
-  try {
-    const child = Bun.spawn(
-      [process.execPath, join(import.meta.dir, "../src/entrypoints/main.ts"), "start"],
-      {
-        env: { TMPDIR: tmp, BL_HOME: home, BUN_FEATURE_FLAG_NO_ORPHANS: "1" },
-        stdout: "pipe",
-        stderr: "pipe",
-      },
-    );
-    const [code, stdout, stderr] = await Promise.all([
-      child.exited,
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-    ]);
-    expect(code).toBe(1);
-    expect(stdout).toBe("");
-    expect(stderr).toContain("BUN_FEATURE_FLAG_NO_ORPHANS is set");
-    expect(existsSync(join(home, "botlake.lock"))).toBe(false);
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
-});
+// Any value refuses, including the ones Bun may read as off: the supervisor does not guess.
+test.each(["1", "0", ""])(
+  "start refuses a defined orphan watchdog variable (%p) before taking the instance lock",
+  async (value) => {
+    await mkdir(tmp, { recursive: true });
+    const home = await mkdtemp(join(tmp, "start-"));
+    try {
+      const child = Bun.spawn(
+        [process.execPath, join(import.meta.dir, "../src/entrypoints/main.ts"), "start"],
+        {
+          env: { TMPDIR: tmp, BL_HOME: home, BUN_FEATURE_FLAG_NO_ORPHANS: value },
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      const [code, stdout, stderr] = await Promise.all([
+        child.exited,
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+      ]);
+      expect(code).toBe(1);
+      expect(stdout).toBe("");
+      expect(stderr).toContain("BUN_FEATURE_FLAG_NO_ORPHANS is defined");
+      expect(existsSync(join(home, "botlake.lock"))).toBe(false);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+);

@@ -560,7 +560,7 @@
     "area": "Orphan watchdog",
     "case": "lifecycle/orphan-watchdog-set",
     "field": "/started",
-    "reason": "With BUN_FEATURE_FLAG_NO_ORPHANS set, Bun waits for any child and could take a custody wait status, so start refuses before taking the instance lock; the variable means nothing to Go.",
+    "reason": "Bun's orphan watchdog waits for any child and could take a custody wait status, so start refuses before taking the instance lock whenever BUN_FEATURE_FLAG_NO_ORPHANS is defined, whatever its value; the variable means nothing to Go.",
     "component": "supervisor",
     "compare": "transition",
     "go": true,
