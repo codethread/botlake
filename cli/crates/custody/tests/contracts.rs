@@ -319,9 +319,9 @@ fn immediate_children_notify_without_losing_exit_status() {
 fn exited_peeks_without_reaping() {
     let fixture = Fixture::new();
     let platform = Native::new().unwrap();
-    let null = quiet();
-    let fds = [(null.as_fd(), 1), (null.as_fd(), 2)];
-    let (anchor, rx) = spawn(&platform, &fixture.spec(&["hold"]), &fds);
+    // Without its readiness and control descriptors the fixture exits 90 by itself, and on
+    // Linux that sometimes beat the signal below.
+    let (anchor, rx, _hold) = fixture.controlled(&platform, &fixture.spec(&["hold"]));
     assert!(!platform.exited(&anchor).unwrap());
     platform.signal(&anchor, libc::SIGKILL).unwrap();
     observed(&anchor, rx);
