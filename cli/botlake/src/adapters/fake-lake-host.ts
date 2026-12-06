@@ -1,0 +1,87 @@
+import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+
+import type { DrainReason } from "../domain/wire/client.ts";
+import type { LakeReply } from "../domain/wire/lake.ts";
+import type { LakeHostPort, MemberExit } from "../ports/lake-host.ts";
+
+type Control = { kind: "activate" } | { kind: "drain"; reason: DrainReason; finishMs: number };
+
+interface FakeRunner {
+  readonly workspace: string;
+  readonly env: Readonly<Record<string, string>>;
+  readonly generation: string;
+  readonly control: Effect.Effect<Control, Cause.Done>;
+  readonly reply: (line: LakeReply) => Effect.Effect<boolean>;
+  readonly endReplies: Effect.Effect<boolean>;
+  readonly failReplies: (error: Error) => Effect.Effect<boolean>;
+  readonly exit: (status: MemberExit) => Effect.Effect<void>;
+}
+
+/** Test-side runner handles script reply, EOF and exit independently, under the caller's clock. */
+export const makeFakeLakeHost = Effect.gen(function* () {
+  const starts = yield* Queue.unbounded<FakeRunner>();
+  let id = 0;
+  const host: LakeHostPort = {
+    start: (workspace, env) =>
+      Effect.gen(function* () {
+        const pid = ++id;
+        const generation = pid.toString(16).padStart(32, "0");
+        const replies = yield* Queue.unbounded<LakeReply, Cause.Done | Error>();
+        const controls = yield* Queue.unbounded<Control, Cause.Done>();
+        const exited = yield* Deferred.make<MemberExit>();
+        const exit = (status: MemberExit) =>
+          Effect.gen(function* () {
+            yield* Queue.end(controls);
+            yield* Queue.end(replies);
+            yield* Deferred.succeed(exited, status);
+          });
+        const kill = exit({
+          code: null,
+          signal: "SIGKILL",
+          phase: "discard",
+          forced: true,
+          lease: "available",
+          logPath: null,
+        });
+        yield* Effect.addFinalizer(() => kill);
+        yield* Queue.offer(starts, {
+          workspace,
+          env,
+          generation,
+          control: Queue.take(controls),
+          reply: (line) => Queue.offer(replies, line),
+          endReplies: Queue.end(replies),
+          failReplies: (error) => Queue.fail(replies, error),
+          exit,
+        });
+        const send = (command: Control) =>
+          Queue.offer(controls, command).pipe(
+            Effect.flatMap((sent) =>
+              sent ? Effect.void : Effect.fail(new Error("member control input closed")),
+            ),
+          );
+        return {
+          pid,
+          generation,
+          socket: `/fake/l-${generation}.sock`,
+          kill,
+          activate: send({ kind: "activate" }),
+          drain: (reason, finishMs) =>
+            send({ kind: "drain", reason, finishMs }).pipe(
+              Effect.andThen(Queue.end(controls)),
+              Effect.asVoid,
+            ),
+          nextReply: Queue.take(replies).pipe(
+            Effect.catch((error) =>
+              Cause.isDone(error) ? Effect.succeed(null) : Effect.fail(error),
+            ),
+          ),
+          exited: Deferred.await(exited),
+        };
+      }),
+  };
+  return { host, nextRunner: Queue.take(starts) };
+});

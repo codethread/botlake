@@ -116,8 +116,8 @@ No stream has an idle timeout. A lake restart ends the streams that lake was ser
 
 Two changes from Go:
 
-- After `stopped`, end-of-file or `failed`, Go waits for the process to exit with no bound. A runner that hangs there pins the lease and blocks all later lifecycle work. The port bounds that wait, then kills and reaps, and logs the phase, generation and lease outcome. No replacement is published on an assumed exit.
-- Go deletes a lake's run directory, and with it `runtime.log`, when the process exits. The port keeps the last few logs of lakes that exited unintentionally and logs every such exit with generation, status and uptime.
+- After `stopped`, end-of-file or `failed`, Go waits for the process to exit with no bound. A runner that hangs there pins the lease and blocks all later lifecycle work. The standalone adapter grants two seconds for exit, then kills and reaps. Its exit record includes the phase, generation and whether a fresh descriptor could acquire the lease after reap. No replacement is published on an assumed exit.
+- Go deletes a lake's run directory, and with it `runtime.log`, when the process exits. The standalone adapter keeps the three most recent crash logs under `<home>/lake-crashes/` and logs every unintentional exit with generation, status and uptime.
 
 `lake start --install` runs the install under a per-workspace lock outside the global lifecycle lock, then rechecks membership. In Go a two-minute install blocks crash recovery of every other lake.
 
