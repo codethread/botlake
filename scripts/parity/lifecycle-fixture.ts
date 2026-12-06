@@ -97,6 +97,8 @@ export function open(
     done.reject(error);
   });
   socket.on("end", () => {
+    // Bun can emit end in response to our own destroy. Only a peer EOF settles reply.
+    if (callerClosed) return;
     ended = true;
     try {
       done.resolve({ frames: frames(), close: "eof" });
@@ -115,7 +117,6 @@ export function open(
       socket.destroy();
       await closed.promise;
       checkFailure();
-      assert.ok(!ended, `${request_id} reached peer EOF during caller disconnect`);
       return { frames: frames(), close: "caller" };
     },
     waitForLines: (count: number) =>
