@@ -22,6 +22,8 @@ The compiled Bun `botlake` and Rust `bl` binaries share the version in [`cli/int
    bun scripts/build-cli.ts
    install -d "$prefix/bin"
    install -m 755 out/botlake out/bl "$prefix/bin"
+   "$prefix/bin/botlake" --version | jq -e --arg version "$(cat cli/internal/app/VERSION)" \
+     '.cli_version == $version and .cli_build_id == "development"'
    bun scripts/installed-cli-smoke.ts "$prefix/bin"
    ```
 

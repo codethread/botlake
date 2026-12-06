@@ -352,17 +352,14 @@ export const workAutoBot = createWorkAutoBot({agents, work});
     },
   ]);
   assert.equal(
-    info.extensions.length,
+    info.extensionPaths.length,
     packages.filter(({ directory }) => directory.startsWith("extensions/")).length,
   );
-  for (const extension of info.extensions) {
-    for (const path of [extension.source, extension.packageJson]) {
-      assert.ok(
-        path.startsWith(`${installedRoot}${sep}`),
-        `Lake resolved outside the fresh consumer: ${path}`,
-      );
-    }
-  }
+  for (const path of info.extensionPaths.flat())
+    assert.ok(
+      path.startsWith(`${installedRoot}${sep}`),
+      `Lake resolved outside the fresh consumer: ${path}`,
+    );
   const created = nodeResult(
     JSON.parse(
       run(
@@ -528,10 +525,7 @@ function registryMetadata(value: unknown): RegistryMetadata {
 
 function lakeInfo(value: unknown): {
   packageJson: string;
-  extensions: Array<{
-    source: string;
-    packageJson: string;
-  }>;
+  extensionPaths: string[][];
 } {
   assertRecord(value, "lake info");
   const packageJson = value["packageJson"];
@@ -540,7 +534,7 @@ function lakeInfo(value: unknown): {
   assert.ok(Array.isArray(extensions), "lake extensions must be an array");
   return {
     packageJson,
-    extensions: extensions.map((extension) => {
+    extensionPaths: extensions.map((extension) => {
       assertRecord(extension, "lake extension");
       const specifier = extension["specifier"];
       const module = extension["module"];
@@ -548,9 +542,11 @@ function lakeInfo(value: unknown): {
       const extensionPackageJson = extension["packageJson"];
       assert.equal(specifier, null);
       assert.equal(module, null);
+      // ct-config accepts extension-ui ^0.1.3. Its factory first supplied a source in 0.1.4.
+      if (extension["name"] === "ui" && source === null && extensionPackageJson === null) return [];
       assertNonEmptyString(source, "extension source");
       assertNonEmptyString(extensionPackageJson, "extension packageJson");
-      return { source, packageJson: extensionPackageJson };
+      return [source, extensionPackageJson];
     }),
   };
 }
