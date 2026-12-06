@@ -19,7 +19,7 @@ export interface WorkspaceCustodies {
   ) => Effect.Effect<Uint8Array, Error>;
   /** `status.activeProcesses`: nonterminal processes by canonical path, omitting empty ones. */
   readonly snapshot: Effect.Effect<CustodySnapshot>;
-  /** Fatal diagnosis only; never terminates or cancels any process. */
+  /** Fatal exit only. Fence new launches and report live handles without signalling any tree. */
   readonly logLive: Effect.Effect<void>;
   /** Terminates every instance's processes. Only orderly shutdown calls it. */
   readonly shutdown: Effect.Effect<void>;

@@ -142,7 +142,7 @@ The Linux backend needs glibc 2.34+ (`posix_spawn_file_actions_addclosefrom_np`)
 
 Wait ownership is a precondition, not something to detect afterwards. Nothing else in the process may reap custody's children. Launch Bun in its default mode with `BUN_FEATURE_FLAG_NO_ORPHANS` unset; the opt-in Linux watchdog has a wait-any path and is not supported for in-process custody. A contract test proves that under Bun child churn on each supported platform. If it fails on a platform, custody is not shipped there in-process. At runtime a lost wait status fences that handle from further signals and reports the stop as uncertain; it cannot make an earlier signal safe.
 
-Custody lasts for the supervisor's lifetime and survives lake restarts. The `Custody` port opens a handle per output root; the supervisor owns that handle and calls `shutdown` explicitly. Dropping a reply (including teardown of its JS Worker) neither revokes the request nor releases its wait ownership. Losing the last JS handle does not kill live children, keep the JS event loop alive, or prevent natural reaping while the process remains alive.
+Custody lasts for the supervisor's lifetime and survives lake restarts. Before the first spawn for a canonical workspace path, the supervisor opens one `Custody` handle under `BL_HOME/processes/<sha256 of path>` and retains it even if the spawn fails or the lake stops. `status.activeProcesses` includes nonempty ledgers whether or not the lake is published. Only orderly supervisor shutdown calls the handle’s `shutdown`. On a fatal exit, refuse new workspace opens and seal each ledger against launches under the same lock as its live-handle report. This leaves existing processes alone without letting a queued launch create an unreported child after the census. Dropping a reply (including teardown of its JS Worker) neither revokes the request nor releases its wait ownership. Losing the last JS handle does not kill live children, keep the JS event loop alive, or prevent natural reaping while the process remains alive.
 
 ### Owned jobs
 
@@ -178,7 +178,7 @@ Any supervisor exit is expensive. Lake membership is in memory, so a restarted s
 | One lake | Bad handshake, failed restart, runner crash | That member fails and follows the recovery policy. Other members continue. |
 | One custody handle | Lost wait status, failed signal | That handle is fenced and reported as uncertain. |
 | One workspace's custody | Poisoned ledger | Launches there are refused loudly. Existing children are left alone. |
-| Supervisor | Lost the instance lock, listener dead, registry corrupt | Log every live custody handle with owner, key, PID, PGID and output paths, then exit non-zero without terminating custody trees. A Go panic leaves them alive in the same way. |
+| Supervisor | Lost the instance lock, listener dead, registry corrupt | Refuse new launches, log every live custody handle with owner, key, PID, PGID and output paths, then exit non-zero without terminating custody trees. The report has a two-second budget; if a ledger cannot be read, log which workspace could not be reported. A Go panic leaves them alive in the same way. |
 
 Orderly teardown of custody happens only on `stop` and on the first termination signal. Shutdown has one idempotent owner: acknowledge, refuse new starts and recovery, drain lakes in parallel while `process.*` stays available, then stop custody, end accepted sockets, unlink the socket and release the lock last. A second signal logs the current state and exits at once.
 

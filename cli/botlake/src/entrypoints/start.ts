@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 
+import { nativeCustody } from "../adapters/custody.ts";
 import { canonical } from "../adapters/go-path.ts";
 import { installJobs } from "../adapters/install-jobs.ts";
 import { asError, io } from "../adapters/io.ts";
@@ -17,8 +18,8 @@ import { addonPath } from "../adapters/native.ts";
 import { nodeHttpTransport } from "../adapters/node-http-transport.ts";
 import { standaloneLakeHost } from "../adapters/standalone-lake-host.ts";
 import { stderrLogging } from "../adapters/stderr-logging.ts";
-import { unavailableCustody } from "../adapters/unavailable-custody.ts";
 import { makeSupervisor, type Supervisor } from "../application/supervisor.ts";
+import { workspaceCustodies } from "../application/workspace-custodies.ts";
 import type { LeasePort } from "../ports/lease.ts";
 import type { Listen, Listener, ListenerStats } from "../ports/listener.ts";
 import { supervisorEnv } from "../ports/supervisor-env.ts";
@@ -29,7 +30,7 @@ export function start(): Promise<number> {
   return runSupervisor((home, listenerStats) =>
     Effect.gen(function* () {
       const env = supervisorEnv(process.env);
-      const custody = unavailableCustody;
+      const custody = workspaceCustodies(home, nativeCustody(), env.snapshot);
       const supervisor = yield* makeSupervisor({
         env,
         jobs: installJobs(() => env.snapshot()["PATH"]),
