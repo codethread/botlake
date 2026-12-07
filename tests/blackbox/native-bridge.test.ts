@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -24,8 +24,16 @@ test("compiled Bun bridge contains the selected native build and translates Rust
       const result = spawnSync(bin, [mode, home], { cwd: "/", env, encoding: "utf8" });
       expect(result.status, result.stderr).toBe(0);
       expect(Number(result.stdout.trim())).toBeGreaterThan(0);
+      if (mode === "release") {
+        // The loader, not Bun, extracted it: one private copy and no scratch file.
+        const own = `botlake-${process.geteuid?.()}`;
+        expect(await readdir(tmp)).toEqual([own]);
+        const copies = await readdir(join(tmp, own));
+        expect(copies).toHaveLength(1);
+        expect(copies[0]).toMatch(/^botlake-native-[0-9a-f]+\.node$/u);
+      }
       if (mode === "release" && process.getuid?.() !== 0) {
-        // The loader extracts the embedded .node into TMPDIR.
+        // A read-only TMPDIR leaves the loader nowhere to extract the addon.
         const readOnly = join(dir, "read-only");
         await mkdir(readOnly, { mode: 0o500 });
         const failed = spawnSync(bin, [mode, home], {

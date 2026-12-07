@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 import type { ActiveProcess, LiveHandle } from "../ports/custody.ts";
 import type { JobExit, JobSpec } from "../ports/jobs.ts";
@@ -108,6 +108,7 @@ function loadEmbedded(): Loaded | undefined {
     .map((file) => ("name" in file && typeof file.name === "string" ? file.name : ""))
     .find((name) => /^botlake-native-[^/]+\.node$/u.test(name));
   if (embedded === undefined) return undefined;
+  // Embedded names are relative to the bunfs root, which holds the compiled entrypoint.
   const path = extract(readFileSync(join(dirname(Bun.main), embedded)));
   const module = { exports: {} };
   process.dlopen(module, path);
@@ -116,30 +117,49 @@ function loadEmbedded(): Loaded | undefined {
 }
 
 /**
- * Shares one content-addressed copy per user and temporary directory. A writer publishes a
- * complete private file by rename, so a concurrent reader sees either nothing or a whole copy.
+ * Shares one content-addressed copy per user in a directory under TMPDIR that no other user can
+ * write. A writer publishes a complete file by rename, so a concurrent reader finds nothing or a
+ * whole copy.
  */
 function extract(bytes: Uint8Array): string {
   const owner = process.geteuid?.() ?? 0;
-  const path = join(tmpdir(), `.botlake-native-${owner}-${Bun.hash(bytes).toString(16)}.node`);
+  const dir = join(resolve(tmpdir()), `botlake-${owner}`);
   try {
-    // lstat: a planted link is never followed.
-    const found = lstatSync(path);
-    if (found.isFile() && found.uid === owner && found.size === bytes.byteLength) return path;
+    mkdirSync(dir, { mode: 0o700 });
   } catch (cause) {
-    if (!isMissing(cause)) throw cause;
+    if (!hasCode(cause, "EEXIST")) throw cause;
   }
-  const scratch = join(tmpdir(), `.botlake-native-${process.pid}-${randomUUID()}.node`);
-  writeFileSync(scratch, bytes, { flag: "wx", mode: 0o600 });
+  // lstat: a planted link is never followed.
+  const found = lstatSync(dir);
+  if (!found.isDirectory() || found.uid !== owner || (found.mode & 0o077) !== 0)
+    throw new Error(`${dir} is not a directory private to uid ${owner}`);
+  const path = join(dir, `botlake-native-${Bun.hash(bytes).toString(16)}.node`);
+  if (holds(path, bytes)) return path;
+  const scratch = join(dir, `${process.pid}-${randomUUID()}.partial`);
   try {
+    writeFileSync(scratch, bytes, { flag: "wx", mode: 0o600 });
     renameSync(scratch, path);
   } catch (cause) {
-    rmSync(scratch, { force: true });
+    try {
+      rmSync(scratch, { force: true });
+    } catch {
+      // Report the failure that stopped extraction, not the cleanup's.
+    }
     throw cause;
   }
   return path;
 }
 
-function isMissing(cause: unknown): boolean {
-  return cause instanceof Error && "code" in cause && cause.code === "ENOENT";
+/** Whether `path` is a regular file with exactly these bytes. */
+function holds(path: string, bytes: Uint8Array): boolean {
+  try {
+    return lstatSync(path).isFile() && readFileSync(path).equals(bytes);
+  } catch (cause) {
+    if (hasCode(cause, "ENOENT")) return false;
+    throw cause;
+  }
+}
+
+function hasCode(cause: unknown, code: string): boolean {
+  return cause instanceof Error && "code" in cause && cause.code === code;
 }
