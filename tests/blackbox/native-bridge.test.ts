@@ -24,8 +24,8 @@ test("compiled Bun bridge contains the selected native build and translates Rust
       const result = spawnSync(bin, [mode, home], { cwd: "/", env, encoding: "utf8" });
       expect(result.status, result.stderr).toBe(0);
       expect(Number(result.stdout.trim())).toBeGreaterThan(0);
-      if (mode === "release" && process.platform === "darwin" && process.getuid?.() !== 0) {
-        // Bun on macOS extracts the embedded .node; Linux can load it from a memfd instead.
+      if (mode === "release" && process.getuid?.() !== 0) {
+        // The loader extracts the embedded .node into TMPDIR.
         const readOnly = join(dir, "read-only");
         await mkdir(readOnly, { mode: 0o500 });
         const failed = spawnSync(bin, [mode, home], {

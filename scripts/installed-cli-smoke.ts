@@ -165,16 +165,15 @@ async function poisonedCwd(version: unknown): Promise<void> {
   assert.ok(!(await Bun.file(marker).exists()), "bunfig.toml preload ran");
 }
 
-/** macOS extracts the embedded addon into TMPDIR; Linux can load it from a memfd. */
+/** The supervisor extracts its embedded addon into TMPDIR. */
 async function readOnlyTmpdir(): Promise<string> {
   const readOnly = join(root, "read-only");
   await mkdir(readOnly, { mode: 0o500 });
   const restricted = { ...env, TMPDIR: readOnly, BL_HOME: join(root, "r") };
   const supervisor = await serve("read-only", "/", restricted);
   if (supervisor.ready) {
-    assert.ok(!darwin, "expected addon extraction to fail on macOS");
     await supervisor.stop();
-    return "loaded without extraction";
+    assert.fail("expected addon extraction to fail");
   }
   assert.notEqual(await bounded(supervisor.child, 10_000), 0);
   const stderr = readFileSync(supervisor.log, "utf8");

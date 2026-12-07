@@ -307,7 +307,6 @@ Before the release decision:
 
 - Verify the candidate from a clean archive and pass its 24-hour soak.
 - Review the change as a whole and walk through it with the owner, comparing both supervisors by hand.
-- Diagnose the intermittent embedded addon load failure (`ERR_DLOPEN_FAILED`) seen when several dev-profile supervisors start at once on a cold extraction directory.
 
 Decisions left to the owner:
 
@@ -328,6 +327,6 @@ Residual risks:
 | Risk | Handling |
 | --- | --- |
 | Another reaper in the process takes a custody wait status | The wait proof per platform; `start` refuses while `BUN_FEATURE_FLAG_NO_ORPHANS` is defined. |
-| The embedded addon is extracted to the temporary directory at load | Checked under a service-like environment; a failure names the path. |
+| The embedded addon is extracted to the temporary directory at load | Botlake extracts it itself: one content-addressed copy per user, published by rename. Bun's own extraction (1.4.2 to at least 1.4.5) names scratch files from the clock, so concurrent cold starts collided and failed with `ERR_DLOPEN_FAILED`. Checked under a service-like environment; a failure names the path. |
 | Effect 4 platform modules are marked unstable | Pinned and confined to adapters. |
 | A lake that crashes after every start loops forever | Kept as in Go, one replacement per exit. Every exit is logged and counted in `inspect`. |

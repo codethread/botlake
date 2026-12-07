@@ -1,4 +1,7 @@
+import { randomUUID } from "node:crypto";
+import { lstatSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 import type { ActiveProcess, LiveHandle } from "../ports/custody.ts";
 import type { JobExit, JobSpec } from "../ports/jobs.ts";
@@ -55,23 +58,88 @@ export interface Native {
   runOwnedJob(spec: JobSpec, cancel: NativeJobCancel): Promise<JobExit>;
 }
 
-/** The loaded module, not a build-machine path baked in by require.resolve. */
+interface Loaded {
+  readonly native: Native;
+  /** The file that was dlopened, not a build-machine path baked in by require.resolve. */
+  readonly path: string;
+}
+
+let loaded: Loaded | undefined;
+
 export function addonPath(): string {
-  const native = loadNative();
-  const path = Object.keys(require.cache).find((key) => require.cache[key]?.exports === native);
-  if (path === undefined) throw new Error("cannot locate the loaded botlake native addon");
-  return path;
+  return load().path;
 }
 
 export function loadNative(): Native {
+  return load().native;
+}
+
+function load(): Loaded {
+  if (loaded !== undefined) return loaded;
   try {
-    // Keep this literal: bun build --compile resolves and embeds the staged cdylib.
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the N-API bridge implements Native.
-    return require("botlake-native.node") as Native;
+    loaded = loadEmbedded() ?? loadStaged();
   } catch (cause) {
     throw new Error(
       `cannot load botlake-native.node: ${String(cause)}; check the native architecture and that the temporary directory is writable (${tmpdir()})`,
       { cause },
     );
   }
+  return loaded;
+}
+
+/** Source runs resolve the staged addon through NODE_PATH. */
+function loadStaged(): Loaded {
+  // Keep this literal: bun build --compile resolves and embeds the staged cdylib.
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the N-API bridge implements Native.
+  const native = require("botlake-native.node") as Native;
+  const path = Object.keys(require.cache).find((key) => require.cache[key]?.exports === native);
+  if (path === undefined) throw new Error("cannot locate the loaded botlake native addon");
+  return { native, path };
+}
+
+/**
+ * A compiled executable extracts its embedded addon itself instead of letting require do it.
+ * Bun (1.4.2 through at least 1.4.5) names its scratch file from the wall clock and a per-process
+ * counter, so concurrent cold starts on macOS's microsecond clock collide on O_EXCL and Bun then
+ * dlopens the unreachable /$bunfs path.
+ */
+function loadEmbedded(): Loaded | undefined {
+  const embedded = Bun.embeddedFiles
+    .map((file) => ("name" in file && typeof file.name === "string" ? file.name : ""))
+    .find((name) => /^botlake-native-[^/]+\.node$/u.test(name));
+  if (embedded === undefined) return undefined;
+  const path = extract(readFileSync(join(dirname(Bun.main), embedded)));
+  const module = { exports: {} };
+  process.dlopen(module, path);
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the N-API bridge implements Native.
+  return { native: module.exports as Native, path };
+}
+
+/**
+ * Shares one content-addressed copy per user and temporary directory. A writer publishes a
+ * complete private file by rename, so a concurrent reader sees either nothing or a whole copy.
+ */
+function extract(bytes: Uint8Array): string {
+  const owner = process.geteuid?.() ?? 0;
+  const path = join(tmpdir(), `.botlake-native-${owner}-${Bun.hash(bytes).toString(16)}.node`);
+  try {
+    // lstat: a planted link is never followed.
+    const found = lstatSync(path);
+    if (found.isFile() && found.uid === owner && found.size === bytes.byteLength) return path;
+  } catch (cause) {
+    if (!isMissing(cause)) throw cause;
+  }
+  const scratch = join(tmpdir(), `.botlake-native-${process.pid}-${randomUUID()}.node`);
+  writeFileSync(scratch, bytes, { flag: "wx", mode: 0o600 });
+  try {
+    renameSync(scratch, path);
+  } catch (cause) {
+    rmSync(scratch, { force: true });
+    throw cause;
+  }
+  return path;
+}
+
+function isMissing(cause: unknown): boolean {
+  return cause instanceof Error && "code" in cause && cause.code === "ENOENT";
 }
