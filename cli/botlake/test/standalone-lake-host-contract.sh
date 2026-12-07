@@ -5,9 +5,8 @@
 set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.."
-export TMPDIR=/tmp/claude
-mkdir -p "$TMPDIR"
-scratch=$(mktemp -d "$TMPDIR/lh.XXXXXX")
+# Short, so the lake sockets under it stay within the Unix socket path limit.
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/lh.XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 
 cargo build --manifest-path cli/Cargo.toml --locked --package botlake-node --target-dir "$PWD/cli/target"

@@ -1,9 +1,10 @@
 // From the repo root (also runnable in a non-root Linux arm64 --init container):
-// TMPDIR=/tmp/claude qlock exec --lock /tmp/agent-cpu.lock -w 900 -- bun cli/botlake/test/contract/custody/run.ts
+// qlock exec --lock /tmp/agent-cpu.lock -w 900 -- bun cli/botlake/test/contract/custody/run.ts
 // Requires pinned Bun and Rust, cc and mkfifo; allow at least 512 PIDs and 1024 fds.
 import assert from "node:assert/strict";
 import { closeSync, constants, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { buildRust, compileNativeBun } from "../../../../../scripts/build-cli.ts";
@@ -16,9 +17,7 @@ assert.ok(
 const root = resolve(import.meta.dirname, "../../../../..");
 const pinned = /^bun = "([^"]+)"/mu.exec(readFileSync(join(root, "mise.toml"), "utf8"))?.[1];
 assert.equal(Bun.version, pinned, "run with the repository's pinned Bun");
-process.env["TMPDIR"] = "/tmp/claude";
-await mkdir("/tmp/claude", { recursive: true });
-const scratch = await realpath(await mkdtemp("/tmp/claude/custody-contract-"));
+const scratch = await realpath(await mkdtemp(join(tmpdir(), "custody-contract-")));
 try {
   const fixture = join(scratch, "custody-child");
   checked([

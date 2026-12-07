@@ -1,5 +1,5 @@
-// From repo root: TMPDIR=/tmp/claude qlock exec --lock /tmp/agent-cpu.lock -w 180 -- \
-//   bun scripts/admin-benchmark.ts [samples-per-binary] > /tmp/claude/admin-benchmark.json
+// From repo root: qlock exec --lock /tmp/agent-cpu.lock -w 180 -- \
+//   bun scripts/admin-benchmark.ts [samples-per-binary] > /tmp/admin-benchmark.json
 import { cpus, release } from "node:os";
 import { dirname, join } from "node:path";
 

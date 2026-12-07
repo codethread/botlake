@@ -19,9 +19,7 @@ After [checkout setup](development.md#setup), `bun run build:cli` writes three e
 Prepare one lake, seed it, stop it, then copy it once per supervisor. `cp -R` keeps the isolated install working because its links are relative. Copy a lake only while it is stopped, or copy `world.db` with `sqlite3 SRC ".backup DST"`. Keep the directory short: each home holds Unix sockets, whose paths have a length limit.
 
 ```sh
-export TMPDIR=/tmp/claude
-mkdir -p "$TMPDIR"
-export out=$PWD/out cmp=$(mktemp -d "$TMPDIR/cmp.XXXXXX")
+export out=$PWD/out cmp=$(mktemp -d /tmp/cmp.XXXXXX)
 echo "$cmp" # Each new terminal needs out and cmp exported again
 mkdir -p "$cmp/go-home" "$cmp/bun-home" "$cmp/ws"
 "$out/botlake" init --workspace "$cmp/ws" --name cmp
@@ -86,4 +84,4 @@ BOTLAKE_SUPERVISOR=bun BOTLAKE_ADMIN=go bun scripts/supervisor-parity.ts wire   
 
 The blackbox suite selects the supervisor and admin independently. `bun run test` runs Bun/Bun, and `bun run test:go-pairings` runs Go/Go, Go/Bun and Bun/Go. To run a single pairing, set the selectors yourself, for example `BOTLAKE_SUPERVISOR=go BOTLAKE_ADMIN=bun bun run test`.
 
-`bun scripts/admin-benchmark.ts > "$TMPDIR/admin-benchmark.json"` times `botlake status` from both executables against one Go supervisor and checks that both print the same bytes.
+`bun scripts/admin-benchmark.ts > /tmp/admin-benchmark.json` times `botlake status` from both executables against one Go supervisor and checks that both print the same bytes.

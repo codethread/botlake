@@ -402,17 +402,19 @@ async function parentKill(home: string, workspace: string) {
   }
 }
 
+/** The wrapper script's `lh.XXXXXX` scratch directory, or a path beneath it. */
+function underScratch(path: string | undefined): path is string {
+  return path !== undefined && /\/lh\.[^/]+(?:\/|$)/u.test(path);
+}
+
 const [arg, parentHome, parentWorkspace, pidFile] = process.argv.slice(2);
 if (arg === "--parent") {
-  assert.ok(parentHome?.startsWith("/tmp/claude/lh.") === true);
-  assert.ok(parentWorkspace?.startsWith("/tmp/claude/lh.") === true);
+  assert.ok(underScratch(parentHome));
+  assert.ok(underScratch(parentWorkspace));
   assert.ok(pidFile === join(parentWorkspace, "runner.pid"));
   await serveUntilKilled(parentHome, parentWorkspace, pidFile);
 } else {
-  assert.ok(
-    arg?.startsWith("/tmp/claude/lh.") === true,
-    "run via standalone-lake-host-contract.sh",
-  );
+  assert.ok(underScratch(arg), "run via standalone-lake-host-contract.sh");
   const scratch = arg;
   const realBin = join(scratch, "real-bin");
   mkdirSync(realBin);

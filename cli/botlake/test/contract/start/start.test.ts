@@ -2,9 +2,10 @@ import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const tmp = "/tmp/claude";
+const tmp = tmpdir();
 const fixture = join(import.meta.dir, "probe.ts");
 
 async function probe(

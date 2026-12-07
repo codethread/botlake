@@ -2,7 +2,7 @@
  * Replay the Go oracle on a NEW blackbox fixture per category (separate homes, databases and
  * process ledgers). Build/install prerequisites are identical to tests/blackbox. From repo root:
  *
- *   TMPDIR=/tmp/claude bun scripts/supervisor-parity.ts [wire|lifecycle|cli|custody]
+ *   bun scripts/supervisor-parity.ts [wire|lifecycle|cli|custody]
  *   BOTLAKE_SUPERVISOR=bun BOTLAKE_ADMIN=go ...      # independent candidate selectors
  *   BOTLAKE_SUPERVISOR=go BOTLAKE_ADMIN=go bun scripts/supervisor-parity.ts --capture [category]   # explicitly regenerate Go evidence
  *
