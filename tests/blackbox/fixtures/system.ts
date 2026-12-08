@@ -7,7 +7,18 @@ import { executables, type Executables, type Pairing } from "./executables.ts";
 
 export const source = resolve(import.meta.dir, "../../..");
 
+export const compatBinEnv = "BOTLAKE_TEST_COMPAT_BIN";
+export const releasedCoreVersion = "0.7.5";
+const releasedPackages = {
+  "@botlake/core": releasedCoreVersion,
+  "@botlake/extension-batteries": "0.7.5",
+  "@botlake/extension-identity": "0.7.5",
+  "@botlake/extension-references": "0.7.5",
+  "@botlake/extension-work": "0.7.5",
+};
+
 type Env = Record<string, string | undefined>;
+type FixturePackages = { "@botlake/core": string } & Record<string, string>;
 
 export interface Supervisor {
   pid: number;
@@ -92,7 +103,15 @@ async function within<T>(pending: Promise<T>, ms: number, message: string): Prom
 }
 
 export async function system(pairing?: Pairing): Promise<System> {
-  return systemWithExecutables(await executables(pairing));
+  const compatBin = process.env[compatBinEnv];
+  if (compatBin === undefined) return systemWithExecutables(await executables(pairing));
+  const botlake = join(compatBin, "botlake");
+  return createSystem(
+    { supervisor: botlake, admin: botlake, bl: join(compatBin, "bl") },
+    {
+      packages: releasedPackages,
+    },
+  );
 }
 
 /** Exercise already-built artifacts (e.g. a clean-archive candidate) without rebuilding them. */
@@ -100,16 +119,26 @@ export async function systemWithExecutables(
   bins: Executables,
   commandTimeoutMs?: number,
 ): Promise<System> {
+  return createSystem(bins, { commandTimeoutMs });
+}
+
+interface FixtureOptions {
+  packages?: FixturePackages;
+  commandTimeoutMs?: number | undefined;
+}
+
+async function createSystem(bins: Executables, options: FixtureOptions): Promise<System> {
   const dir = await mkdtemp(join(tmpdir(), "botlake-system-"));
   try {
-    return await setup(dir, bins, commandTimeoutMs);
+    return await setup(dir, bins, options);
   } catch (error) {
     await rm(dir, { recursive: true, force: true });
     throw error;
   }
 }
 
-async function setup(dir: string, bins: Executables, commandTimeoutMs?: number): Promise<System> {
+async function setup(dir: string, bins: Executables, options: FixtureOptions): Promise<System> {
+  const { commandTimeoutMs } = options;
   const home = join(dir, "botlake");
   const { supervisor: supervisorBin, admin: adminBin, bl } = bins;
   // PATH finds the selected admin as `botlake`. Tests may add fake programs beside `blBin`.
@@ -131,33 +160,36 @@ async function setup(dir: string, bins: Executables, commandTimeoutMs?: number):
     if (code !== 0) throw new Error(error);
     return `file:${tarball}`;
   }
-  const core = await pack("packages/core", "core");
-  const packages: Record<string, string> = {
-    "@botlake/core": core,
-    "@botlake/native-session": await pack("packages/native-session", "native-session"),
-  };
-  for (const name of [
-    "batteries",
-    "identity",
-    "mail",
-    "mail-identity",
-    "mail-agents",
-    "references",
-    "diary",
-    "cron",
-    "flags",
-    "agents",
-    "ct-config",
-    "work",
-    "work-agents",
-    "work-auto-bot",
-    "workflow",
-  ])
-    packages[`@botlake/extension-${name}`] = await pack(`extensions/${name}`, name);
-  packages["@botlake/identity"] = await pack("plugins/identity", "native-identity");
+  async function packWorkspacePackages(): Promise<FixturePackages> {
+    const packages: FixturePackages = {
+      "@botlake/core": await pack("packages/core", "core"),
+      "@botlake/native-session": await pack("packages/native-session", "native-session"),
+    };
+    for (const name of [
+      "batteries",
+      "identity",
+      "mail",
+      "mail-identity",
+      "mail-agents",
+      "references",
+      "diary",
+      "cron",
+      "flags",
+      "agents",
+      "ct-config",
+      "work",
+      "work-agents",
+      "work-auto-bot",
+      "workflow",
+    ])
+      packages[`@botlake/extension-${name}`] = await pack(`extensions/${name}`, name);
+    packages["@botlake/identity"] = await pack("plugins/identity", "native-identity");
+    return packages;
+  }
 
+  const packages = options.packages ?? (await packWorkspacePackages());
   const engine = join(dir, "engine");
-  await install(engine, { "@botlake/core": core }, commandTimeoutMs);
+  await install(engine, { "@botlake/core": packages["@botlake/core"] }, commandTimeoutMs);
   const env = {
     ...process.env,
     BL_ACTOR: "fixture",

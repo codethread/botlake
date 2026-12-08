@@ -47,17 +47,26 @@ export async function buildCli(destination: string, profile: "dev" | "release" =
   );
 }
 
+/** Build the candidate supervisor without building either client or the Go reference. */
+export async function buildSupervisor(destination: string, buildId: string): Promise<void> {
+  const output = resolve(destination);
+  await mkdir(output, { recursive: true });
+  const { addon } = await cargoBuild(["-p", "botlake-node", "--quiet"]);
+  if (addon === undefined) throw new Error("Cargo did not report the botlake_node cdylib");
+  await buildBunSupervisor(output, addon, buildId);
+}
+
 export async function buildRust(flags: string[]) {
+  const { bl, addon } = await cargoBuild(["--workspace", ...flags]);
+  if (bl === undefined || addon === undefined)
+    throw new Error("Cargo did not report both the bl executable and the botlake_node cdylib");
+  return { bl, addon };
+}
+
+async function cargoBuild(flags: string[]) {
   return artifacts(
     await run(
-      [
-        "cargo",
-        "build",
-        "--workspace",
-        "--locked",
-        "--message-format=json-render-diagnostics",
-        ...flags,
-      ],
+      ["cargo", "build", "--locked", "--message-format=json-render-diagnostics", ...flags],
       join(root, "cli"),
     ),
   );
@@ -97,7 +106,7 @@ function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-function artifacts(messages: string): { bl: string; addon: string } {
+function artifacts(messages: string): { bl: string | undefined; addon: string | undefined } {
   let bl: string | undefined;
   let addon: string | undefined;
   for (const line of messages.trimEnd().split("\n")) {
@@ -117,8 +126,6 @@ function artifacts(messages: string): { bl: string; addon: string } {
       addon = libraries[0];
     }
   }
-  if (bl === undefined || addon === undefined)
-    throw new Error("Cargo did not report both the bl executable and the botlake_node cdylib");
   return { bl, addon };
 }
 
