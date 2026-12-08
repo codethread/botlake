@@ -2,6 +2,16 @@
 
 All notable changes to Botlake CLI are documented in this file.
 
+## 0.3.5 - 2026-12-08
+
+### Security
+
+- Update bl to serde\_json 1.0.157 (d4566ce)
+
+  Addresses RUSTSEC-2026-0649, RUSTSEC-2026-0650, and RUSTSEC-2026-0659 in the JSON library used by bl. The supervisor and wire protocol are unchanged.
+
+  - **Adoption (optional):** Upgrade with brew upgrade codethread/botlake/botlake. The next bl invocation uses the patched client; no supervisor restart or lake dependency change is required.
+
 ## 0.3.4 - 2026-12-04
 
 ### Changed

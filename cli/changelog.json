@@ -1,5 +1,24 @@
 [
   {
+    "version": "0.3.5",
+    "date": "2026-12-08",
+    "changes": [
+      {
+        "commit": "d4566ce",
+        "category": "security",
+        "summary": "Update bl to serde_json 1.0.157",
+        "body": "Addresses RUSTSEC-2026-0649, RUSTSEC-2026-0650, and RUSTSEC-2026-0659 in the JSON library used by bl. The supervisor and wire protocol are unchanged.",
+        "breaking": [],
+        "adoption": [
+          {
+            "requirement": "optional",
+            "text": "Upgrade with brew upgrade codethread/botlake/botlake. The next bl invocation uses the patched client; no supervisor restart or lake dependency change is required."
+          }
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.3.4",
     "date": "2026-12-04",
     "changes": [
