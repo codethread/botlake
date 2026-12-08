@@ -120,19 +120,31 @@ botlake env remove MY_SETTING
 
 ## Zsh completion
 
-Generate both scripts after installing or upgrading the CLIs:
+After installing or upgrading the CLIs, create a directory for the scripts:
 
 ```sh
 mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
+```
+
+The current Homebrew release uses Go `botlake`. Generate one script for both commands:
+
+```sh
+botlake completions zsh > "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/botlake.zsh"
+```
+
+If you installed the Bun build from this checkout, generate separate scripts instead:
+
+```sh
 botlake --completions zsh > "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/botlake.zsh"
 bl --completions zsh > "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/bl.zsh"
 ```
 
-Source both from `~/.zshrc` after `compinit`:
+In `~/.zshrc`, source the script after `compinit`:
 
 ```zsh
 source "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/botlake.zsh"
-source "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/bl.zsh"
 ```
 
-Generation works offline. Dynamic `bl` completion needs `jq` and a running lake. For `botlake`, `--completions` also accepts `bash`, `fish` and `powershell`.
+With the Bun build, also source `"${XDG_CACHE_HOME:-$HOME/.cache}/zsh/bl.zsh"`.
+
+Generation works offline. Dynamic `bl` completion needs `jq` and a running lake. Bun `botlake` also accepts `bash`, `fish` and `powershell` with `--completions`.
