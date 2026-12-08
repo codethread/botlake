@@ -1,524 +1,11 @@
 [
   {
-    "case": "admin-help-topic-init",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake init [--workspace DIR] [--name NAME]\n\nInitialize inert .botlake/lake.ts configuration with Batteries selected and\npinned dependencies for Core and Batteries in .botlake/package.json. Add .botlake/.gitignore entries for\nnode_modules and the lake database. Create .botlake/bunfig.toml with isolated\ninstalls and a seven-day minimum release age, excluding core and Batteries.\nExisting bunfig.toml files are preserved. Run bun install --frozen-lockfile in\n.botlake unless a root bun.lock exists; then print manual installation and\nworkspace guidance instead. Report guidance and install output on stderr.\nExisting package fields are preserved; if lake.ts already exists, init reports it\nand makes no changes.\n\nFlags:\n  --workspace DIR  Workspace directory (overrides BL_WORKSPACE)\n  --name NAME      Published workspace name (default: directory basename)\n\nWithout --workspace, use BL_WORKSPACE (a directory for init), then Git discovery\nof the main checkout, including from linked worktrees and subdirectories.\nOutside Git, set BL_WORKSPACE or pass --workspace. Names start with a letter\nand contain only letters, digits, underscores or hyphens.\n\nExamples:\n  botlake init\n  botlake init --workspace /path/to/project --name work\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-init",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake init [--workspace DIR] [--name NAME]\n\nInitialize inert .botlake/lake.ts configuration with Batteries selected and\npinned dependencies for Core and Batteries in .botlake/package.json. Add .botlake/.gitignore entries for\nnode_modules and the lake database. Create .botlake/bunfig.toml with isolated\ninstalls and a seven-day minimum release age, excluding core and Batteries.\nExisting bunfig.toml files are preserved. Run bun install --frozen-lockfile in\n.botlake unless a root bun.lock exists; then print manual installation and\nworkspace guidance instead. Report guidance and install output on stderr.\nExisting package fields are preserved; if lake.ts already exists, init reports it\nand makes no changes.\n\nFlags:\n  --workspace DIR  Workspace directory (overrides BL_WORKSPACE)\n  --name NAME      Published workspace name (default: directory basename)\n\nWithout --workspace, use BL_WORKSPACE (a directory for init), then Git discovery\nof the main checkout, including from linked worktrees and subdirectories.\nOutside Git, set BL_WORKSPACE or pass --workspace. Names start with a letter\nand contain only letters, digits, underscores or hyphens.\n\nExamples:\n  botlake init\n  botlake init --workspace /path/to/project --name work\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-start",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake start\n\nRun the supervisor in the foreground and start its Bun host. Keep this process\nrunning while using lakes. BL_HOME selects the supervisor home (default:\n~/.botlake); BL_CORE can select the core package (default: this checkout).\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-start",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake start\n\nRun the supervisor in the foreground and start its Bun host. Keep this process\nrunning while using lakes. BL_HOME selects the supervisor home (default:\n~/.botlake); BL_CORE can select the core package (default: this checkout).\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-status",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake status\n\nShow the running botlakeVersion, supervisorBuildId, protocolVersion, Bun host\nreadiness and registered members ({path,name,coreVersion,lakeWireVersion}).\nEach member reports its own loaded Core version and lake wire protocol version.\nprotocolVersion describes CLI-supervisor communication.\nactiveProcesses maps canonical lake paths to nonterminal\nsupervisor-owned processes ({handle, owner, key}), including custody retained for\nstopped lakes. owner/key are opaque consumer identifiers for further inspection.\nLakes with no active custody records are omitted; terminal evidence is excluded.\nThis is an in-memory snapshot, not a restart lock: new activity can start afterwards.\nThe supervisor home is BL_HOME (default: ~/.botlake).\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-status",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake status\n\nShow the running botlakeVersion, supervisorBuildId, protocolVersion, Bun host\nreadiness and registered members ({path,name,coreVersion,lakeWireVersion}).\nEach member reports its own loaded Core version and lake wire protocol version.\nprotocolVersion describes CLI-supervisor communication.\nactiveProcesses maps canonical lake paths to nonterminal\nsupervisor-owned processes ({handle, owner, key}), including custody retained for\nstopped lakes. owner/key are opaque consumer identifiers for further inspection.\nLakes with no active custody records are omitted; terminal evidence is excluded.\nThis is an in-memory snapshot, not a restart lock: new activity can start afterwards.\nThe supervisor home is BL_HOME (default: ~/.botlake).\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-stop",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake stop\n\nStop the supervisor and its managed lakes. The supervisor home is BL_HOME (default: ~/.botlake).\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-stop",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake stop\n\nStop the supervisor and its managed lakes. The supervisor home is BL_HOME (default: ~/.botlake).\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-env",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake env add NAME=VALUE\n  botlake env remove NAME\n\nAdd or replace a variable (NAME= sets an empty value), or unset it.\nChanges apply to future supervisor-launched processes that inherit its\nenvironment. Running processes and caller-supplied environments are unchanged.\nChanges last until the supervisor exits. BL_HOME selects the supervisor.\nValues passed as arguments may be visible in process listings or shell history.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-env",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake env add NAME=VALUE\n  botlake env remove NAME\n\nAdd or replace a variable (NAME= sets an empty value), or unset it.\nChanges apply to future supervisor-launched processes that inherit its\nenvironment. Running processes and caller-supplied environments are unchanged.\nChanges last until the supervisor exits. BL_HOME selects the supervisor.\nValues passed as arguments may be visible in process listings or shell history.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-env-add",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake env add NAME=VALUE\n  botlake env remove NAME\n\nAdd or replace a variable (NAME= sets an empty value), or unset it.\nChanges apply to future supervisor-launched processes that inherit its\nenvironment. Running processes and caller-supplied environments are unchanged.\nChanges last until the supervisor exits. BL_HOME selects the supervisor.\nValues passed as arguments may be visible in process listings or shell history.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-env-add",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake env add NAME=VALUE\n  botlake env remove NAME\n\nAdd or replace a variable (NAME= sets an empty value), or unset it.\nChanges apply to future supervisor-launched processes that inherit its\nenvironment. Running processes and caller-supplied environments are unchanged.\nChanges last until the supervisor exits. BL_HOME selects the supervisor.\nValues passed as arguments may be visible in process listings or shell history.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-env-remove",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake env add NAME=VALUE\n  botlake env remove NAME\n\nAdd or replace a variable (NAME= sets an empty value), or unset it.\nChanges apply to future supervisor-launched processes that inherit its\nenvironment. Running processes and caller-supplied environments are unchanged.\nChanges last until the supervisor exits. BL_HOME selects the supervisor.\nValues passed as arguments may be visible in process listings or shell history.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-env-remove",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake env add NAME=VALUE\n  botlake env remove NAME\n\nAdd or replace a variable (NAME= sets an empty value), or unset it.\nChanges apply to future supervisor-launched processes that inherit its\nenvironment. Running processes and caller-supplied environments are unchanged.\nChanges last until the supervisor exits. BL_HOME selects the supervisor.\nValues passed as arguments may be visible in process listings or shell history.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-restart-host",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake restart-host\n\nRestart the Bun host and restore currently active lakes from their workspace\nconfiguration. The supervisor home is BL_HOME (default: ~/.botlake).\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-restart-host",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake restart-host\n\nRestart the Bun host and restore currently active lakes from their workspace\nconfiguration. The supervisor home is BL_HOME (default: ~/.botlake).\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-host-status",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake host-status\n\nInspect Bun host readiness, loaded core version and runtime status. The supervisor home is BL_HOME (default: ~/.botlake).\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-host-status",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake host-status\n\nInspect Bun host readiness, loaded core version and runtime status. The supervisor home is BL_HOME (default: ~/.botlake).\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-lake",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake lake <command> [flags]\n\nCommands:\n  start       Start a workspace lake\n  restart     Reload its configuration and restart it\n  stop        Stop a workspace lake\n  status      Inspect a workspace lake\n  info        Show active-lake package and extension metadata\n  list        List active lakes\n  eval        Run trusted JavaScript against a running lake\n\nWorkspace selection: --workspace PATH|NAME overrides BL_WORKSPACE; otherwise use\nthe main Git checkout. Outside Git, set BL_WORKSPACE or pass --workspace.\nNew lakes require a path; published names select active lakes.\n\"botlake help lake COMMAND\" shows details.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-lake",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake lake <command> [flags]\n\nCommands:\n  start       Start a workspace lake\n  restart     Reload its configuration and restart it\n  stop        Stop a workspace lake\n  status      Inspect a workspace lake\n  info        Show active-lake package and extension metadata\n  list        List active lakes\n  eval        Run trusted JavaScript against a running lake\n\nWorkspace selection: --workspace PATH|NAME overrides BL_WORKSPACE; otherwise use\nthe main Git checkout. Outside Git, set BL_WORKSPACE or pass --workspace.\nNew lakes require a path; published names select active lakes.\n\"botlake help lake COMMAND\" shows details.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-lake-start",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake lake start [--workspace PATH|NAME] [--install]\n\nStart the selected workspace lake. An already-running lake is returned as-is.\n\nFlags:\n  --workspace PATH|NAME  Select a workspace (overrides BL_WORKSPACE)\n  --install              Run bun install in .botlake before starting\n\nWithout either selection, use the main Git checkout (shared by linked worktrees).\nOutside Git, set BL_WORKSPACE or pass --workspace. A new lake needs a path;\npublished names refer to active lakes.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-lake-start",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake lake start [--workspace PATH|NAME] [--install]\n\nStart the selected workspace lake. An already-running lake is returned as-is.\n\nFlags:\n  --workspace PATH|NAME  Select a workspace (overrides BL_WORKSPACE)\n  --install              Run bun install in .botlake before starting\n\nWithout either selection, use the main Git checkout (shared by linked worktrees).\nOutside Git, set BL_WORKSPACE or pass --workspace. A new lake needs a path;\npublished names refer to active lakes.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-lake-restart",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake lake restart [--workspace PATH|NAME]\n\nReload the selected workspace configuration and restart its lake.\n\nFlags:\n  --workspace PATH|NAME  Select a workspace (overrides BL_WORKSPACE)\n\nWithout either selection, use the main Git checkout (shared by linked worktrees).\nOutside Git, set BL_WORKSPACE or pass --workspace. A new lake needs a path;\npublished names refer to active lakes.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-lake-restart",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake lake restart [--workspace PATH|NAME]\n\nReload the selected workspace configuration and restart its lake.\n\nFlags:\n  --workspace PATH|NAME  Select a workspace (overrides BL_WORKSPACE)\n\nWithout either selection, use the main Git checkout (shared by linked worktrees).\nOutside Git, set BL_WORKSPACE or pass --workspace. A new lake needs a path;\npublished names refer to active lakes.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-lake-stop",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake lake stop [--workspace PATH|NAME]\n\nStop the selected lake without stopping the supervisor.\n\nFlags:\n  --workspace PATH|NAME  Select a workspace (overrides BL_WORKSPACE)\n\nWithout either selection, use the main Git checkout (shared by linked worktrees).\nOutside Git, set BL_WORKSPACE or pass --workspace. A new lake needs a path;\npublished names refer to active lakes.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-lake-stop",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake lake stop [--workspace PATH|NAME]\n\nStop the selected lake without stopping the supervisor.\n\nFlags:\n  --workspace PATH|NAME  Select a workspace (overrides BL_WORKSPACE)\n\nWithout either selection, use the main Git checkout (shared by linked worktrees).\nOutside Git, set BL_WORKSPACE or pass --workspace. A new lake needs a path;\npublished names refer to active lakes.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-lake-status",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake lake status [--workspace PATH|NAME]\n\nReport whether the selected lake is ready, its coreVersion and lakeWireVersion.\n\nFlags:\n  --workspace PATH|NAME  Select a workspace (overrides BL_WORKSPACE)\n\nWithout either selection, use the main Git checkout (shared by linked worktrees).\nOutside Git, set BL_WORKSPACE or pass --workspace. A new lake needs a path;\npublished names refer to active lakes.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-lake-status",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake lake status [--workspace PATH|NAME]\n\nReport whether the selected lake is ready, its coreVersion and lakeWireVersion.\n\nFlags:\n  --workspace PATH|NAME  Select a workspace (overrides BL_WORKSPACE)\n\nWithout either selection, use the main Git checkout (shared by linked worktrees).\nOutside Git, set BL_WORKSPACE or pass --workspace. A new lake needs a path;\npublished names refer to active lakes.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-lake-info",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake lake info [--workspace PATH|NAME]\n\nShow the running lake's startup snapshot as JSON:\n{path,name,packageJson,coreVersion,lakeWireVersion,extensions:[{name,description,specifier,module,source,packageJson,version,readme}]}.\n\nExtensions follow selection order. Their name is the runtime extension name,\nnot the package name. description and version come from package.json, or null\nwhen absent; lakes on runtime 0.7.4 and earlier omit version.\nPaths are absolute; packageJson and readme\nare null when absent. module is the selected entry; source is its defining\nmodule, preserved by configured factories. Configuration edits appear after\nrestart. This command neither loads modules nor starts inactive lakes.\n\nFlags:\n  --workspace PATH|NAME  Select a workspace (overrides BL_WORKSPACE)\n\nWithout either selection, use the main Git checkout (shared by linked worktrees).\nOutside Git, set BL_WORKSPACE or pass --workspace. A new lake needs a path;\npublished names refer to active lakes.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-lake-info",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake lake info [--workspace PATH|NAME]\n\nShow the running lake's startup snapshot as JSON:\n{path,name,packageJson,coreVersion,lakeWireVersion,extensions:[{name,description,specifier,module,source,packageJson,version,readme}]}.\n\nExtensions follow selection order. Their name is the runtime extension name,\nnot the package name. description and version come from package.json, or null\nwhen absent; lakes on runtime 0.7.4 and earlier omit version.\nPaths are absolute; packageJson and readme\nare null when absent. module is the selected entry; source is its defining\nmodule, preserved by configured factories. Configuration edits appear after\nrestart. This command neither loads modules nor starts inactive lakes.\n\nFlags:\n  --workspace PATH|NAME  Select a workspace (overrides BL_WORKSPACE)\n\nWithout either selection, use the main Git checkout (shared by linked worktrees).\nOutside Git, set BL_WORKSPACE or pass --workspace. A new lake needs a path;\npublished names refer to active lakes.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-lake-list",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake lake list\n\nList currently active lakes as {path,name,coreVersion,lakeWireVersion}, sorted by canonical path.\nThis command does not start or discover inactive workspaces.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-lake-list",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake lake list\n\nList currently active lakes as {path,name,coreVersion,lakeWireVersion}, sorted by canonical path.\nThis command does not start or discover inactive workspaces.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-lake-eval",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake lake eval [--workspace PATH|NAME] [--cwd DIR] [--timeout DURATION] CODE|@FILE|-\n\nRun a trusted JavaScript async function body in a caller-side Bun process.\nUse return to produce one JSON result. Inline code, caller-relative @files and\nstdin (-) are supported. Flags precede the source; -- ends flag parsing.\n\nBindings:\n  q                 Predicate builders from @botlake/core (and/or/not,\n                    eq/ne/lt/lte/gt/gte/inArray, attr/param, exists/missing,\n                    edgeOut/edgeIn).\n  api.call(OP, INPUT) Invoke a selected operation with JSON input; returns its\n                    JSON result. Streaming operations are not supported.\n\nThe workspace must already be running. --workspace overrides BL_WORKSPACE;\notherwise Git discovery from --cwd or the caller's directory selects the main\ncheckout's lake, shared by linked worktrees. Outside Git, set BL_WORKSPACE or pass\n--workspace. --cwd sets execution context independently of an explicitly selected\nlake. The default deadline is 30s across execution and all calls.\nConsole and process output go to stderr. Only the returned JSON goes to stdout.\nThis is not a sandbox or a read-only API: scripts have the caller's permissions,\noperations may mutate data, and completed mutations are not rolled back on error.\nCalls do not share a snapshot. For node selection pages and explicit attribute\nexpansion, see \"bl help node list\"; a single page is not a complete join input.\n\nExamples (Batteries must be selected for node/query/edge):\n  botlake lake eval 'return await api.call(\"query\", {});'\n  botlake lake eval 'return await api.call(\"node\", {command:\"ready\",where:q.eq(q.attr(\"project/kind\"),\"document\"),limit:20});'\n  botlake lake eval --workspace work @report.js\n  botlake lake eval --timeout 5s - < report.js\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-lake-eval",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake lake eval [--workspace PATH|NAME] [--cwd DIR] [--timeout DURATION] CODE|@FILE|-\n\nRun a trusted JavaScript async function body in a caller-side Bun process.\nUse return to produce one JSON result. Inline code, caller-relative @files and\nstdin (-) are supported. Flags precede the source; -- ends flag parsing.\n\nBindings:\n  q                 Predicate builders from @botlake/core (and/or/not,\n                    eq/ne/lt/lte/gt/gte/inArray, attr/param, exists/missing,\n                    edgeOut/edgeIn).\n  api.call(OP, INPUT) Invoke a selected operation with JSON input; returns its\n                    JSON result. Streaming operations are not supported.\n\nThe workspace must already be running. --workspace overrides BL_WORKSPACE;\notherwise Git discovery from --cwd or the caller's directory selects the main\ncheckout's lake, shared by linked worktrees. Outside Git, set BL_WORKSPACE or pass\n--workspace. --cwd sets execution context independently of an explicitly selected\nlake. The default deadline is 30s across execution and all calls.\nConsole and process output go to stderr. Only the returned JSON goes to stdout.\nThis is not a sandbox or a read-only API: scripts have the caller's permissions,\noperations may mutate data, and completed mutations are not rolled back on error.\nCalls do not share a snapshot. For node selection pages and explicit attribute\nexpansion, see \"bl help node list\"; a single page is not a complete join input.\n\nExamples (Batteries must be selected for node/query/edge):\n  botlake lake eval 'return await api.call(\"query\", {});'\n  botlake lake eval 'return await api.call(\"node\", {command:\"ready\",where:q.eq(q.attr(\"project/kind\"),\"document\"),limit:20});'\n  botlake lake eval --workspace work @report.js\n  botlake lake eval --timeout 5s - < report.js\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-bin",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake bin <command> [flags]\n\nCommands:\n  list                  List extension-declared programs\n  build NAME            Run a program's declared build recipe\n  run NAME [ARGS...]    Execute a program and pass arguments through\n\nFlags:\n  --workspace PATH|NAME  Select a workspace (overrides BL_WORKSPACE)\n\nWithout either selection, use the main Git checkout. Outside Git, set\nBL_WORKSPACE or pass --workspace. The selected lake must be active and provide\nits bins operation. Builds run only when requested; runs keep the caller's working\ndirectory and pass all arguments after NAME literally, including --help.\nUse \"botlake bin help COMMAND\" for command details.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-bin",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake bin <command> [flags]\n\nCommands:\n  list                  List extension-declared programs\n  build NAME            Run a program's declared build recipe\n  run NAME [ARGS...]    Execute a program and pass arguments through\n\nFlags:\n  --workspace PATH|NAME  Select a workspace (overrides BL_WORKSPACE)\n\nWithout either selection, use the main Git checkout. Outside Git, set\nBL_WORKSPACE or pass --workspace. The selected lake must be active and provide\nits bins operation. Builds run only when requested; runs keep the caller's working\ndirectory and pass all arguments after NAME literally, including --help.\nUse \"botlake bin help COMMAND\" for command details.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-bin-list",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake bin list [--workspace PATH|NAME]\n\nList declared extension programs as JSON, with each program's name and\ndescription. This does not start or build a program.\n\nFlags:\n  --workspace PATH|NAME  Select a workspace (overrides BL_WORKSPACE)\n\nWithout either selection, use the main Git checkout. Outside Git, set\nBL_WORKSPACE or pass --workspace. The selected lake must be active and provide\nits bins operation.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-bin-list",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake bin list [--workspace PATH|NAME]\n\nList declared extension programs as JSON, with each program's name and\ndescription. This does not start or build a program.\n\nFlags:\n  --workspace PATH|NAME  Select a workspace (overrides BL_WORKSPACE)\n\nWithout either selection, use the main Git checkout. Outside Git, set\nBL_WORKSPACE or pass --workspace. The selected lake must be active and provide\nits bins operation.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-bin-build",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake bin build [--workspace PATH|NAME] NAME\n\nRun NAME's declared build recipe in its configured working directory. A bin\nwithout a build recipe cannot be built. Build is explicit; list and run do not\ninvoke it automatically.\n\nFlags:\n  --workspace PATH|NAME  Select a workspace (overrides BL_WORKSPACE)\n\nWithout either selection, use the main Git checkout. Outside Git, set\nBL_WORKSPACE or pass --workspace. The selected lake must be active and provide\nits bins operation.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-bin-build",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake bin build [--workspace PATH|NAME] NAME\n\nRun NAME's declared build recipe in its configured working directory. A bin\nwithout a build recipe cannot be built. Build is explicit; list and run do not\ninvoke it automatically.\n\nFlags:\n  --workspace PATH|NAME  Select a workspace (overrides BL_WORKSPACE)\n\nWithout either selection, use the main Git checkout. Outside Git, set\nBL_WORKSPACE or pass --workspace. The selected lake must be active and provide\nits bins operation.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-bin-run",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake bin run [--workspace PATH|NAME] NAME [ARGS...]\n\nExecute the declared program in the caller's working directory with inherited\nstdin/stdout/stderr and its configured environment. Arguments after NAME pass\nthrough literally, including --help; put --workspace before NAME.\n\nFlags:\n  --workspace PATH|NAME  Select a workspace (overrides BL_WORKSPACE)\n\nWithout either selection, use the main Git checkout. Outside Git, set\nBL_WORKSPACE or pass --workspace. The selected lake must be active and provide\nits bins operation.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-bin-run",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake bin run [--workspace PATH|NAME] NAME [ARGS...]\n\nExecute the declared program in the caller's working directory with inherited\nstdin/stdout/stderr and its configured environment. Arguments after NAME pass\nthrough literally, including --help; put --workspace before NAME.\n\nFlags:\n  --workspace PATH|NAME  Select a workspace (overrides BL_WORKSPACE)\n\nWithout either selection, use the main Git checkout. Outside Git, set\nBL_WORKSPACE or pass --workspace. The selected lake must be active and provide\nits bins operation.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-completions",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake completions zsh\n\nPrint the zsh completion script to stdout. Source it or redirect it to a file;\ngeneration is offline and does not contact the supervisor.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-completions",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake completions zsh\n\nPrint the zsh completion script to stdout. Source it or redirect it to a file;\ngeneration is offline and does not contact the supervisor.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-completions-zsh",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake completions zsh\n\nPrint the zsh completion script to stdout. Source it or redirect it to a file;\ngeneration is offline and does not contact the supervisor.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag-completions-zsh",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake completions zsh\n\nPrint the zsh completion script to stdout. Source it or redirect it to a file;\ngeneration is offline and does not contact the supervisor.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic-version",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake --version\n\nPrint this executable's CLI version, build ID and wire protocol version as JSON. This is offline; use botlake status for the running supervisor and loaded core.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "help-inspect",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "error [cli]: unknown help topic: botlake inspect\n"
-    }
-  },
-  {
     "case": "missing-home",
     "observation": {
       "exitCode": 2,
       "signalCode": null,
       "stdout": "",
       "stderr": "panic: $HOME is not defined\n"
-    }
-  },
-  {
-    "case": "admin-help-default",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake <command> [flags]\n\nCommands:\n  init               Initialize workspace configuration\n  start              Run the foreground supervisor\n  status             Show supervisor and active-lake status\n  stop               Stop the supervisor and its lakes\n  env <command>      Add or remove supervisor environment variables\n  restart-host       Restart the Bun host and restore active lakes\n  host-status        Inspect the Bun host\n  lake <command>     Manage a workspace lake or evaluate code\n  bin <command>      List, build or run extension-provided programs\n  completions zsh    Print the zsh completion script\n  --version          Print this CLI's build and protocol versions\n\nUse \"botlake COMMAND --help\", \"botlake GROUP COMMAND --help\", or\n\"botlake help COMMAND [SUBCOMMAND]\" for details. Commands that select a\nworkspace use --workspace, then BL_WORKSPACE, then the main Git checkout.\nBL_HOME selects the supervisor home (default: ~/.botlake).\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-flag",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake <command> [flags]\n\nCommands:\n  init               Initialize workspace configuration\n  start              Run the foreground supervisor\n  status             Show supervisor and active-lake status\n  stop               Stop the supervisor and its lakes\n  env <command>      Add or remove supervisor environment variables\n  restart-host       Restart the Bun host and restore active lakes\n  host-status        Inspect the Bun host\n  lake <command>     Manage a workspace lake or evaluate code\n  bin <command>      List, build or run extension-provided programs\n  completions zsh    Print the zsh completion script\n  --version          Print this CLI's build and protocol versions\n\nUse \"botlake COMMAND --help\", \"botlake GROUP COMMAND --help\", or\n\"botlake help COMMAND [SUBCOMMAND]\" for details. Commands that select a\nworkspace use --workspace, then BL_WORKSPACE, then the main Git checkout.\nBL_HOME selects the supervisor home (default: ~/.botlake).\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-topic",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake <command> [flags]\n\nCommands:\n  init               Initialize workspace configuration\n  start              Run the foreground supervisor\n  status             Show supervisor and active-lake status\n  stop               Stop the supervisor and its lakes\n  env <command>      Add or remove supervisor environment variables\n  restart-host       Restart the Bun host and restore active lakes\n  host-status        Inspect the Bun host\n  lake <command>     Manage a workspace lake or evaluate code\n  bin <command>      List, build or run extension-provided programs\n  completions zsh    Print the zsh completion script\n  --version          Print this CLI's build and protocol versions\n\nUse \"botlake COMMAND --help\", \"botlake GROUP COMMAND --help\", or\n\"botlake help COMMAND [SUBCOMMAND]\" for details. Commands that select a\nworkspace use --workspace, then BL_WORKSPACE, then the main Git checkout.\nBL_HOME selects the supervisor home (default: ~/.botlake).\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-default-bin",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake bin <command> [flags]\n\nCommands:\n  list                  List extension-declared programs\n  build NAME            Run a program's declared build recipe\n  run NAME [ARGS...]    Execute a program and pass arguments through\n\nFlags:\n  --workspace PATH|NAME  Select a workspace (overrides BL_WORKSPACE)\n\nWithout either selection, use the main Git checkout. Outside Git, set\nBL_WORKSPACE or pass --workspace. The selected lake must be active and provide\nits bins operation. Builds run only when requested; runs keep the caller's working\ndirectory and pass all arguments after NAME literally, including --help.\nUse \"botlake bin help COMMAND\" for command details.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-default-lake",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake lake <command> [flags]\n\nCommands:\n  start       Start a workspace lake\n  restart     Reload its configuration and restart it\n  stop        Stop a workspace lake\n  status      Inspect a workspace lake\n  info        Show active-lake package and extension metadata\n  list        List active lakes\n  eval        Run trusted JavaScript against a running lake\n\nWorkspace selection: --workspace PATH|NAME overrides BL_WORKSPACE; otherwise use\nthe main Git checkout. Outside Git, set BL_WORKSPACE or pass --workspace.\nNew lakes require a path; published names select active lakes.\n\"botlake help lake COMMAND\" shows details.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-default-env",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake env add NAME=VALUE\n  botlake env remove NAME\n\nAdd or replace a variable (NAME= sets an empty value), or unset it.\nChanges apply to future supervisor-launched processes that inherit its\nenvironment. Running processes and caller-supplied environments are unchanged.\nChanges last until the supervisor exits. BL_HOME selects the supervisor.\nValues passed as arguments may be visible in process listings or shell history.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-lake-group-topic",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake lake eval [--workspace PATH|NAME] [--cwd DIR] [--timeout DURATION] CODE|@FILE|-\n\nRun a trusted JavaScript async function body in a caller-side Bun process.\nUse return to produce one JSON result. Inline code, caller-relative @files and\nstdin (-) are supported. Flags precede the source; -- ends flag parsing.\n\nBindings:\n  q                 Predicate builders from @botlake/core (and/or/not,\n                    eq/ne/lt/lte/gt/gte/inArray, attr/param, exists/missing,\n                    edgeOut/edgeIn).\n  api.call(OP, INPUT) Invoke a selected operation with JSON input; returns its\n                    JSON result. Streaming operations are not supported.\n\nThe workspace must already be running. --workspace overrides BL_WORKSPACE;\notherwise Git discovery from --cwd or the caller's directory selects the main\ncheckout's lake, shared by linked worktrees. Outside Git, set BL_WORKSPACE or pass\n--workspace. --cwd sets execution context independently of an explicitly selected\nlake. The default deadline is 30s across execution and all calls.\nConsole and process output go to stderr. Only the returned JSON goes to stdout.\nThis is not a sandbox or a read-only API: scripts have the caller's permissions,\noperations may mutate data, and completed mutations are not rolled back on error.\nCalls do not share a snapshot. For node selection pages and explicit attribute\nexpansion, see \"bl help node list\"; a single page is not a complete join input.\n\nExamples (Batteries must be selected for node/query/edge):\n  botlake lake eval 'return await api.call(\"query\", {});'\n  botlake lake eval 'return await api.call(\"node\", {command:\"ready\",where:q.eq(q.attr(\"project/kind\"),\"document\"),limit:20});'\n  botlake lake eval --workspace work @report.js\n  botlake lake eval --timeout 5s - < report.js\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-bin-group-topic",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake bin run [--workspace PATH|NAME] NAME [ARGS...]\n\nExecute the declared program in the caller's working directory with inherited\nstdin/stdout/stderr and its configured environment. Arguments after NAME pass\nthrough literally, including --help; put --workspace before NAME.\n\nFlags:\n  --workspace PATH|NAME  Select a workspace (overrides BL_WORKSPACE)\n\nWithout either selection, use the main Git checkout. Outside Git, set\nBL_WORKSPACE or pass --workspace. The selected lake must be active and provide\nits bins operation.\n",
-      "stderr": ""
-    }
-  },
-  {
-    "case": "admin-help-env-group-topic",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "Usage:\n  botlake env add NAME=VALUE\n  botlake env remove NAME\n\nAdd or replace a variable (NAME= sets an empty value), or unset it.\nChanges apply to future supervisor-launched processes that inherit its\nenvironment. Running processes and caller-supplied environments are unchanged.\nChanges last until the supervisor exits. BL_HOME selects the supervisor.\nValues passed as arguments may be visible in process listings or shell history.\n",
-      "stderr": ""
     }
   },
   {
@@ -531,111 +18,12 @@
     }
   },
   {
-    "case": "completions-zsh",
-    "observation": {
-      "exitCode": 0,
-      "signalCode": null,
-      "stdout": "# Source after compinit to enable botlake and bl completion.\n# Only dynamic bl completion requires jq and a running lake.\n\n# Metadata is data, never shell code. Only these fixed actions reach _arguments.\n_bl_value() {\n  local kind=$argv[-1]\n  argv[-1]=()\n  if [[ $kind == payload ]]; then\n    compset -P '*=' || { _message 'name=path'; return 1; }\n    _files \"$@\"\n  elif [[ $PREFIX == @* ]]; then\n    compset -P '@'\n    _files \"$@\"\n  elif [[ $kind == boolean ]]; then\n    compadd \"$@\" true false\n  else\n    _message \"$kind\"\n  fi\n}\n\n_bl_command() {\n  local node=$1 discovery=$2 curcontext=\"$curcontext\" state child specs\n  shift 2\n  local -a command_path=( \"$@\" ) line candidates args\n  local -A opt_args\n\n  if [[ $(command jq -r 'has(\"commands\")' <<< \"$node\") == true ]]; then\n    args=( '1:command:->command' '*::arguments:->arguments' )\n    [[ $discovery == yes ]] || args+=( '(-h --help)'{-h,--help}'[Show command help]' )\n    _arguments -C -S -A '-*' \"${args[@]}\"\n    case $state in\n      command)\n        candidates=( \"${(@f)$(command jq -r '\n          def escape: gsub(\"\\\\\\\\\"; \"\\\\\\\\\") | gsub(\":\"; \"\\\\:\") | gsub(\"[\\\\r\\\\n\\\\t]\"; \" \");\n          .commands | to_entries[] | (.key | escape) + \":\" + (.value.description | escape)\n        ' <<< \"$node\")}\" )\n        _describe command candidates\n        ;;\n      arguments)\n        command_path+=( \"${(Q)words[1]}\" )\n        child=$(command bl \"${context_flags[@]}\" help --json \"${command_path[@]}\" | command jq -ec '.[0].cli') || return 1\n        _bl_command \"$child\" \"$discovery\" \"${command_path[@]}\"\n        ;;\n    esac\n    return\n  fi\n\n  # Discovery completes paths only, never a leaf command's input arguments.\n  [[ $discovery == yes ]] && return 1\n  specs=$(command jq -r '\n    def escape:\n      gsub(\"\\\\\\\\\"; \"\\\\\\\\\") | gsub(\"(?<char>[\\\\[\\\\]:])\"; \"\\\\\\(.char)\") | gsub(\"[\\\\r\\\\n\\\\t]\"; \" \");\n    def action: \"_bl_value \" + .type;\n    ((.flags // {}) | to_entries[] |\n      (if .value.multiple then \"*\" else \"\" end) +\n      \"--\" + (.key | escape) + (if .value.type == \"boolean\" then \"=-\" else \"=\" end) +\n      \"[\" + ((.value.description // \"\") | escape) + \"]\" +\n      (if .value.type == \"boolean\" then \"::\" else \":\" end) +\n      (.value.type | escape) + \":\" + (.value | action)),\n    ((.positionals // []) | to_entries[] |\n      (if .value.multiple then \"*\" else ((.key + 1) | tostring) end) +\n      (if .value.required then \":\" else \"::\" end) +\n      (.value.name | escape) + \":\" + (.value | action))\n  ' <<< \"$node\") || return 1\n  args=( '(-h --help)'{-h,--help}'[Show command help]' )\n  [[ -n $specs ]] && args+=( \"${(@f)specs}\" )\n  _arguments -S \"${args[@]}\"\n}\n\n_bl() {\n  local curcontext=\"$curcontext\" state catalog node name key ret=1\n  local -a line context_flags candidates\n  local -A opt_args\n\n  _arguments -C -A '-*' \\\n    '--workspace=[Select a workspace or published name]:workspace:' \\\n    '--cwd=[Set invocation context]:directory:_directories' \\\n    '--worktree-root=[Override Git worktree context]:directory:_directories' \\\n    '--git-common-dir=[Override Git common directory]:directory:_directories' \\\n    '--timeout=[Override operation deadline]:duration:' \\\n    '--identity=[Set caller identity (overrides BL_ACTOR)]:identity:' \\\n    '--input=[Supply JSON, @file or -]:input:_bl_value json' \\\n    '*--payload=[Attach a named text file]:name=path:_bl_value payload' \\\n    '--stdin[Attach stdin as text]' \\\n    '--dry-run[Print the request without invoking it]' \\\n    '--json[Force JSON output]' \\\n    '(-h --help)'{-h,--help}'[Show dispatcher help]' \\\n    '--version[Print this CLI build and protocol (offline)]' \\\n    '1:operation:->operation' \\\n    '*::arguments:->arguments' && ret=0\n\n  # Only selection/context flags and explicit caller identity belong on the help\n  # request: input, payloads and dry-run would change its meaning. _arguments has\n  # removed global options here.\n  for key in workspace cwd worktree-root git-common-dir identity; do\n    [[ -n ${opt_args[--$key]} ]] && context_flags+=( \"--$key\" \"${(Q)opt_args[--$key]}\" )\n  done\n\n  [[ -n $state ]] || return $ret\n  (( $+commands[jq] )) || { _message 'bl completion requires jq'; return 1; }\n  catalog=$(command bl \"${context_flags[@]}\" help --json) || return 1\n  node=$(command jq -ec '\n    {commands: (map({key: .name, value: .cli}) | from_entries)}\n  ' <<< \"$catalog\") || return 1\n\n  case $state in\n    operation)\n      candidates=( \"${(@f)$(command jq -r '\n        def escape: gsub(\"\\\\\\\\\"; \"\\\\\\\\\") | gsub(\":\"; \"\\\\:\") | gsub(\"[\\\\r\\\\n\\\\t]\"; \" \");\n        .[] | (.name | escape) + \":\" + (.cli.description | escape)\n      ' <<< \"$catalog\")}\" )\n      candidates+=( 'help:Discover commands' 'about:Read explanations' 'prime:Read runbooks' 'schema:Read declared JSON schemas' )\n      _describe operation candidates\n      ;;\n    arguments)\n      name=${(Q)words[1]}\n      if [[ $name == (help|about|prime|schema) ]]; then\n        # --json is recognized only immediately after the discovery operation.\n        _arguments -C -A '-*' '--json[Force JSON output]' '1:operation:->operation' '*::arguments:->arguments'\n        if [[ $state == operation ]]; then\n          _bl_command \"$node\" yes\n        elif [[ $state == arguments && $name != schema ]]; then\n          name=${(Q)words[1]}\n          node=$(command bl \"${context_flags[@]}\" help --json \"$name\" | command jq -ec '.[0].cli') || return 1\n          _bl_command \"$node\" yes \"$name\"\n        fi\n      else\n        node=$(command bl \"${context_flags[@]}\" help --json \"$name\" | command jq -ec '.[0].cli') || return 1\n        _bl_command \"$node\" no \"$name\"\n      fi\n      ;;\n  esac\n}\n\n_botlake() {\n  local curcontext=\"$curcontext\" state ret=1\n  local -a line args\n  local -A opt_args\n  local workspace='--workspace=[Select a workspace or published name]:workspace:_directories'\n  local -a help=( '(-h --help)'{-h,--help}'[Show command help]' )\n\n  _arguments -C -A '-*' \\\n    \"${help[@]}\" \\\n    '--version[Print this CLI build and protocol (offline)]' \\\n    '1:command:((\n      init\\:\"Initialize workspace configuration\"\n      start\\:\"Run the foreground supervisor\"\n      status\\:\"Inspect supervisor status\"\n      stop\\:\"Stop the supervisor\"\n      env\\:\"Edit the running supervisor environment\"\n      restart-host\\:\"Restart the host\"\n      host-status\\:\"Inspect host status\"\n      lake\\:\"Manage workspace lakes\"\n      bin\\:\"List, build or run extension executables\"\n      completions\\:\"Generate shell completion\"\n      help\\:\"Show dispatcher help\"\n    ))' \\\n    '*::arguments:->arguments' && ret=0\n  [[ $state == arguments ]] || return $ret\n\n  case ${(Q)words[1]} in\n    init)\n      _arguments -S -A '-*' \"${help[@]}\" \\\n        '--workspace=[Workspace directory]:directory:_directories' \\\n        '--name=[Published workspace name]:name:'\n      ;;\n    start|status|stop|restart-host|host-status)\n      _arguments -S \"${help[@]}\"\n      ;;\n    help)\n      _arguments -C '1:command:(init start status stop env restart-host host-status lake bin completions)' '*::arguments:->topic'\n      [[ $state == topic ]] || return\n      case ${(Q)words[1]} in\n        env) _arguments '1:command:(add remove)' ;;\n        lake) _arguments '1:command:(start restart stop status info list eval)' ;;\n        bin) _arguments '1:command:(list build run)' ;;\n        completions) _arguments '1:shell:(zsh)' ;;\n      esac\n      ;;\n    env)\n      _arguments -C -A '-*' \"${help[@]}\" \\\n        '1:command:(add remove help)' '*::arguments:->env'\n      [[ $state == env ]] || return\n      case ${(Q)words[1]} in\n        add) _arguments -S \"${help[@]}\" '1:assignment:_message NAME=VALUE' ;;\n        remove) _arguments -S \"${help[@]}\" '1:name:_message NAME' ;;\n        help) _arguments '1:command:(add remove)' ;;\n      esac\n      ;;\n    completions)\n      _arguments -S \"${help[@]}\" '1:shell:(zsh)'\n      ;;\n    lake)\n      _arguments -C -A '-*' \"${help[@]}\" \\\n        '1:action:(start restart stop status info list eval help)' \\\n        '*::arguments:->lake'\n      [[ $state == lake ]] || return\n      case ${(Q)words[1]} in\n        start)\n          _arguments -S -A '-*' \"${help[@]}\" \"$workspace\" '--install[Install dependencies before starting]'\n          ;;\n        restart|stop|status|info)\n          _arguments -S -A '-*' \"${help[@]}\" \"$workspace\"\n          ;;\n        list)\n          _arguments -S \"${help[@]}\"\n          ;;\n        help)\n          _arguments '1:command:(start restart stop status info list eval)'\n          ;;\n        eval)\n          _arguments -S -A '-*' \"${help[@]}\" \"$workspace\" \\\n            '--cwd=[Set evaluation context]:directory:_directories' \\\n            '--timeout=[Override evaluation deadline]:duration:' \\\n            '1:code or @file or -:_bl_value string'\n          ;;\n      esac\n      ;;\n    bin)\n      _arguments -C -A '-*' \"${help[@]}\" \"$workspace\" \\\n        '1:action:(list build run help)' \\\n        '*::arguments:->bin'\n      [[ $state == bin ]] || return\n      args=( \"${help[@]}\" \"$workspace\" )\n      case ${(Q)words[1]} in\n        build) args+=( '1:executable:_message executable' ) ;;\n        run) args+=( '1:executable:_message executable' '*:arguments:_files' ) ;;\n        list) ;;\n        help) _arguments '1:command:(list build run)'; return ;;\n        *) return 1 ;;\n      esac\n      _arguments -S -A '-*' \"${args[@]}\"\n      ;;\n  esac\n}\n\ncompdef _bl bl\ncompdef _botlake botlake\n",
-      "stderr": ""
-    }
-  },
-  {
     "case": "bl-help-dispatcher",
     "observation": {
       "exitCode": 0,
       "signalCode": null,
-      "stdout": "Usage:\n  bl [flags] <operation> [arguments...]\n\nGlobal flags (before the operation):\n  --workspace PATH|NAME    Select a workspace or published name\n  --cwd DIR               Set invocation context and workspace discovery directory\n  --worktree-root DIR     Override the Git worktree context\n  --git-common-dir DIR    Override the Git common-directory context\n  --stdin                 Attach stdin as text; refer to it with :stdin\n  --payload NAME=PATH     Attach a named text file (repeatable); use :payload/NAME\n  --input JSON|@FILE|-     Supply the entire JSON operation input; - reads stdin\n  --timeout DURATION      Override the operation deadline (normally 30s; e.g. 5s)\n  --identity NAME         Set caller identity, overriding nonblank BL_ACTOR\n  --json                  Force JSON output, including help and errors\n  --dry-run               Print the request without invoking it\n  --version               Print this CLI's build/protocol versions (offline)\n  -h, --help              Show this dispatcher help without a running workspace\n\nWorkspace selection: --workspace overrides BL_WORKSPACE; otherwise Git's common\ndirectory selects the main checkout's lake. Linked worktrees share its data.\nOutside Git, set BL_WORKSPACE or pass --workspace. Cwd and Git context remain\nindependent of an explicitly selected lake; changing directory does not override\nBL_WORKSPACE.\n\nWorkspace operations:\n  bl help                        List selected operations\n  bl help OP [SUBCOMMAND...]      Discover flags, positionals and subcommands\n  bl OP [SUBCOMMAND...] --help    Discover the same command\n  bl about OP                    Read its conceptual explanation\n  bl prime OP                    Read its execution runbook\n  bl schema OP                   Print declared JSON input/output schemas (or null)\n  bl --json help OP              Force machine-readable help without schemas\n\nExamples (with Batteries selected):\n  printf 'notes' | bl --stdin node note NODE_ID :stdin\n  bl --payload attrs=attrs.json node add \"Title\" --attributes :payload/attrs\n  printf '{\"command\":\"add\",\"title\":\"Title\"}' | bl --input - node\n\nShared conventions:\n  Help shows one level at a time; schema is a separate, machine-readable expansion.\n  Lists summarize; show/plan/name expands one item. Read leaf help for exceptions.\n  Paged results expose nextOffset or nextCursor; null means exhausted.\n  Pages are not snapshots. Read each command's default filters and limits.\n  Boolean flags enable with --flag; use --flag=false to disable. Repeat only\n  repeatable flags. JSON arguments accept inline JSON, @FILE or attached payloads.\n  -- ends operation flag parsing; global flags, including --identity, must precede\n  the operation. Operation-owned flags after it retain their declared meaning.\n\nHelp is formatted for a terminal; redirected help and data remain JSON/NDJSON.\n--json forces JSON, including errors on stderr; failures exit nonzero.\nText-rendering operations declare exceptions in their help. NO_COLOR disables\ncolor. BL_ERROR_FORMAT selects plain|pretty|json errors.\n",
+      "stdout": "Usage:\n  bl [flags] <operation> [arguments...]\n\nGlobal flags (before the operation):\n  --workspace PATH|NAME    Select a workspace or published name\n  --cwd DIR               Set invocation context and workspace discovery directory\n  --worktree-root DIR     Override the Git worktree context\n  --git-common-dir DIR    Override the Git common-directory context\n  --stdin                 Attach stdin as text; refer to it with :stdin\n  --payload NAME=PATH     Attach a named text file (repeatable); use :payload/NAME\n  --input JSON|@FILE|-     Supply the entire JSON operation input; - reads stdin\n  --timeout DURATION      Override the operation deadline (normally 30s; e.g. 5s)\n  --identity NAME         Set caller identity, overriding nonblank BL_ACTOR\n  --json                  Force JSON output, including help and errors\n  --dry-run               Print the request without invoking it\n  --version               Print this CLI's build/protocol versions (offline)\n  --completions zsh       Print the zsh completion script (offline)\n  -h, --help              Show this dispatcher help without a running workspace\n\nWorkspace selection: --workspace overrides BL_WORKSPACE; otherwise Git's common\ndirectory selects the main checkout's lake. Linked worktrees share its data.\nOutside Git, set BL_WORKSPACE or pass --workspace. Cwd and Git context remain\nindependent of an explicitly selected lake; changing directory does not override\nBL_WORKSPACE.\n\nWorkspace operations:\n  bl help                        List selected operations\n  bl help OP [SUBCOMMAND...]      Discover flags, positionals and subcommands\n  bl OP [SUBCOMMAND...] --help    Discover the same command\n  bl about OP                    Read its conceptual explanation\n  bl prime OP                    Read its execution runbook\n  bl schema OP                   Print declared JSON input/output schemas (or null)\n  bl --json help OP              Force machine-readable help without schemas\n\nExamples (with Batteries selected):\n  printf 'notes' | bl --stdin node note NODE_ID :stdin\n  bl --payload attrs=attrs.json node add \"Title\" --attributes :payload/attrs\n  printf '{\"command\":\"add\",\"title\":\"Title\"}' | bl --input - node\n\nShared conventions:\n  Help shows one level at a time; schema is a separate, machine-readable expansion.\n  Lists summarize; show/plan/name expands one item. Read leaf help for exceptions.\n  Paged results expose nextOffset or nextCursor; null means exhausted.\n  Pages are not snapshots. Read each command's default filters and limits.\n  Boolean flags enable with --flag; use --flag=false to disable. Repeat only\n  repeatable flags. JSON arguments accept inline JSON, @FILE or attached payloads.\n  -- ends operation flag parsing; global flags, including --identity, must precede\n  the operation. Operation-owned flags after it retain their declared meaning.\n\nHelp is formatted for a terminal; redirected help and data remain JSON/NDJSON.\n--json forces JSON, including errors on stderr; failures exit nonzero.\nText-rendering operations declare exceptions in their help. NO_COLOR disables\ncolor. BL_ERROR_FORMAT selects plain|pretty|json errors.\n",
       "stderr": ""
-    }
-  },
-  {
-    "case": "usage-unknown-help",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "error [cli]: unknown help topic: botlake lake bogus\n"
-    }
-  },
-  {
-    "case": "usage-version-extra",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "error [cli]: usage: botlake --version\n"
-    }
-  },
-  {
-    "case": "usage-start-extra",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "error [cli]: usage: botlake start (foreground daemon)\n"
-    }
-  },
-  {
-    "case": "usage-status-extra",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "error [cli]: usage: botlake status\n"
-    }
-  },
-  {
-    "case": "usage-stop-extra",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "error [cli]: usage: botlake stop\n"
-    }
-  },
-  {
-    "case": "usage-restart-host-extra",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "error [cli]: usage: botlake restart-host\n"
-    }
-  },
-  {
-    "case": "usage-host-status-extra",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "error [cli]: usage: botlake host-status\n"
-    }
-  },
-  {
-    "case": "usage-init-extra",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "error [cli]: usage: botlake init [--workspace DIR] [--name NAME]\n"
-    }
-  },
-  {
-    "case": "usage-completions-shell",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "error [cli]: usage: botlake completions zsh\n"
-    }
-  },
-  {
-    "case": "usage-env-action",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "error [cli]: usage: botlake env add NAME=VALUE | botlake env remove NAME\n"
     }
   },
   {
@@ -648,102 +36,12 @@
     }
   },
   {
-    "case": "usage-lake-action",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "error [cli]: unknown lake command: bogus\n"
-    }
-  },
-  {
-    "case": "usage-lake-list-extra",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "error [cli]: usage: botlake lake list\n"
-    }
-  },
-  {
-    "case": "usage-lake-unknown-flag",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "error [cli]: flag provided but not defined: -bogus\n"
-    }
-  },
-  {
-    "case": "usage-lake-workspace-missing-value",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "error [cli]: flag needs an argument: -workspace\n"
-    }
-  },
-  {
-    "case": "usage-lake-positional-workspace",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "error [cli]: select a workspace with --workspace PATH|NAME\n"
-    }
-  },
-  {
     "case": "usage-lake-no-workspace",
     "observation": {
       "exitCode": 1,
       "signalCode": null,
       "stdout": "",
       "stderr": "error [cli]: no Git worktree found; run git init or pass --workspace\n"
-    }
-  },
-  {
-    "case": "usage-bin-action",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "{\"code\":\"cli\",\"details\":null,\"message\":\"unknown bin command: bogus\",\"type\":\"local\"}\n"
-    }
-  },
-  {
-    "case": "usage-bin-list-extra",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "{\"code\":\"cli\",\"details\":null,\"message\":\"usage: botlake bin list [--workspace PATH|NAME]\",\"type\":\"local\"}\n"
-    }
-  },
-  {
-    "case": "usage-bin-build-missing-name",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "{\"code\":\"cli\",\"details\":null,\"message\":\"usage: botlake bin build [--workspace PATH|NAME] NAME\",\"type\":\"local\"}\n"
-    }
-  },
-  {
-    "case": "usage-bin-run-missing-name",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "{\"code\":\"cli\",\"details\":null,\"message\":\"usage: botlake bin run [--workspace PATH|NAME] NAME [ARGS...]\",\"type\":\"local\"}\n"
-    }
-  },
-  {
-    "case": "usage-eval-missing-source",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "{\"code\":\"cli\",\"details\":null,\"message\":\"Usage:\\n  botlake lake eval [--workspace PATH|NAME] [--cwd DIR] [--timeout DURATION] CODE|@FILE|-\\n\\nRun a trusted JavaScript async function body in a caller-side Bun process.\\nUse return to produce one JSON result. Inline code, caller-relative @files and\\nstdin (-) are supported. Flags precede the source; -- ends flag parsing.\\n\\nBindings:\\n  q                 Predicate builders from @botlake/core (and/or/not,\\n                    eq/ne/lt/lte/gt/gte/inArray, attr/param, exists/missing,\\n                    edgeOut/edgeIn).\\n  api.call(OP, INPUT) Invoke a selected operation with JSON input; returns its\\n                    JSON result. Streaming operations are not supported.\\n\\nThe workspace must already be running. --workspace overrides BL_WORKSPACE;\\notherwise Git discovery from --cwd or the caller's directory selects the main\\ncheckout's lake, shared by linked worktrees. Outside Git, set BL_WORKSPACE or pass\\n--workspace. --cwd sets execution context independently of an explicitly selected\\nlake. The default deadline is 30s across execution and all calls.\\nConsole and process output go to stderr. Only the returned JSON goes to stdout.\\nThis is not a sandbox or a read-only API: scripts have the caller's permissions,\\noperations may mutate data, and completed mutations are not rolled back on error.\\nCalls do not share a snapshot. For node selection pages and explicit attribute\\nexpansion, see \\\"bl help node list\\\"; a single page is not a complete join input.\\n\\nExamples (Batteries must be selected for node/query/edge):\\n  botlake lake eval 'return await api.call(\\\"query\\\", {});'\\n  botlake lake eval 'return await api.call(\\\"node\\\", {command:\\\"ready\\\",where:q.eq(q.attr(\\\"project/kind\\\"),\\\"document\\\"),limit:20});'\\n  botlake lake eval --workspace work @report.js\\n  botlake lake eval --timeout 5s - \\u003c report.js\\n\",\"type\":\"local\"}\n"
     }
   },
   {
@@ -940,15 +238,6 @@
     }
   },
   {
-    "case": "env-remove-invalid-name",
-    "observation": {
-      "exitCode": 1,
-      "signalCode": null,
-      "stdout": "",
-      "stderr": "error [botlake]: environment variable name must be nonempty and contain neither '=' nor NUL\n"
-    }
-  },
-  {
     "case": "lake-restart-after-env-remove",
     "observation": {
       "exitCode": 0,
@@ -1026,7 +315,7 @@
       "exitCode": 1,
       "signalCode": null,
       "stdout": "",
-      "stderr": "error [cli]: unknown Botlake command: not-a-command\n"
+      "stderr": "error [botlake]: environment variable name must be nonempty and contain neither '=' nor NUL\n"
     }
   },
   {
@@ -1035,7 +324,7 @@
       "exitCode": 1,
       "signalCode": null,
       "stdout": "",
-      "stderr": "\u001b[1;31merror [cli]\u001b[0m: unknown Botlake command: not-a-command\r\n"
+      "stderr": "\u001b[1;31merror [botlake]\u001b[0m: environment variable name must be nonempty and contain neither '=' nor NUL\r\n"
     }
   },
   {
@@ -1044,7 +333,7 @@
       "exitCode": 1,
       "signalCode": null,
       "stdout": "",
-      "stderr": "error [cli]: unknown Botlake command: not-a-command\r\n"
+      "stderr": "error [botlake]: environment variable name must be nonempty and contain neither '=' nor NUL\r\n"
     }
   },
   {
@@ -1053,7 +342,7 @@
       "exitCode": 1,
       "signalCode": null,
       "stdout": "",
-      "stderr": "error [cli]: unknown Botlake command: not-a-command\r\n"
+      "stderr": "error [botlake]: environment variable name must be nonempty and contain neither '=' nor NUL\r\n"
     }
   },
   {
@@ -1071,7 +360,7 @@
       "exitCode": 1,
       "signalCode": null,
       "stdout": "",
-      "stderr": "\u001b[1;31merror [cli]\u001b[0m: unknown Botlake command: not-a-command\r\n"
+      "stderr": "\u001b[1;31merror [botlake]\u001b[0m: environment variable name must be nonempty and contain neither '=' nor NUL\r\n"
     }
   },
   {
@@ -1089,7 +378,7 @@
       "exitCode": 1,
       "signalCode": null,
       "stdout": "",
-      "stderr": "{\"code\":\"cli\",\"details\":null,\"message\":\"unknown Botlake command: not-a-command\",\"type\":\"local\"}\r\n"
+      "stderr": "{\"code\":\"botlake\",\"message\":\"environment variable name must be nonempty and contain neither '=' nor NUL\",\"type\":\"error\"}\r\n"
     }
   },
   {

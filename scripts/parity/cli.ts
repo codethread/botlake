@@ -1,6 +1,7 @@
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import type { Pairing } from "../../tests/blackbox/fixtures/executables.ts";
 import { captureBinEdges } from "./cli-bin.ts";
 import { commands } from "./cli-process.ts";
 import type { Host, Trace } from "./trace.ts";
@@ -8,7 +9,7 @@ import type { Host, Trace } from "./trace.ts";
 type Run = ReturnType<typeof commands>;
 type RecordCommand = (name: string, ...args: Parameters<Run>) => Promise<void>;
 
-export async function capture(host: Host, trace: Trace): Promise<void> {
+export async function capture(host: Host, trace: Trace, admin: Pairing["admin"]): Promise<void> {
   const run = commands(host);
   const record: RecordCommand = async (name, ...args) => {
     const result = await run(...args);
@@ -33,7 +34,7 @@ export async function capture(host: Host, trace: Trace): Promise<void> {
     trace.add(name, result);
   };
 
-  await captureHelpAndUsage(host, record);
+  await captureOffline(host, record);
   await captureInit(host, trace, run);
 
   const workspace = await host.workspace("cli-lake", ["./commands.ts"]);
@@ -51,7 +52,6 @@ export async function capture(host: Host, trace: Trace): Promise<void> {
   await record("lake-restart", ["lake", "restart", ...select]);
   await record("env-inherited-empty", [...select, "environments"], { program: "bl" });
   await record("env-remove", ["env", "remove", "PARITY_CLI_VALUE"]);
-  await record("env-remove-invalid-name", ["env", "remove", "BAD=NAME"]);
   await record("lake-restart-after-env-remove", ["lake", "restart", ...select]);
   await record("env-inherited-after-remove", [...select, "environments"], { program: "bl" });
 
@@ -62,7 +62,8 @@ export async function capture(host: Host, trace: Trace): Promise<void> {
   await record("lake-list-pipe", ["lake", "list"]);
   await record("lake-list-terminal", ["lake", "list"], { terminal: "stdout" });
 
-  const adminError = ["not-a-command"];
+  // Exercise runtime error rendering, not implementation-specific usage diagnostics.
+  const adminError = ["env", "remove", "BAD=NAME"];
   await record("admin-error-pipe", adminError);
   await record("admin-error-terminal", adminError, { terminal: "stderr" });
   await record("admin-error-terminal-no-color", adminError, {
@@ -107,7 +108,7 @@ export async function capture(host: Host, trace: Trace): Promise<void> {
     await record(`bl-${topic}-operation`, [...select, topic, "echo"], { program: "bl" });
   }
 
-  await captureBins(workspace, select, record);
+  await captureBins(workspace, select, record, admin);
   await captureBinEdges(host, trace, run);
   await captureEval(workspace, select, record);
   await record("restart-host", ["restart-host"]);
@@ -116,83 +117,20 @@ export async function capture(host: Host, trace: Trace): Promise<void> {
   await record("lake-status-after-stop", ["lake", "status", ...select]);
 }
 
-async function captureHelpAndUsage(host: Host, record: RecordCommand) {
-  // These paths must work without a daemon, even when forwarded to the selected admin implementation.
+async function captureOffline(host: Host, record: RecordCommand) {
+  // Admin help, parser diagnostics and completions are implementation-specific.
   const offline = { env: { BL_HOME: join(host.dir, "offline") } };
-  for (const topic of [
-    "init",
-    "start",
-    "status",
-    "stop",
-    "env",
-    "env add",
-    "env remove",
-    "restart-host",
-    "host-status",
-    "lake",
-    "lake start",
-    "lake restart",
-    "lake stop",
-    "lake status",
-    "lake info",
-    "lake list",
-    "lake eval",
-    "bin",
-    "bin list",
-    "bin build",
-    "bin run",
-    "completions",
-    "completions zsh",
-    "--version",
-  ]) {
-    const words = topic.split(" ");
-    const label = topic === "--version" ? "version" : words.join("-");
-    await record(`admin-help-topic-${label}`, ["help", ...words], offline);
-    if (topic !== "--version")
-      await record(`admin-help-flag-${label}`, [...words, "--help"], offline);
-  }
-  await record("help-inspect", ["help", "inspect"], offline);
   // Neither client can select a socket without a home. Suppress Go stack addresses in its panic.
   await record("missing-home", ["status"], { env: { HOME: "", BL_HOME: "", GOTRACEBACK: "none" } });
-  await record("admin-help-default", [], offline);
-  await record("admin-help-flag", ["-h"], offline);
-  await record("admin-help-topic", ["help"], offline);
-  for (const group of ["bin", "lake", "env"]) {
-    await record(`admin-help-default-${group}`, [group], offline);
-  }
-  await record("admin-help-lake-group-topic", ["lake", "help", "eval"], offline);
-  await record("admin-help-bin-group-topic", ["bin", "help", "run"], offline);
-  await record("admin-help-env-group-topic", ["env", "help", "add"], offline);
   await record("admin-version", ["--version"], offline);
-  await record("completions-zsh", ["completions", "zsh"], offline);
   await record("bl-help-dispatcher", ["--help"], { ...offline, program: "bl" });
-
-  const usage = {
-    "unknown-help": ["help", "lake", "bogus"],
-    "version-extra": ["--version", "extra"],
-    "start-extra": ["start", "extra"],
-    "status-extra": ["status", "extra"],
-    "stop-extra": ["stop", "extra"],
-    "restart-host-extra": ["restart-host", "extra"],
-    "host-status-extra": ["host-status", "extra"],
-    "init-extra": ["init", "extra"],
-    "completions-shell": ["completions", "bash"],
-    "env-action": ["env", "bogus"],
-    "env-add-value": ["env", "add", "NAME"],
-    "lake-action": ["lake", "bogus"],
-    "lake-list-extra": ["lake", "list", "extra"],
-    "lake-unknown-flag": ["lake", "status", "--bogus"],
-    "lake-workspace-missing-value": ["lake", "status", "--workspace"],
-    "lake-positional-workspace": ["lake", "status", "cli-lake"],
-    "lake-no-workspace": ["lake", "status"],
-    "bin-action": ["bin", "bogus"],
-    "bin-list-extra": ["bin", "list", "extra"],
-    "bin-build-missing-name": ["bin", "build"],
-    "bin-run-missing-name": ["bin", "run"],
-    "eval-missing-source": ["lake", "eval"],
-    "eval-invalid-timeout": ["lake", "eval", "--timeout", "0ms", "return 1;"],
-  };
-  for (const [name, args] of Object.entries(usage)) await record(`usage-${name}`, args, offline);
+  await record("usage-env-add-value", ["env", "add", "NAME"], offline);
+  await record("usage-lake-no-workspace", ["lake", "status"], offline);
+  await record(
+    "usage-eval-invalid-timeout",
+    ["lake", "eval", "--timeout", "0ms", "return 1;"],
+    offline,
+  );
   await record("usage-bl-missing-identity", ["--identity"], { ...offline, program: "bl" });
 }
 
@@ -346,7 +284,12 @@ process.exit(Number(process.env.PROBE_EXIT ?? 0));
   await writeFile(join(workspace, "terminate"), '#!/bin/sh\nkill -TERM "$$"\n', { mode: 0o755 });
 }
 
-async function captureBins(workspace: string, select: string[], record: RecordCommand) {
+async function captureBins(
+  workspace: string,
+  select: string[],
+  record: RecordCommand,
+  admin: Pairing["admin"],
+) {
   await record("bin-list", ["bin", "list", ...select]);
   await record("bin-list-inactive", ["bin", "list", "--workspace", "missing-lake"]);
   await record("bin-build-no-recipe", ["bin", "build", ...select, "cat"]);
@@ -356,7 +299,9 @@ async function captureBins(workspace: string, select: string[], record: RecordCo
   await record("bin-run-not-executable", ["bin", "run", ...select, "not-executable"]);
   await record("bin-run-missing-command", ["bin", "run", ...select, "missing"]);
   await record("bin-build-success", ["bin", "build", ...select, "probe"]);
-  await record("bin-run-propagates-exit", ["bin", "run", ...select, "probe", "--help", "--", ""], {
+  // Go passes every argument after NAME through; Bun consumes the -- delimiter.
+  const passthrough = admin === "bun" ? ["--", "--help", "--", ""] : ["--help", "--", ""];
+  await record("bin-run-propagates-exit", ["bin", "run", ...select, "probe", ...passthrough], {
     cwd: workspace,
     input: "raw stdin\n",
     env: { PROBE_EXIT: "7", PROBE_VALUE: "caller" },

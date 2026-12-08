@@ -275,34 +275,81 @@
     "bun": true
   },
   {
-    "area": "Inspection",
-    "case": "cli/help-inspect",
-    "field": "/exitCode",
-    "reason": "The Bun admin documents the new inspect command; Go has no such help topic.",
-    "component": "admin",
-    "compare": "transition",
-    "go": 1,
-    "bun": 0
-  },
-  {
-    "area": "Inspection",
-    "case": "cli/help-inspect",
+    "area": "Admin help presentation",
+    "case": "cli/admin-leaf-help",
     "field": "/stdout",
-    "reason": "The Bun admin documents the new inspect command; Go has no such help topic.",
+    "reason": "effect/cli supplies the help layout, including for inspect; Go has no inspect help. Covered by `Bun admin explains help and usage errors offline` in tests/blackbox/cli.test.ts.",
     "component": "admin",
     "compare": "transition",
-    "go": "",
-    "bun": "Usage:\n  botlake inspect\n\nShow a read-only diagnostic snapshot of the running supervisor, its members,\nin-flight invocations, connections, buffers and process custody.\n"
+    "go": "Usage: with command-specific prose",
+    "bun": "DESCRIPTION, USAGE and FLAGS sections",
+    "reserved": true
   },
   {
-    "area": "Inspection",
-    "case": "cli/help-inspect",
-    "field": "/stderr",
-    "reason": "The Bun admin documents the new inspect command; Go has no such help topic.",
+    "area": "Admin help invocation",
+    "case": "cli/admin-help-subcommand",
+    "field": "/exitCode",
+    "reason": "Use --help or -h at any level instead of the help subcommand or group help topics. Covered by `Bun admin explains help and usage errors offline` in tests/blackbox/cli.test.ts.",
     "component": "admin",
     "compare": "transition",
-    "go": "error [cli]: unknown help topic: botlake inspect\n",
-    "bun": ""
+    "go": 0,
+    "bun": 1,
+    "reserved": true
+  },
+  {
+    "area": "Bare admin commands",
+    "case": "cli/admin-bare-command",
+    "field": "/exitCode",
+    "reason": "A bare root or command group prints help on stdout but exits 1 to signal a missing subcommand. Covered by `Bun admin explains help and usage errors offline` in tests/blackbox/cli.test.ts.",
+    "component": "admin",
+    "compare": "transition",
+    "go": 0,
+    "bun": 1,
+    "reserved": true
+  },
+  {
+    "area": "Admin parser diagnostics",
+    "case": "cli/admin-invalid-flag",
+    "field": "/stderr",
+    "reason": "Parser errors print help on stdout and an ERROR or ERRORS section on stderr instead of a Go-style runtime error. Runtime error formatting remains in parity. Covered by `Bun admin explains help and usage errors offline` in tests/blackbox/cli.test.ts.",
+    "component": "admin",
+    "compare": "transition",
+    "go": "Go flag error",
+    "bun": "effect/cli diagnostic",
+    "reserved": true
+  },
+  {
+    "area": "Admin flag syntax",
+    "case": "cli/admin-flag-syntax",
+    "field": "/accepted",
+    "reason": "Use long flags with two dashes and lowercase boolean spellings instead of Go forms such as -workspace or --install=TRUE. Put --workspace on bin leaves, not the bin group. Flags may follow positionals. Covered by `Bun admin explains help and usage errors offline` in tests/blackbox/cli.test.ts. Flag placement is also tested by `declared bins build and execute locally with caller I/O, cwd, environment, arguments and TTY` in tests/blackbox/cli.test.ts.",
+    "component": "admin",
+    "compare": "transition",
+    "go": true,
+    "bun": false,
+    "reserved": true
+  },
+  {
+    "area": "Admin bin argument passthrough",
+    "case": "cli/admin-bin-run-passthrough",
+    "field": "/argv",
+    "reason": "Go stops parsing at NAME; Bun consumes -- to pass flag-like arguments to the child. Without it, --help requests admin help. Compare the same child argv and result in parity by invoking the two admins with their own syntax. Covered by `declared bins build and execute locally with caller I/O, cwd, environment, arguments and TTY` in tests/blackbox/cli.test.ts.",
+    "component": "admin",
+    "compare": "transition",
+    "go": "NAME --help",
+    "bun": "NAME -- --help",
+    "reserved": true
+  },
+  {
+    "area": "Shell completions",
+    "case": "cli/admin-shell-completions",
+    "field": "/stdout",
+    "reason": "Generate static botlake completions for zsh, bash, fish or powershell using --completions. Generate the dynamic bl zsh script separately with bl --completions zsh. Covered by `botlake and bl provide separate offline completions` in tests/blackbox/cli.test.ts.",
+    "component": "admin",
+    "compare": "transition",
+    "go": "combined zsh script from botlake completions zsh",
+    "bun": "separate botlake and bl scripts",
+    "reserved": true
   },
   {
     "area": "Legacy host",

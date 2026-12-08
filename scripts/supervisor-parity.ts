@@ -67,7 +67,7 @@ for (const category of selected) {
       .object({ cli_build_id: z.string().min(1) })
       .parse(JSON.parse(go.stdout.toString()));
     trace = new Trace(host.dir, version.cli_build_id);
-    await scenarios[category](host, trace);
+    await scenarios[category](host, trace, admin);
   } finally {
     await host.close();
   }
