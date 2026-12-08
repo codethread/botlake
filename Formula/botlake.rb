@@ -1,8 +1,8 @@
 class Botlake < Formula
   desc "Programmable lakes of connected nodes with structured CLI operations"
   homepage "https://github.com/codethread/botlake"
-  url "https://github.com/codethread/botlake/archive/refs/tags/v0.3.4.tar.gz"
-  sha256 "32df8dc610e886147d6de30ab6ba15d63015383b87f9d87eb180aa5d340763e6"
+  url "https://github.com/codethread/botlake/archive/refs/tags/v0.3.5.tar.gz"
+  sha256 "2ff1d5b0661d500ab304d34abec8679831bea26cdc8d69da1d9397c903e44791"
   license "MIT"
 
   depends_on "go" => :build
