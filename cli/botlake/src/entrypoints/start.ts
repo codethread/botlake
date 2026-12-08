@@ -21,6 +21,7 @@ import { standaloneLakeHostLayer } from "../adapters/standalone-lake-host.ts";
 import { stderrLogging } from "../adapters/stderr-logging.ts";
 import { supervisorEnvLayer } from "../adapters/supervisor-env.ts";
 import {
+  inspectNativeLayer,
   supervisorFactsLayer,
   supervisorIdsLayer,
   supervisorMemoryLayer,
@@ -62,6 +63,7 @@ export async function start(): Promise<number> {
       supervisorFactsLayer(cliVersion, cliBuildId),
       supervisorIdsLayer,
       supervisorMemoryLayer,
+      inspectNativeLayer,
       canonicalPathsLayer,
       logging.inspectionLayer,
     );

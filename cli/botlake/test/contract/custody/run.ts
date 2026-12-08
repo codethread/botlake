@@ -4,11 +4,12 @@
 import assert from "node:assert/strict";
 import { closeSync, constants, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { buildRust, compileNativeBun } from "../../../../../scripts/build-cli.ts";
-import { gatePath, outputRoot, until } from "./support.ts";
+import { gatePath, isObject, outputRoot, until } from "./support.ts";
 
 assert.ok(
   process.platform === "darwin" || process.platform === "linux",
@@ -78,6 +79,8 @@ async function verify(
     // In particular, BUN_FEATURE_FLAG_NO_ORPHANS is not inherited.
     ...extraEnv,
   };
+  for (const reader of ["closed", "stalled"] as const)
+    await verifyDiagnostics(command, env, join(home, reader), fixture, reader);
   await withGate(join(home, "suite"), async (dir) => {
     assert.equal(await run("suite", dir, 60_000), "custody suite passed");
   });
@@ -129,5 +132,116 @@ async function withGate(dir: string, use: (dir: string, writer: number) => Promi
     await use(dir, writer);
   } finally {
     closeSync(writer);
+  }
+}
+
+async function verifyDiagnostics(
+  command: string[],
+  env: Record<string, string>,
+  dir: string,
+  fixture: string,
+  mode: "closed" | "stalled",
+) {
+  console.log(`  native diagnostics with a ${mode} stderr reader`);
+  mkdirSync(dir);
+  const fifo = join(dir, "stderr");
+  checked(["mkfifo", "-m", "600", fifo]);
+  const reader = openSync(fifo, constants.O_RDONLY | constants.O_NONBLOCK);
+  const stderr = openSync(fifo, constants.O_WRONLY);
+  try {
+    if (mode === "closed") closeSync(reader);
+    else fillPipe(fifo);
+    const child = Bun.spawn([...command, "diagnostics", dir, fixture], {
+      cwd: dir,
+      env: { ...env, BL_HOME: dir },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr,
+      timeout: 8000,
+      killSignal: "SIGKILL",
+    });
+    const stdout = child.stdout.getReader();
+    try {
+      const ready = await stdout.read();
+      assert.equal(new TextDecoder().decode(ready.value), '{"ready":true}\n');
+      const inspected = await request(dir, "inspect");
+      assert.ok(isObject(inspected));
+      const { ok, result } = inspected;
+      assert.equal(ok, true);
+      assert.ok(isObject(result));
+      const { native } = result;
+      assert.ok(isObject(native));
+      const { panics, lastPanicLocation, exitNoticePanics, lastExitNoticePanicPid } = native;
+      assert.equal(panics, 3);
+      assert.ok(typeof lastPanicLocation === "string");
+      assert.match(lastPanicLocation, /jobs_probe\.rs:\d+:\d+$/u);
+      assert.equal(exitNoticePanics, 1);
+      assert.ok(typeof lastExitNoticePanicPid === "number" && lastExitNoticePanicPid > 0);
+      assert.deepEqual(native["jobReclaimUnscheduled"], {
+        count: 0,
+        lastPid: null,
+        lastError: null,
+      });
+      assert.deepEqual(native["jobReclaimPanics"], { count: 1, lastPid: 103, lastError: null });
+      for (const [kind, pid, errno] of [
+        ["jobKillFailures", 101, 1],
+        ["jobExitCheckFailures", 101, 10],
+        ["jobReapFailures", 102, 10],
+      ] as const) {
+        const fault: unknown = native[kind];
+        assert.ok(isObject(fault));
+        const { count, lastPid, lastError } = fault;
+        assert.equal(count, 1);
+        assert.equal(lastPid, pid);
+        assert.ok(typeof lastError === "string");
+        assert.match(lastError, new RegExp(`\\(os error ${errno}\\)$`, "u"));
+      }
+      assert.doesNotMatch(JSON.stringify(native), /deliberate|injected/u);
+      const status = await request(dir, "status");
+      assert.ok(isObject(status) && status["ok"] === true && isObject(status["result"]));
+      assert.ok(!("native" in status["result"]), "status must keep the released shape");
+      const stopped = await request(dir, "stop");
+      assert.deepEqual(stopped, { ok: true, result: { stopping: true } });
+      assert.equal(await child.exited, 0, `supervisor signal: ${String(child.signalCode)}`);
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await child.exited;
+      stdout.releaseLock();
+    }
+  } finally {
+    closeSync(stderr);
+    if (mode === "stalled") closeSync(reader);
+  }
+}
+
+function fillPipe(fifo: string) {
+  // Fill through another open file description; the child inherits a blocking fd.
+  const nonblocking = openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK);
+  try {
+    const chunk = Buffer.alloc(4096);
+    for (const size of [chunk.length, 1]) {
+      try {
+        for (;;) writeSync(nonblocking, chunk, 0, size);
+      } catch (error) {
+        if (!isObject(error) || error["code"] !== "EAGAIN") throw error;
+      }
+    }
+  } finally {
+    closeSync(nonblocking);
+  }
+}
+
+async function request(dir: string, operation: string): Promise<unknown> {
+  const socket = createConnection(join(dir, "botlake.sock"));
+  try {
+    socket.write(`${JSON.stringify({ protocol_version: 1, request_id: operation, operation })}\n`);
+    const chunks: Buffer[] = [];
+    for await (const data of socket) {
+      assert.ok(Buffer.isBuffer(data));
+      chunks.push(data);
+    }
+    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } finally {
+    socket.destroy();
   }
 }

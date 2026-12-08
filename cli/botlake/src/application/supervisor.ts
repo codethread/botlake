@@ -41,7 +41,7 @@ import { LakeTransport } from "../ports/lake-transport.ts";
 import { ListenerInspection, type HandleRequest, type Reply } from "../ports/listener.ts";
 import { LogInspection } from "../ports/logging.ts";
 import { SupervisorEnv } from "../ports/supervisor-env.ts";
-import { SupervisorFacts, SupervisorMemory } from "../ports/supervisor-runtime.ts";
+import { InspectNative, SupervisorFacts, SupervisorMemory } from "../ports/supervisor-runtime.ts";
 import { TraceExport } from "../ports/tracing.ts";
 import { WorkspaceCustodies } from "../ports/workspace-custodies.ts";
 import { WorkspacePaths } from "../ports/workspace-paths.ts";
@@ -92,6 +92,7 @@ const makeSupervisor = Effect.gen(function* () {
   const logging = yield* LogInspection;
   const tracing = yield* TraceExport;
   const memory = yield* SupervisorMemory;
+  const inspectNative = yield* InspectNative;
   const supervisorEnv = yield* SupervisorEnv;
   const members = yield* Members;
   const installer = yield* Installer;
@@ -229,6 +230,7 @@ const makeSupervisor = Effect.gen(function* () {
                     facts,
                     uptimeMs: Number((now - startedAt) / 1_000_000n),
                     memory: memory(),
+                    native: inspectNative(),
                     members,
                     transport,
                     listener,

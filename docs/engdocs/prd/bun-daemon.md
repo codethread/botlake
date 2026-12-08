@@ -252,6 +252,7 @@ A new read-only operation, `inspect`, with a matching `botlake inspect` command,
 
 - `logging`: cumulative dropped lines, last stderr write error and buffered source bytes (including the in-flight write);
 - `tracing`: whether export is configured, cumulative spans rejected by a full export queue, failed HTTP attempts and the last failure category and time;
+- `native`: counts of addon panics, exit-notice recipient panics and detached owned-job reclaim faults (reclaim panic, scheduling, kill, exit check and reap), with the last panic source location, affected leader PIDs and OS errors where available;
 - runtime and its version, CLI version, addon path and uptime;
 - member state, generation, live PID, recovery count, last exit and up to 16 recent transitions per member;
 - in-flight invocations from admission to terminal: age, phase, whether streaming, waiting for upstream data or blocked on client backpressure;
@@ -260,6 +261,8 @@ A new read-only operation, `inspect`, with a matching `botlake inspect` command,
 The snapshot samples at most 64 entries each for members, invocations, active custody processes and faulted workspaces. Invocation samples are retained at admission. Long identifiers are truncated. Inspection does not take the lifecycle lock and holds no environment values, launch specifications or output.
 
 `status` keeps its released shape while custody is healthy. A workspace custody fault adds `custodyFaults`, keyed by canonical workspace path. `inspect` reports affected workspaces but does not include native panic text. Member, invocation and custody samples report totals, so truncation is visible.
+
+Caught addon panics and detached cleanup faults never write to stderr from native code. `inspect` reads process-local counters and one bounded sample per fault kind on demand; no native-to-JavaScript callback or background poll is needed. The addon counts panics before unwinding, including panics counted again at a specific containment site. If a panic races with sampling, the count is retained but the location sample can be missed.
 
 ### Shipping
 

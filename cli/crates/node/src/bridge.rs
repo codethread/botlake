@@ -18,12 +18,21 @@ pub fn completed_replies_probe() -> u32 {
     SETTLED.load(std::sync::atomic::Ordering::Acquire)
 }
 
+static PLATFORM: OnceLock<std::io::Result<Native>> = OnceLock::new();
+
 pub fn platform() -> Result<&'static Native> {
-    static PLATFORM: OnceLock<std::io::Result<Native>> = OnceLock::new();
     PLATFORM
         .get_or_init(Native::new)
         .as_ref()
         .map_err(|e| Error::from_reason(format!("custody bridge initialization: {e}")))
+}
+
+/// Sampling diagnostics must not start the observer or wait for its state lock.
+pub fn exit_notice_panics() -> (u32, Option<libc::pid_t>) {
+    match PLATFORM.get() {
+        Some(Ok(platform)) => platform.exit_notice_panics(),
+        _ => (0, None),
+    }
 }
 
 pub fn executor() -> Result<&'static ThreadPool> {
@@ -69,4 +78,58 @@ pub fn promise<T: ToNapiValue + Send + 'static>(
 #[napi_derive::napi(catch_unwind)]
 pub fn panic_async_probe(env: &Env) -> Result<PromiseRaw<'_, ()>> {
     promise(env, async { panic!("botlake-node deliberate async panic") })
+}
+
+/// Exercise the observer's actual callback delivery, not just the panic hook.
+#[cfg(all(feature = "panic-probe", not(test)))]
+#[napi_derive::napi(catch_unwind)]
+pub fn panic_recipient_probe(env: &Env, cwd: String) -> Result<PromiseRaw<'_, ()>> {
+    use botlake_custody::platform::{Platform, SpawnSpec};
+    use futures_channel::oneshot;
+    use futures_timer::Delay;
+    use std::os::fd::AsFd;
+    use std::time::Duration;
+
+    promise(env, async move {
+        let platform = platform()?;
+        let spec = SpawnSpec {
+            argv: vec!["/usr/bin/true".into()],
+            cwd: cwd.into(),
+            env: Default::default(),
+            stdin: Vec::new(),
+        };
+        let null = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .open("/dev/null")?;
+        let fd = null.as_fd();
+        let first = platform.spawn(
+            &spec,
+            &[(fd, 1), (fd, 2)],
+            Box::new(|_| {
+                panic!("deliberate panic in an exit recipient");
+            }),
+        )?;
+        let pid = first.pid();
+        platform.reap(first)?;
+        // Native::reap unblocks when the notice is delivered to the wrapper,
+        // before the recipient is invoked. Wait for the actual fault first.
+        while platform.exit_notice_panics().1 != Some(pid) {
+            Delay::new(Duration::from_millis(1)).await;
+        }
+        let (send, received) = oneshot::channel();
+        let second = platform.spawn(
+            &spec,
+            &[(fd, 1), (fd, 2)],
+            Box::new(move |result| {
+                let _ = send.send(result);
+            }),
+        )?;
+        // The second notice and reap must work even after the first recipient unwinds.
+        received
+            .await
+            .map_err(|e| Error::from_reason(e.to_string()))??;
+        platform.reap(second)?;
+        Ok(())
+    })
 }

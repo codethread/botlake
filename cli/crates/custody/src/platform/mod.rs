@@ -127,6 +127,11 @@ impl Native {
             observer: Arc::new(observer::Observer::new()?),
         })
     }
+
+    /// Panics contained when delivering exit notices, shared by all clones.
+    pub fn exit_notice_panics(&self) -> (u32, Option<libc::pid_t>) {
+        self.observer.recipient_panics()
+    }
 }
 
 impl Platform for Native {

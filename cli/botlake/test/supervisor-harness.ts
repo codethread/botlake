@@ -21,9 +21,11 @@ import type { MemberExit } from "../src/ports/lake-host.ts";
 import { Listener, ListenerInspection, type BoundListener } from "../src/ports/listener.ts";
 import { LogInspection } from "../src/ports/logging.ts";
 import {
+  InspectNative,
   SupervisorFacts,
   SupervisorIds,
   SupervisorMemory,
+  type NativeDiagnostics,
 } from "../src/ports/supervisor-runtime.ts";
 import { WorkspaceCustodies } from "../src/ports/workspace-custodies.ts";
 import { WorkspacePaths } from "../src/ports/workspace-paths.ts";
@@ -35,6 +37,19 @@ import { bytes, coreVersion, reply, text } from "./lake/support.ts";
 
 // Top-level values without a JSON representation produce undefined.
 const stringify: (value: unknown) => string | undefined = JSON.stringify;
+
+const noJobFaults = { count: 0, lastPid: null, lastError: null };
+export const healthyNative: NativeDiagnostics = {
+  panics: 0,
+  lastPanicLocation: null,
+  exitNoticePanics: 0,
+  lastExitNoticePanicPid: null,
+  jobReclaimPanics: noJobFaults,
+  jobReclaimUnscheduled: noJobFaults,
+  jobKillFailures: noJobFaults,
+  jobExitCheckFailures: noJobFaults,
+  jobReapFailures: noJobFaults,
+};
 
 export const clean: MemberExit = {
   code: 0,
@@ -126,6 +141,7 @@ export const makeHarness = <A>(overrides?: Layer.Layer<A>) =>
         supervisorBuildId: "test",
       }),
       Layer.succeed(SupervisorIds, () => (++id).toString(16).padStart(32, "0")),
+      Layer.succeed(InspectNative, () => healthyNative),
       Layer.succeed(SupervisorMemory, () => ({
         rss: 1,
         heapTotal: 1,

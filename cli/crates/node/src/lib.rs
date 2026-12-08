@@ -5,6 +5,7 @@ mod bridge;
 mod bytes;
 pub mod capture;
 pub mod custody;
+mod diagnostics;
 pub mod jobs;
 
 #[cfg(all(feature = "custody-probe", not(test)))]

@@ -8,7 +8,15 @@ import { buildInspectSnapshot } from "../src/application/inspect.ts";
 import { invocationInspection } from "../src/application/invocation-inspection.ts";
 import { encodeValue } from "../src/domain/wire/frames.ts";
 import { bytes, reply, text } from "./lake/support.ts";
-import { crashed, frameLine, harness, run, tick, until } from "./supervisor-harness.ts";
+import {
+  crashed,
+  frameLine,
+  harness,
+  healthyNative,
+  run,
+  tick,
+  until,
+} from "./supervisor-harness.ts";
 
 const workspace = "/w/alpha";
 
@@ -187,6 +195,7 @@ test("inspect limits invocation and custody samples without losing totals or exp
   const snapshot = buildInspectSnapshot({
     tracing: { enabled: false, droppedSpans: 0, failedHttpAttempts: 0, lastFailure: null },
     logging: { bufferedBytes: 0, droppedLines: 0, lastWriteError: null },
+    native: healthyNative,
     facts: {
       pid: 7,
       runtimeVersion: "1.0.0-test",

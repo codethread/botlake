@@ -7,9 +7,9 @@
 //! waits on the shared timer, the cancel signal and the observer's exit notice,
 //! so a quiet child holds no thread. Once started, the future owns the child
 //! until it is reaped, whether or not JavaScript still wants the reply.
-use crate::{bridge, bytes::OwnedBytes};
+use crate::{bridge, bytes::OwnedBytes, diagnostics};
 use botlake_custody::job::Job;
-use botlake_custody::platform::{Anchor, Native, SpawnSpec};
+use botlake_custody::platform::{Platform, SpawnSpec};
 use futures_channel::oneshot;
 use futures_timer::Delay;
 use futures_util::FutureExt;
@@ -26,6 +26,10 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+
+#[cfg(all(feature = "panic-probe", not(test)))]
+#[path = "jobs_probe.rs"]
+mod probe;
 
 /// How often a failed job's leader is checked for exit.
 const RECLAIM_POLL: Duration = Duration::from_millis(50);
@@ -241,30 +245,37 @@ async fn run(
         )),
     };
     // No exit notice can be relied on. Reject now; the pool still owns the anchor.
+    schedule_reclaim(platform, job);
+    Err(error)
+}
+
+fn schedule_reclaim<A: Send + 'static>(
+    platform: &'static (impl Platform<Anchor = A> + Sync),
+    job: Job<A>,
+) {
+    let pid = job.leader_pid(platform);
     match bridge::executor() {
         Ok(pool) => pool.spawn_ok(async move {
-            if AssertUnwindSafe(reclaim(platform, job))
+            if AssertUnwindSafe(reclaim(platform, job, pid))
                 .catch_unwind()
                 .await
                 .is_err()
             {
-                eprintln!("botlake-node: owned job reclaim panicked; child left unreaped");
+                diagnostics::RECLAIM_PANIC.record(pid, None);
             }
         }),
-        Err(e) => eprintln!("botlake-node: owned job left unreaped: {e}"),
+        Err(_) => diagnostics::RECLAIM_UNSCHEDULED.record(pid, None),
     }
-    Err(error)
 }
 
 /// After a failed wait: signal the group once (a no-op if a kill already went
 /// out), wait for the exit notice to be delivered or abandoned so the reap
 /// cannot block on it, poll the leader on the shared timer (the notice may
-/// have been an observer fault) and reap. Nothing here can reach JavaScript, so
-/// failures go to stderr and leave the anchor unreaped rather than risk
-/// another process; a lost anchor (`ECHILD`) ends the poll on its first check.
-async fn reclaim(platform: &'static Native, mut job: Job<Anchor>) {
+/// have been an observer fault) and reap. Inspect reports detached failures.
+/// A lost anchor (`ECHILD`) ends the poll without risking another process.
+async fn reclaim<A>(platform: &impl Platform<Anchor = A>, mut job: Job<A>, pid: libc::pid_t) {
     if let Err(e) = job.kill(platform) {
-        eprintln!("botlake-node: owned job kill failed: {e}");
+        diagnostics::RECLAIM_KILL.record(pid, Some(&e));
     }
     job.observed().await;
     loop {
@@ -272,13 +283,13 @@ async fn reclaim(platform: &'static Native, mut job: Job<Anchor>) {
             Ok(true) => break,
             Ok(false) => Delay::new(RECLAIM_POLL).await,
             Err(e) => {
-                eprintln!("botlake-node: owned job exit check failed: {e}");
+                diagnostics::RECLAIM_CHECK.record(pid, Some(&e));
                 return;
             }
         }
     }
     if let Err(e) = job.finish(platform) {
-        eprintln!("botlake-node: owned job reap failed: {e}");
+        diagnostics::RECLAIM_REAP.record(pid, Some(&e));
     }
 }
 

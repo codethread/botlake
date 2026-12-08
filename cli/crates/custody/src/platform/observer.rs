@@ -3,15 +3,23 @@ use std::collections::HashMap;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
 use libc::pid_t;
 
-fn deliver(notify: ExitNotice, result: io::Result<()>) {
+#[derive(Default)]
+struct RecipientPanics {
+    count: AtomicU32,
+    last_pid: AtomicI32,
+}
+
+fn deliver(pid: pid_t, notify: ExitNotice, result: io::Result<()>, panics: &RecipientPanics) {
     // Contain a recipient panic; unwinding must not strand sibling notices.
     if catch_unwind(AssertUnwindSafe(|| notify(result))).is_err() {
-        eprintln!("custody: exit notification recipient panicked");
+        panics.last_pid.store(pid, Ordering::Relaxed);
+        panics.count.fetch_add(1, Ordering::Release);
     }
 }
 
@@ -19,6 +27,7 @@ fn deliver(notify: ExitNotice, result: io::Result<()>) {
 /// must not reap a child until its exit notification has been delivered.
 pub struct Observer {
     state: Arc<Mutex<State>>,
+    recipient_panics: Arc<RecipientPanics>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -44,13 +53,22 @@ impl Observer {
             recheck: Vec::new(),
         })));
         let worker_state = Arc::clone(&state);
+        let recipient_panics = Arc::new(RecipientPanics::default());
+        let worker_panics = Arc::clone(&recipient_panics);
         let worker = thread::Builder::new()
             .name("custody-exit".into())
-            .spawn(move || run(queue, worker_state, observe))?;
+            .spawn(move || run(queue, worker_state, &worker_panics, observe))?;
         Ok(Self {
             state,
+            recipient_panics,
             worker: Some(worker),
         })
+    }
+
+    pub fn recipient_panics(&self) -> (u32, Option<pid_t>) {
+        let count = self.recipient_panics.count.load(Ordering::Acquire);
+        let pid = self.recipient_panics.last_pid.load(Ordering::Relaxed);
+        (count, (pid != 0).then_some(pid))
     }
 
     /// A terminal queue/worker failure, as distinct from failure to watch one PID.
@@ -78,7 +96,7 @@ impl Observer {
             },
             Err(_) => io::Error::other("custody exit observer state poisoned"),
         };
-        deliver(notify, Err(error));
+        deliver(pid, notify, Err(error), &self.recipient_panics);
     }
 }
 
@@ -133,16 +151,18 @@ impl Running {
     }
 
     #[cfg(target_os = "macos")]
-    fn confirm(&mut self, pid: pid_t) -> io::Result<Option<(ExitNotice, io::Result<()>)>> {
+    fn confirm(&mut self, pid: pid_t) -> io::Result<Option<Notice>> {
         match super::peek(libc::P_PID, pid as _).map(|ready| ready == pid) {
             Ok(false) => {
                 self.defer(pid)?;
                 Ok(None)
             }
-            result => Ok(Some((self.remove(pid), result.map(|_| ())))),
+            result => Ok(Some((pid, self.remove(pid), result.map(|_| ())))),
         }
     }
 }
+
+type Notice = (pid_t, ExitNotice, io::Result<()>);
 
 enum Event {
     Shutdown,
@@ -156,10 +176,13 @@ enum Event {
 fn run(
     queue: Arc<native::Queue>,
     state: Arc<Mutex<State>>,
-    observe: impl FnOnce(&native::Queue, &Mutex<State>) -> io::Result<()>,
+    recipient_panics: &RecipientPanics,
+    observe: impl FnOnce(&native::Queue, &Mutex<State>, &RecipientPanics) -> io::Result<()>,
 ) {
-    let result = catch_unwind(AssertUnwindSafe(|| observe(&queue, &state)))
-        .unwrap_or_else(|_| Err(io::Error::other("custody exit observer panicked")));
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        observe(&queue, &state, recipient_panics)
+    }))
+    .unwrap_or_else(|_| Err(io::Error::other("custody exit observer panicked")));
     let error = result.err().unwrap_or_else(|| {
         io::Error::new(io::ErrorKind::BrokenPipe, "custody exit observer closed")
     });
@@ -179,13 +202,17 @@ fn run(
     };
     drop(registered_queue);
     drop(queue);
-    for (_, (notify, _watch)) in children {
-        deliver(notify, Err(copy_error(&error)));
+    for (pid, (notify, _watch)) in children {
+        deliver(pid, notify, Err(copy_error(&error)), recipient_panics);
     }
 }
 
-fn observe(queue: &native::Queue, state: &Mutex<State>) -> io::Result<()> {
-    let mut notices = Vec::new();
+fn observe(
+    queue: &native::Queue,
+    state: &Mutex<State>,
+    recipient_panics: &RecipientPanics,
+) -> io::Result<()> {
+    let mut notices: Vec<Notice> = Vec::new();
     loop {
         let event = queue.wait()?;
         let keep_running: io::Result<bool> = (|| {
@@ -208,10 +235,12 @@ fn observe(queue: &native::Queue, state: &Mutex<State>) -> io::Result<()> {
                                 Err(io::Error::other("pidfd readable without waitable exit"))
                             }
                         });
-                    notices.push((running.remove(pid), result));
+                    notices.push((pid, running.remove(pid), result));
                 }
                 #[cfg(target_os = "linux")]
-                Event::WatchError(pid, error) => notices.push((running.remove(pid), Err(error))),
+                Event::WatchError(pid, error) => {
+                    notices.push((pid, running.remove(pid), Err(error)))
+                }
                 #[cfg(target_os = "macos")]
                 Event::Exit(pid) => notices.extend(running.confirm(pid)?),
                 #[cfg(target_os = "macos")]
@@ -223,8 +252,8 @@ fn observe(queue: &native::Queue, state: &Mutex<State>) -> io::Result<()> {
             }
             Ok(true)
         })();
-        for (notify, result) in notices.drain(..) {
-            deliver(notify, result);
+        for (pid, notify, result) in notices.drain(..) {
+            deliver(pid, notify, result, recipient_panics);
         }
         if !keep_running? {
             return Ok(());
@@ -285,10 +314,15 @@ mod tests {
             #[cfg(target_os = "macos")]
             recheck: Vec::new(),
         })));
-        run(queue, state.clone(), |_, state| {
-            let _guard = state.lock().unwrap();
-            panic!("injected observer panic with state locked");
-        });
+        run(
+            queue,
+            state.clone(),
+            &RecipientPanics::default(),
+            |_, state, _| {
+                let _guard = state.lock().unwrap();
+                panic!("injected observer panic with state locked");
+            },
+        );
         let mut received: Vec<_> = receive.try_iter().collect();
         received.sort_unstable();
         assert_eq!(

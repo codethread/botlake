@@ -11,6 +11,7 @@ import {
 import { basename, dirname, join } from "node:path";
 
 import { loadNative, type NativeCustody } from "../../../src/adapters/native.ts";
+import { start as startSupervisor } from "../../../src/entrypoints/start.ts";
 import {
   decode,
   encode,
@@ -27,39 +28,60 @@ import {
 } from "./support.ts";
 
 const [scenario, scratch, fixture] = process.argv.slice(2);
-assert.ok(scenario === "suite" || scenario === "leave-child", "expected contract scenario");
+assert.ok(
+  scenario === "suite" || scenario === "leave-child" || scenario === "diagnostics",
+  "expected contract scenario",
+);
 assert.ok(scratch !== undefined && fixture !== undefined, "expected scratch dir and fixture path");
 const native = loadNative();
 const heldArgv = [fixture, "gate", gatePath(scratch)];
 const resistedArgv = [fixture, "resist", gatePath(scratch)];
 const quietCount = 240;
 
-const custody = await native.openCustody(outputRoot(scratch));
-if (scenario === "leave-child") {
-  const child = record(
-    await request(custody, "launch", launchPayload("orphan", heldArgv, scratch)),
-  );
-  const pid = await ready(child.stdout);
-  assert.deepEqual(await custody.sealAndListLive(), [
-    {
-      handle: child.handle,
-      owner,
-      key: "orphan",
-      pid,
-      pgid: pid,
-      stdoutPath: child.stdout,
-      stderrPath: child.stderr,
-    },
-  ]);
-  await assert.rejects(
-    request(custody, "launch", launchPayload("after-census", heldArgv, scratch)),
-    /closed/u,
-  );
-  console.log(child.stdout);
-  // Fall off the end without shutdown or process.exit(). The outer runner must
-  // observe the parent exit naturally and then get a fresh reply from the child.
+if (scenario === "diagnostics") {
+  await panic();
+  assert.ok(hasPanicProbe(native), "addon built without the diagnostic probes");
+  await native.panicRecipientProbe(scratch);
+  native.jobReclaimProbe();
+  await until("detached job faults", () => {
+    const { jobReclaimPanics, jobExitCheckFailures, jobReapFailures } = native.nativeDiagnostics();
+    return jobReclaimPanics.count === 1 &&
+      jobExitCheckFailures.count === 1 &&
+      jobReapFailures.count === 1
+      ? true
+      : undefined;
+  });
+  assert.equal(await startSupervisor(), 0);
 } else {
-  await suite(scratch, fixture, custody);
+  await custodyScenario(scenario, scratch, fixture);
+}
+
+async function custodyScenario(mode: "suite" | "leave-child", dir: string, childPath: string) {
+  const custody = await native.openCustody(outputRoot(dir));
+  if (mode === "leave-child") {
+    const child = record(await request(custody, "launch", launchPayload("orphan", heldArgv, dir)));
+    const pid = await ready(child.stdout);
+    assert.deepEqual(await custody.sealAndListLive(), [
+      {
+        handle: child.handle,
+        owner,
+        key: "orphan",
+        pid,
+        pgid: pid,
+        stdoutPath: child.stdout,
+        stderrPath: child.stderr,
+      },
+    ]);
+    await assert.rejects(
+      request(custody, "launch", launchPayload("after-census", heldArgv, dir)),
+      /closed/u,
+    );
+    console.log(child.stdout);
+    // Fall off the end without shutdown or process.exit(). The outer runner must
+    // observe the parent exit naturally and then get a fresh reply from the child.
+  } else {
+    await suite(dir, childPath, custody);
+  }
 }
 
 async function suite(dir: string, childPath: string, service: NativeCustody) {
@@ -180,12 +202,19 @@ function explicitEnv(childPath: string) {
   };
 }
 
-function hasPanicProbe(
-  value: object,
-): value is { panicAsyncProbe(): Promise<void>; completedRepliesProbe(): number } {
+function hasPanicProbe(value: object): value is {
+  panicAsyncProbe(): Promise<void>;
+  panicRecipientProbe(cwd: string): Promise<void>;
+  jobReclaimProbe(): void;
+  completedRepliesProbe(): number;
+} {
   return (
     "panicAsyncProbe" in value &&
     typeof value.panicAsyncProbe === "function" &&
+    "panicRecipientProbe" in value &&
+    typeof value.panicRecipientProbe === "function" &&
+    "jobReclaimProbe" in value &&
+    typeof value.jobReclaimProbe === "function" &&
     "completedRepliesProbe" in value &&
     typeof value.completedRepliesProbe === "function"
   );

@@ -46,6 +46,10 @@ impl<A> Job<A> {
         })
     }
 
+    pub fn leader_pid(&self, platform: &impl Platform<Anchor = A>) -> libc::pid_t {
+        platform.leader_pid(&self.child)
+    }
+
     /// Stop and ordinary exit race under one owner. An already-ready stop
     /// takes precedence: even a zombie leader still anchors a live subtree.
     /// An error (or dropping the waiting future) never consumes the anchor.

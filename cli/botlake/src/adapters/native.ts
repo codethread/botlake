@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 
 import type { ActiveProcess, LiveHandle } from "../ports/custody.ts";
 import type { JobExit, JobSpec } from "../ports/jobs.ts";
+import type { NativeDiagnostics } from "../ports/supervisor-runtime.ts";
 
 interface Context {
   readonly cwd: string;
@@ -45,6 +46,7 @@ export interface Native {
   timeoutMs(duration: string): number;
   /** null means busy. The caller owns a successful descriptor and releases it with closeSync. */
   tryLock(path: string): number | null;
+  nativeDiagnostics(): NativeDiagnostics;
   openCustody(root: string): Promise<NativeCustody>;
   newJobCancel(): NativeJobCancel;
   /** One pipe with a nonblocking reader. The caller owns both descriptors. */

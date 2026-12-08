@@ -4,7 +4,7 @@ import type { CustodySnapshot } from "../domain/custody-status.ts";
 import type { SupervisorFacts } from "../domain/lake/registry.ts";
 import type { ListenerStats } from "../ports/listener.ts";
 import type { LogStats } from "../ports/logging.ts";
-import type { MemoryStats } from "../ports/supervisor-runtime.ts";
+import type { MemoryStats, NativeDiagnostics } from "../ports/supervisor-runtime.ts";
 import type { TraceStats } from "../ports/tracing.ts";
 import { inspectIdentity, inspectPath, inspectionSampleLimit } from "./inspection-limits.ts";
 import type { MemberOperations } from "./members.ts";
@@ -13,6 +13,7 @@ import type { CountedTransport } from "./upstream-limit.ts";
 interface InspectOptions {
   readonly tracing: TraceStats;
   readonly logging: LogStats;
+  readonly native: NativeDiagnostics;
   readonly facts: SupervisorFacts;
   readonly uptimeMs: number;
   readonly memory: MemoryStats;
@@ -43,6 +44,7 @@ export function buildInspectSnapshot(options: InspectOptions) {
     invocations: memberSnapshot.invocations,
     logging: options.logging,
     tracing: { ...options.tracing },
+    native: { ...options.native },
     listener: { connections, handlers, bufferedBytes: listenerBytes },
     upstream: { open, limit, refused, bufferedBytes: upstreamBytes },
     bufferedBytes: listenerBytes + upstreamBytes + memberSnapshot.invocations.bufferedBytes,

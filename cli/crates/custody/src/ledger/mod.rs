@@ -513,7 +513,6 @@ where
             .or_else(|| panic.downcast_ref::<String>().cloned())
             .unwrap_or_else(|| "non-string panic payload".into());
         let message = format!("custody faulted by a panic: {detail}");
-        eprintln!("custody: {message}");
         self.fault
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
