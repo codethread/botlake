@@ -1,5 +1,6 @@
 import { isatty } from "node:tty";
 
+import * as Config from "effect/Config";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
@@ -7,6 +8,7 @@ import { decodeUnary } from "../domain/wire/client.ts";
 import { decoder, Raw } from "../domain/wire/envelope.ts";
 import { encodeValue } from "../domain/wire/frames.ts";
 import { decodeString, isNull, isString } from "../domain/wire/raw-json.ts";
+import { errorFormatConfig, noColorConfig, readConfig } from "./config.ts";
 
 const utf8 = new TextDecoder();
 
@@ -28,7 +30,13 @@ class Failure extends Error {
 
 export function asFailure(error: unknown): Failure {
   if (error instanceof Failure) return error;
-  const message = error instanceof Error ? error.message : String(error);
+  // A ConfigError is not an Error; its cause carries the bare message.
+  const message =
+    error instanceof Config.ConfigError
+      ? error.cause.message
+      : error instanceof Error
+        ? error.message
+        : String(error);
   return new Failure(
     encodeValue({ type: "local", code: "cli", message, details: null }),
     { code: "cli", message, details: undefined },
@@ -36,23 +44,29 @@ export function asFailure(error: unknown): Failure {
   );
 }
 
+export const audienceWarning =
+  "warning: BL_AUDIENCE is set at lake startup; it is session-scoped, not a lake default, and will be removed from managed agent launches\n";
+
+/** Reporting must not fail, so a malformed format reports itself in the default one. */
+const reportingFormat = errorFormatConfig.pipe(Config.orElse(() => Config.succeed("" as const)));
+
 /** Presents a local CLI or supervisor error. The dispatcher owns the exit code. */
 export function printFailure(
   error: unknown,
   write: (chunk: string | Uint8Array) => void = (chunk) => process.stderr.write(chunk),
 ): void {
   const { raw, fields } = asFailure(error);
-  const mode = process.env["BL_ERROR_FORMAT"];
+  const format = readConfig(reportingFormat);
   const tty = isatty(2);
-  if (mode === "json" || fields === undefined) {
+  if (format === "json" || fields === undefined) {
     write(raw);
     write("\n");
     return;
   }
 
-  const pretty = mode === "pretty" || ((mode === undefined || mode === "") && tty);
+  const pretty = format === "pretty" || (format === "" && tty);
   const prefix = fields.code === "" ? "error" : `error [${fields.code}]`;
-  const colored = pretty && tty && process.env["NO_COLOR"] === undefined;
+  const colored = pretty && tty && !readConfig(noColorConfig);
   write(`${colored ? `\u001B[1;31m${prefix}\u001B[0m` : prefix}: ${fields.message}\n`);
   if (fields.details !== undefined) {
     if (pretty) write(indentJSON(fields.details, 1));

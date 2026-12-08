@@ -1,12 +1,13 @@
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 
 import type { Env, ExitStatus } from "../../src/domain/lake/member.ts";
 import type { DrainReason } from "../../src/domain/wire/client.ts";
 import type { LakeReply } from "../../src/domain/wire/lake.ts";
-import type { LakeHostPort, MemberExit } from "../../src/ports/lake-host.ts";
+import { LakeHost, type LakeHostPort, type MemberExit } from "../../src/ports/lake-host.ts";
 import { TestFailure } from "./failure.ts";
 
 type Control = { kind: "activate" } | { kind: "drain"; reason: DrainReason; finishMs: number };
@@ -86,5 +87,5 @@ export const makeFakeLakeHost = Effect.gen(function* () {
         };
       }),
   };
-  return { host, nextRunner: Queue.take(starts) };
+  return { layer: Layer.succeed(LakeHost, host), nextRunner: Queue.take(starts) };
 });

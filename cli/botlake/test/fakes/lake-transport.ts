@@ -1,11 +1,16 @@
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 
 import { LakeStreamLost } from "../../src/ports/lake-stream-lost.ts";
-import { LakeRequestFailed, type LakeTransport } from "../../src/ports/lake-transport.ts";
+import {
+  LakeRequestFailed,
+  LakeTransport,
+  type LakeTransportPort,
+} from "../../src/ports/lake-transport.ts";
 
 /** One exchange the fake received. The test plays the lake through it. */
 export interface FakeExchange {
@@ -19,21 +24,16 @@ export interface FakeExchange {
   lose(cause?: unknown): void;
 }
 
-export interface FakeLakeTransport extends LakeTransport {
-  readonly exchanges: readonly FakeExchange[];
-}
-
 /**
  * In-memory `LakeTransport`. `answer` runs before headers: fail it to reject or fail before headers,
  * or never finish it to stay quiet; succeeding opens a reply the test feeds through the exchange.
  */
 export function fakeLakeTransport(
   answer: (exchange: FakeExchange) => Effect.Effect<void, LakeRequestFailed> = () => Effect.void,
-): FakeLakeTransport {
+) {
   const exchanges: FakeExchange[] = [];
   const encoder = new TextEncoder();
-  return {
-    exchanges,
+  const port: LakeTransportPort = {
     post: (socket, body) =>
       Effect.gen(function* () {
         const queue = yield* Queue.unbounded<Uint8Array, LakeStreamLost | Cause.Done>();
@@ -73,4 +73,5 @@ export function fakeLakeTransport(
         return Stream.fromQueue(queue);
       }),
   };
+  return { exchanges, layer: Layer.succeed(LakeTransport, port) };
 }

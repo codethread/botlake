@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
 
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
+import { WorkspaceCustodies } from "../src/ports/workspace-custodies.ts";
 import { TestFailure } from "./fakes/failure.ts";
 import { bytes, reply } from "./lake/support.ts";
 import { botlakeError, clean, makeHarness, messages, run } from "./supervisor-harness.ts";
@@ -9,8 +11,8 @@ import { botlakeError, clean, makeHarness, messages, run } from "./supervisor-ha
 test("request, handle and workspace faults leave a sibling routable and inspect available mid-drain", () =>
   run((logs) =>
     Effect.gen(function* () {
-      const h = yield* makeHarness({
-        custody: {
+      const h = yield* makeHarness(
+        Layer.succeed(WorkspaceCustodies, {
           open: () => Effect.void,
           shutdown: Effect.void,
           logLive: Effect.void,
@@ -25,8 +27,8 @@ test("request, handle and workspace faults leave a sibling routable and inspect 
             activeProcesses: { "/w/beta": [{ handle: "h", owner: "tester", key: "test" }] },
             custodyFaults: { "/w/alpha": "private diagnostic text" },
           }),
-        },
-      });
+        }),
+      );
       const runner = yield* h.start("/w/alpha", { S: "sensitive env contents" });
       yield* h.start("/w/beta");
       expect((yield* h.call({ protocol_version: 0 }).finished)[0]).toMatchObject({ ok: false });

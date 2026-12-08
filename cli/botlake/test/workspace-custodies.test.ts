@@ -1,10 +1,15 @@
+/* oxlint-disable import/max-dependencies -- the application layer, its two ports and the log capture are wired here. */
 import { expect, test } from "bun:test";
 
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 
 import { jsonLines } from "../src/adapters/stderr-logging.ts";
-import { workspaceCustodies } from "../src/application/workspace-custodies.ts";
+import { workspaceCustodiesLayer } from "../src/application/workspace-custodies.ts";
+import { Custody } from "../src/ports/custody.ts";
+import { SupervisorEnv } from "../src/ports/supervisor-env.ts";
+import { WorkspaceCustodies } from "../src/ports/workspace-custodies.ts";
 import { fakeCustody } from "./fakes/custody.ts";
 import { TestFailure } from "./fakes/failure.ts";
 
@@ -12,10 +17,19 @@ const alpha = "/workspace/alpha";
 const beta = "/workspace/beta";
 const root = "/home/processes/a468657b2a0450e746e8e729d5e307985c208c73881831525f10d3d85f674179";
 
+function custodies(
+  custody: Layer.Layer<Custody>,
+  snapshot: () => Readonly<Record<string, string>> = () => ({}),
+) {
+  const env = Layer.succeed(SupervisorEnv, { snapshot, change: () => {} });
+  const layer = workspaceCustodiesLayer.pipe(Layer.provide(Layer.merge(custody, env)));
+  return Effect.runSync(Effect.provide(WorkspaceCustodies, layer));
+}
+
 test("reopening a canonical workspace keeps its custody; launches use the current environment", async () => {
   const native = fakeCustody(({ payload }) => payload);
   let env = { PATH: "/first" };
-  const custody = workspaceCustodies(native, () => env);
+  const custody = custodies(native.layer, () => env);
   const request = (operation: string, bytes?: Uint8Array) =>
     custody.request(alpha, operation, bytes);
   const payload = new TextEncoder().encode('{ "owner": "<&", "key": 9007199254740993 }');
@@ -39,7 +53,7 @@ test("reopening a canonical workspace keeps its custody; launches use the curren
 
 test("a fault is workspace-local and does not hide active processes; fatal reporting does not stop them", async () => {
   const native = fakeCustody();
-  const custody = workspaceCustodies(native, () => ({}));
+  const custody = custodies(native.layer);
   const lines: string[] = [];
   await Effect.runPromise(
     Effect.gen(function* () {
@@ -80,15 +94,16 @@ test("no launch or late opener slips behind an in-progress fatal census", async 
   const opened = Promise.withResolvers<void>();
   const reporting = Promise.withResolvers<void>();
   const reported = Promise.withResolvers<void>();
-  const custody = workspaceCustodies(
-    {
+  const port = Effect.runSync(Custody.pipe(Effect.provide(native.layer)));
+  const custody = custodies(
+    Layer.succeed(Custody, {
       open: (path) =>
         Effect.gen(function* () {
           if (path !== alpha) {
             opening.resolve();
             yield* Effect.promise(() => opened.promise);
           }
-          const inner = yield* native.open(path);
+          const inner = yield* port.open(path);
           return {
             ...inner,
             sealAndListLive: Effect.gen(function* () {
@@ -99,8 +114,7 @@ test("no launch or late opener slips behind an in-progress fatal census", async 
             }),
           };
         }),
-    },
-    () => ({}),
+    }),
   );
   await Effect.runPromise(custody.open(alpha));
   const late = Effect.runPromise(Effect.flip(custody.open(beta)));
@@ -128,10 +142,11 @@ test("no launch or late opener slips behind an in-progress fatal census", async 
 test("one failed native inspection or shutdown does not skip a sibling", async () => {
   const native = fakeCustody();
   const rows = [{ owner: "good", key: "job", handle: "h2" }];
-  const custody = workspaceCustodies(
-    {
+  const port = Effect.runSync(Custody.pipe(Effect.provide(native.layer)));
+  const custody = custodies(
+    Layer.succeed(Custody, {
       open: (path) =>
-        Effect.map(native.open(path), (opened) =>
+        Effect.map(port.open(path), (opened) =>
           path === alpha
             ? {
                 ...opened,
@@ -140,8 +155,7 @@ test("one failed native inspection or shutdown does not skip a sibling", async (
               }
             : { ...opened, activeProcesses: Effect.succeed(rows) },
         ),
-    },
-    () => ({}),
+    }),
   );
   const lines: string[] = [];
   await Effect.runPromise(

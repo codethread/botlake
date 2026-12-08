@@ -4,9 +4,9 @@
  * memory listener, the fake host plays each runner and the fake transport plays each lake.
  */
 import { expect } from "bun:test";
-import { randomBytes } from "node:crypto";
 import { basename } from "node:path";
 
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -14,10 +14,19 @@ import type * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 
 import { jsonLines } from "../src/adapters/stderr-logging.ts";
-import { supervisorEnv } from "../src/adapters/supervisor-env.ts";
-import { makeSupervisor, type SupervisorOptions } from "../src/application/supervisor.ts";
+import { supervisorEnvLayer } from "../src/adapters/supervisor-env.ts";
+import { Supervisor, supervisorLayer } from "../src/application/supervisor.ts";
+import { CapturedJobs } from "../src/ports/jobs.ts";
 import type { MemberExit } from "../src/ports/lake-host.ts";
-import type { WorkspaceCustodies } from "../src/ports/workspace-custodies.ts";
+import { Listener, ListenerInspection, type BoundListener } from "../src/ports/listener.ts";
+import { LogInspection } from "../src/ports/logging.ts";
+import {
+  SupervisorFacts,
+  SupervisorIds,
+  SupervisorMemory,
+} from "../src/ports/supervisor-runtime.ts";
+import { WorkspaceCustodies } from "../src/ports/workspace-custodies.ts";
+import { WorkspacePaths } from "../src/ports/workspace-paths.ts";
 import { TestFailure } from "./fakes/failure.ts";
 import { makeFakeLakeHost } from "./fakes/lake-host.ts";
 import { fakeLakeTransport, type FakeExchange } from "./fakes/lake-transport.ts";
@@ -56,13 +65,14 @@ interface Call {
   disconnect(): Promise<void>;
 }
 
-export const makeHarness = (options: Partial<SupervisorOptions> = {}) =>
+export const makeHarness = <A>(overrides?: Layer.Layer<A>) =>
   Effect.gen(function* () {
-    const { host, nextRunner } = yield* makeFakeLakeHost;
+    const host = yield* makeFakeLakeHost;
+    const { nextRunner } = host;
     const transport = fakeLakeTransport();
     const custodyEvents: string[] = [];
     const opened = new Set<string>();
-    const custody: WorkspaceCustodies = {
+    const custody = Layer.succeed(WorkspaceCustodies, {
       open: (workspace) =>
         Effect.sync(() => {
           opened.add(workspace);
@@ -80,35 +90,60 @@ export const makeHarness = (options: Partial<SupervisorOptions> = {}) =>
       shutdown: Effect.sync(() => {
         custodyEvents.push("shutdown");
       }),
-    };
-    const env = options.env ?? supervisorEnv(process.env);
-    let listener: ReturnType<typeof memoryListener>;
-    const supervisor = yield* makeSupervisor({
-      env,
-      logging: () => ({ bufferedBytes: 0, droppedLines: 0, lastWriteError: null }),
-      listener: () => listener.inspect(),
-      jobs: { run: () => Effect.fail(new TestFailure("unexpected install")) },
-      host,
-      transport,
+    });
+    const memory = memoryListener();
+    let bound: BoundListener;
+    let id = 0;
+    const defaults = Layer.mergeAll(
       custody,
-      canonical: (path) => {
-        if (path.includes("missing")) throw new Error(`lstat ${path}: no such file or directory`);
-        return path;
-      },
-      facts: {
+      memory.layer,
+      host.layer,
+      transport.layer,
+      supervisorEnvLayer({}),
+      Layer.succeed(LogInspection, () => ({
+        bufferedBytes: 0,
+        droppedLines: 0,
+        lastWriteError: null,
+      })),
+      Layer.succeed(ListenerInspection, () => bound.inspect()),
+      Layer.succeed(CapturedJobs, {
+        run: () => Effect.fail(new TestFailure("unexpected install")),
+      }),
+      Layer.succeed(WorkspacePaths, {
+        canonical: (path) => {
+          if (path.includes("missing")) throw new Error(`lstat ${path}: no such file or directory`);
+          return path;
+        },
+      }),
+      Layer.succeed(SupervisorFacts, {
         addonPath: "/test/botlake-native.node",
         pid: 7,
         runtimeVersion: "1.0.0-test",
         botlakeVersion: "0.0.0-test",
         supervisorBuildId: "test",
-      },
-      randomId: () => randomBytes(16).toString("hex"),
-      memory: () => ({ rss: 1, heapTotal: 1, heapUsed: 1, external: 1, arrayBuffers: 1 }),
-      ...options,
-    });
-    listener = memoryListener(supervisor.handle, (error) => {
-      throw error;
-    });
+      }),
+      Layer.succeed(SupervisorIds, () => (++id).toString(16).padStart(32, "0")),
+      Layer.succeed(SupervisorMemory, () => ({
+        rss: 1,
+        heapTotal: 1,
+        heapUsed: 1,
+        external: 1,
+        arrayBuffers: 1,
+      })),
+    );
+    const adapters = overrides === undefined ? defaults : Layer.merge(defaults, overrides);
+    const context = yield* Layer.build(supervisorLayer.pipe(Layer.provideMerge(adapters)));
+    const supervisor = Context.get(context, Supervisor);
+    const listen = Context.get(context, Listener);
+    bound = yield* Effect.acquireRelease(
+      Effect.promise(() =>
+        listen("/fake/botlake.sock", supervisor.handle, (error) => {
+          throw error;
+        }),
+      ),
+      (listener) => Effect.promise(() => listener.close()),
+    );
+    const listener = yield* memory.bound;
     let requests = 0;
 
     /** One request; a string `payload` is sent as raw JSON, so large integers survive. */
@@ -198,7 +233,6 @@ export const makeHarness = (options: Partial<SupervisorOptions> = {}) =>
 
     return {
       supervisor,
-      env,
       listener,
       call,
       callRaw,

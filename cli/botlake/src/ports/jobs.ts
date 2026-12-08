@@ -50,3 +50,5 @@ export interface CapturedJobsPort {
 }
 
 export class Jobs extends Context.Service<Jobs, JobsPort>()("botlake/Jobs") {}
+
+export const CapturedJobs = Context.Service<CapturedJobsPort>("botlake/CapturedJobs");

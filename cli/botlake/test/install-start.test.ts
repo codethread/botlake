@@ -2,9 +2,11 @@ import { expect, test } from "bun:test";
 
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
-import type { CapturedJobsPort } from "../src/ports/jobs.ts";
+import { CapturedJobs, Jobs } from "../src/ports/jobs.ts";
+import { WorkspacePaths } from "../src/ports/workspace-paths.ts";
 import { fakeJobs } from "./fakes/jobs.ts";
 import { bytes, coreVersion, reply } from "./lake/support.ts";
 import { botlakeError, crashed, makeHarness, run, tick, until } from "./supervisor-harness.ts";
@@ -20,14 +22,27 @@ const start = (workspace = alpha) => ({ operation: "lake-start", workspace, payl
 
 function setup({ output = "", holdCancel = false } = {}) {
   const fake = fakeJobs({ holdCancel });
-  const jobs: CapturedJobsPort = {
-    run: (spec, observeUncertainExit) =>
-      Effect.result(fake.run({ ...spec, fds: [] }, observeUncertainExit)).pipe(
-        Effect.map((exit) => ({ exit, output })),
-      ),
-  };
+  const jobs = Layer.effect(
+    CapturedJobs,
+    Effect.gen(function* () {
+      const native = yield* Jobs;
+      return CapturedJobs.of({
+        run: (spec, observeUncertainExit) =>
+          Effect.result(native.run({ ...spec, fds: [] }, observeUncertainExit)).pipe(
+            Effect.map((exit) => ({ exit, output })),
+          ),
+      });
+    }),
+  ).pipe(Layer.provide(fake.layer));
   return {
-    harness: makeHarness({ jobs, canonical: (path) => (path === "/w/alias" ? alpha : path) }),
+    harness: makeHarness(
+      Layer.merge(
+        jobs,
+        Layer.succeed(WorkspacePaths, {
+          canonical: (path) => (path === "/w/alias" ? alpha : path),
+        }),
+      ),
+    ),
     jobs: fake.jobs,
     job: until(() => fake.jobs[0]),
   };

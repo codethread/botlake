@@ -1,3 +1,5 @@
+import * as Context from "effect/Context";
+
 /** The transport never interprets the request or frames. EOF policy belongs to the operation. */
 export interface Reply {
   /** Peer finished sending; the reply can still be written. */
@@ -20,7 +22,7 @@ export interface ListenerStats {
 }
 
 /** The caller owns the bound socket. No stale-path removal: that belongs to the lease owner. */
-export interface Listener {
+export interface BoundListener {
   inspect(): ListenerStats;
   /** Stop accepting and destroy all sockets. Does not wait for application work to finish. */
   close(): Promise<void>;
@@ -31,7 +33,7 @@ export type Listen = (
   handle: HandleRequest,
   /** Unexpected server/handler failure, not a peer disconnect. */
   onFailure: (error: unknown) => void,
-) => Promise<Listener>;
+) => Promise<BoundListener>;
 
 export class ClientDisconnected extends Error {
   constructor(cause?: unknown) {
@@ -58,3 +60,9 @@ export function requestHandlers(handle: HandleRequest, onFailure: (error: unknow
     },
   };
 }
+
+export const Listener = Context.Service<Listen>("botlake/Listener");
+
+export const ListenerInspection = Context.Service<() => ListenerStats>(
+  "botlake/ListenerInspection",
+);

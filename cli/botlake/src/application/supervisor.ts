@@ -7,11 +7,15 @@ import { isAbsolute, join } from "node:path";
 
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as RcMap from "effect/RcMap";
 import * as Result from "effect/Result";
+import * as Semaphore from "effect/Semaphore";
 
 import { envChangeResult, validateEnvChange } from "../domain/env.ts";
 import {
@@ -24,7 +28,6 @@ import {
   resolve,
   status,
   type Member,
-  type SupervisorFacts,
 } from "../domain/lake/registry.ts";
 import {
   decodeEnvChange,
@@ -35,40 +38,29 @@ import {
   type Request,
 } from "../domain/wire/client.ts";
 import type { FrameValue } from "../domain/wire/frames.ts";
-import type { CapturedJobsPort } from "../ports/jobs.ts";
-import type { LakeHostPort } from "../ports/lake-host.ts";
-import type { LakeTransport } from "../ports/lake-transport.ts";
-import type { HandleRequest, Reply, ListenerStats } from "../ports/listener.ts";
-import type { LogStats } from "../ports/logging.ts";
-import type { SupervisorEnv } from "../ports/supervisor-env.ts";
-import type { WorkspaceCustodies } from "../ports/workspace-custodies.ts";
+import { LakeTransport } from "../ports/lake-transport.ts";
+import { ListenerInspection, type HandleRequest, type Reply } from "../ports/listener.ts";
+import { LogInspection } from "../ports/logging.ts";
+import { SupervisorEnv } from "../ports/supervisor-env.ts";
+import { SupervisorFacts, SupervisorMemory } from "../ports/supervisor-runtime.ts";
+import { WorkspaceCustodies } from "../ports/workspace-custodies.ts";
+import { WorkspacePaths } from "../ports/workspace-paths.ts";
 import { restartHost } from "./host-operations.ts";
-import { buildInspectSnapshot, type MemoryStats } from "./inspect.ts";
-import { makeInstaller } from "./install.ts";
+import { buildInspectSnapshot } from "./inspect.ts";
+import { Installer, installerLayer } from "./install.ts";
 import { invoke } from "./invoke.ts";
 import { withLogContext } from "./logging.ts";
-import { makeMembers, type LifecycleRequest, type Settled } from "./members.ts";
+import {
+  Members,
+  SupervisorFailure,
+  membersLayer,
+  type LifecycleRequest,
+  type Settled,
+} from "./members.ts";
 import { aborted, CallerGone, writer, type Writer } from "./reply.ts";
-import { makeStartLocks } from "./start-locks.ts";
-import { countedTransport, defaultUpstreamLimit } from "./upstream-limit.ts";
+import { UpstreamLimit, countedTransport } from "./upstream-limit.ts";
 
-export interface SupervisorOptions {
-  readonly env: SupervisorEnv;
-  readonly logging: () => LogStats;
-  readonly listener: () => ListenerStats;
-  readonly host: LakeHostPort;
-  readonly jobs: CapturedJobsPort;
-  readonly transport: LakeTransport;
-  readonly custody: WorkspaceCustodies;
-  /** Go's `canonical`: absolute against the supervisor's directory, links followed, Go's errors. */
-  readonly canonical: (path: string) => string;
-  readonly facts: SupervisorFacts;
-  readonly memory: () => MemoryStats;
-  readonly randomId: () => string;
-  readonly upstreamLimit?: number;
-}
-
-export interface Supervisor {
+interface SupervisorOperations {
   readonly handle: HandleRequest;
   /** Completes once a caller has been told the supervisor is stopping. */
   readonly stopRequested: Effect.Effect<void>;
@@ -76,6 +68,8 @@ export interface Supervisor {
   readonly refuseStarts: () => void;
   /** Completes with the cause when an essential fiber fails. */
   readonly fatal: Effect.Effect<Cause.Cause<unknown>>;
+  /** Fatal exit only: fence custody launches and report live handles, without stopping them. */
+  readonly logLive: Effect.Effect<void>;
   /**
    * Idempotent: refuse new starts and recovery, drain every lake in parallel while `process.*`
    * keeps answering, then stop custody. Closing sockets and the lock belongs to the caller.
@@ -85,28 +79,29 @@ export interface Supervisor {
   readonly describe: () => readonly object[];
 }
 
-export const makeSupervisor = Effect.fnUntraced(function* (options: SupervisorOptions) {
-  const { custody, canonical, facts } = options;
+export class Supervisor extends Context.Service<Supervisor, SupervisorOperations>()(
+  "botlake/Supervisor",
+) {}
+
+const makeSupervisor = Effect.gen(function* () {
+  const custody = yield* WorkspaceCustodies;
+  const { canonical } = yield* WorkspacePaths;
+  const facts = yield* SupervisorFacts;
+  const listener = yield* ListenerInspection;
+  const logging = yield* LogInspection;
+  const memory = yield* SupervisorMemory;
+  const supervisorEnv = yield* SupervisorEnv;
+  const members = yield* Members;
+  const installer = yield* Installer;
+  const fatal = yield* SupervisorFailure;
   const canonicalPath = (path: string) =>
     Effect.result(Effect.try({ try: () => canonical(path), catch: messageOf }));
   const startedAt = yield* Clock.monotonicTimeNanos;
-  const fatal = Deferred.makeUnsafe<Cause.Cause<unknown>>();
   const stopRequested = Deferred.makeUnsafe<void>();
-  const members = yield* makeMembers({
-    host: options.host,
-    custody,
-    randomId: options.randomId,
-    fatal: (cause) => {
-      Deferred.doneUnsafe(fatal, Effect.succeed(cause));
-    },
-  });
-  const transport = countedTransport(
-    options.transport,
-    options.upstreamLimit ?? defaultUpstreamLimit,
-  );
+  const transport = countedTransport(yield* LakeTransport, yield* UpstreamLimit);
   const runPromise = Effect.runPromiseWith(yield* Effect.context());
-  const withStartLock = makeStartLocks();
-  const installer = yield* makeInstaller(options.jobs, () => members.registry().stopping);
+  // A lookup holds a reference even while queued; the last starter releases the key.
+  const startLocks = yield* RcMap.make({ lookup: (_path: string) => Semaphore.make(1) });
 
   // An unresolvable path is an unknown workspace.
   const canonicalOrUndefined = (path: string) =>
@@ -192,7 +187,7 @@ export const makeSupervisor = Effect.fnUntraced(function* (options: SupervisorOp
           Result.mapError((error) => error.message),
           Result.flatMap((change) => validateEnvChange(operation, change)),
           Result.map((change) => {
-            options.env.change(change);
+            supervisorEnv.change(change);
             return envChangeResult(change);
           }),
         );
@@ -211,11 +206,11 @@ export const makeSupervisor = Effect.fnUntraced(function* (options: SupervisorOp
                 ? buildInspectSnapshot({
                     facts,
                     uptimeMs: Number((now - startedAt) / 1_000_000n),
-                    memory: options.memory(),
+                    memory: memory(),
                     members,
                     transport,
-                    listener: options.listener,
-                    logging: options.logging(),
+                    listener,
+                    logging: logging(),
                     custody: snapshot,
                   })
                 : status(members.registry(), facts, snapshot);
@@ -286,31 +281,32 @@ export const makeSupervisor = Effect.fnUntraced(function* (options: SupervisorOp
         return undefined;
       };
       let diagnostics = "";
-      const result = yield* withStartLock(
-        path,
-        Effect.gen(function* () {
-          if (requestedAt !== undefined) {
-            const before = yield* members.locked(Effect.sync(existing));
-            if (before !== undefined) return before;
+      const lockedStart = Effect.gen(function* () {
+        if (requestedAt !== undefined) {
+          const before = yield* members.locked(Effect.sync(existing));
+          if (before !== undefined) return before;
+          if (signal.aborted) return;
+          const installed = yield* installer.install(path, env ?? {}, requestedAt);
+          if (Result.isFailure(installed)) return installed;
+          diagnostics = installed.success;
+        }
+        // Waiting for either permit is cancellable; after admission, keep both through settle.
+        return yield* members.locked(
+          Effect.gen(function* () {
             if (signal.aborted) return;
-            const installed = yield* installer.install(path, env ?? {}, requestedAt);
-            if (Result.isFailure(installed)) return installed;
-            diagnostics = installed.success;
-          }
-          // Waiting for either permit is cancellable; after admission, keep both through settle.
-          return yield* members.locked(
-            Effect.gen(function* () {
-              if (signal.aborted) return;
-              const after = existing();
-              if (after !== undefined) return after;
-              return settledMember(
-                path,
-                yield* members.request(path, { type: "START", env }, request.requestId),
-                "lake is recovering",
-              );
-            }).pipe(Effect.uninterruptible),
-          );
-        }),
+            const after = existing();
+            if (after !== undefined) return after;
+            return settledMember(
+              path,
+              yield* members.request(path, { type: "START", env }, request.requestId),
+              "lake is recovering",
+            );
+          }).pipe(Effect.uninterruptible),
+        );
+      });
+      const result = yield* RcMap.get(startLocks, path).pipe(
+        Effect.flatMap((permit) => permit.withPermit(lockedStart)),
+        Effect.scoped,
       );
       if (result === undefined || signal.aborted) return;
       yield* write(
@@ -369,16 +365,23 @@ export const makeSupervisor = Effect.fnUntraced(function* (options: SupervisorOp
       ),
     );
 
-  const supervisor: Supervisor = {
+  return {
     handle,
     stopRequested: Deferred.await(stopRequested),
     fatal: Deferred.await(fatal),
+    logLive: custody.logLive,
     refuseStarts: members.beginShutdown,
     shutdown,
     describe: members.describe,
-  };
-  return supervisor;
+  } satisfies SupervisorOperations;
 });
+
+const dispatcherLayer = Layer.effect(Supervisor, makeSupervisor);
+
+export const supervisorLayer = dispatcherLayer.pipe(
+  Layer.provide(installerLayer.pipe(Layer.provideMerge(membersLayer))),
+  Layer.provide(Layer.effect(SupervisorFailure, Deferred.make<Cause.Cause<unknown>>())),
+);
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

@@ -6,7 +6,8 @@ import * as Fiber from "effect/Fiber";
 
 import { nativeCustody } from "../src/adapters/custody.ts";
 import type { NativeCustody } from "../src/adapters/native.ts";
-import { fakeCustody } from "./fakes/custody.ts";
+import { Custody } from "../src/ports/custody.ts";
+import { fakeCustody, type FakeCustody } from "./fakes/custody.ts";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -25,10 +26,12 @@ afterEach(() => {
 });
 
 const settle = () => Bun.sleep(5);
+const service = (fake: FakeCustody) => Effect.runSync(Effect.provide(Custody, fake.layer));
 
 test("a request relays bytes both ways and carries a refusal as its message", async () => {
   const custody = fakeCustody();
-  const handle = await Effect.runPromise(custody.open("/ws"));
+  const port = service(custody);
+  const handle = await Effect.runPromise(port.open("/ws"));
   const ok = Effect.runPromise(
     handle.request("process.get", encoder.encode('{"handle":"h"}'), { PATH: "/bin" }),
   );
@@ -47,7 +50,8 @@ test("a request relays bytes both ways and carries a refusal as its message", as
 
 test("interrupting a request abandons its reply and nothing else", async () => {
   const custody = fakeCustody();
-  const handle = await Effect.runPromise(custody.open("/ws"));
+  const port = service(custody);
+  const handle = await Effect.runPromise(port.open("/ws"));
   const fiber = Effect.runFork(handle.request("process.cancel", encoder.encode("{}"), {}));
   const workspace = custody.workspace("/ws");
   expect(workspace.requests).toHaveLength(1);
@@ -68,7 +72,8 @@ test("interrupting a request abandons its reply and nothing else", async () => {
 
 test("shutdown is shared: an interrupted caller leaves it running for the next", async () => {
   const custody = fakeCustody();
-  const handle = await Effect.runPromise(custody.open("/ws"));
+  const port = service(custody);
+  const handle = await Effect.runPromise(port.open("/ws"));
   const workspace = custody.workspace("/ws");
   workspace.holdShutdown = true;
 
@@ -93,7 +98,7 @@ test("shutdown is shared: an interrupted caller leaves it running for the next",
   expect(workspace.requests.at(-1)?.op).toBe("process.get");
 
   // Every open is a fresh ledger.
-  await Effect.runPromise(custody.open("/ws"));
+  await Effect.runPromise(port.open("/ws"));
   expect(custody.workspaces).toHaveLength(2);
   expect(custody.workspace("/ws")).not.toBe(workspace);
 });

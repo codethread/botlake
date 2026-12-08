@@ -1,7 +1,13 @@
-import type { SupervisorEnv } from "../ports/supervisor-env.ts";
+import * as Layer from "effect/Layer";
+
+import { SupervisorEnv, type SupervisorEnvPort } from "../ports/supervisor-env.ts";
+
+export function supervisorEnvLayer(initial: NodeJS.ProcessEnv) {
+  return Layer.sync(SupervisorEnv, () => supervisorEnv(initial));
+}
 
 /** Keep each spawn's environment stable, including across a concurrent env-add or env-remove. */
-export function supervisorEnv(initial: NodeJS.ProcessEnv): SupervisorEnv {
+export function supervisorEnv(initial: NodeJS.ProcessEnv): SupervisorEnvPort {
   let current = Object.fromEntries(
     Object.entries(initial).filter((entry): entry is [string, string] => entry[1] !== undefined),
   );

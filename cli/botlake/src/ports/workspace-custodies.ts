@@ -1,3 +1,4 @@
+import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 
 import type { CustodySnapshot } from "../domain/custody-status.ts";
@@ -8,7 +9,7 @@ import type { CustodySnapshot } from "../domain/custody-status.ts";
  * return the result's bytes; the adapter owns decoding. A caller that goes away abandons only its
  * reply: reservations, fences and cleanup continue.
  */
-export interface WorkspaceCustodies {
+export interface WorkspaceCustodiesPort {
   /** Opens the workspace's custody unless it has one. Called before its lake spawns. */
   readonly open: (workspace: string) => Effect.Effect<void, Error>;
   /** One `process.*` request. Fails with Go's message when the workspace has no custody. */
@@ -24,3 +25,8 @@ export interface WorkspaceCustodies {
   /** Terminates the processes of every custody. Only orderly shutdown calls it. */
   readonly shutdown: Effect.Effect<void>;
 }
+
+export class WorkspaceCustodies extends Context.Service<
+  WorkspaceCustodies,
+  WorkspaceCustodiesPort
+>()("botlake/WorkspaceCustodies") {}

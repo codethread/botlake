@@ -1,10 +1,15 @@
 import { type ClientRequest, type IncomingMessage, request } from "node:http";
 
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import { LakeStreamLost } from "../ports/lake-stream-lost.ts";
-import { LakeRequestFailed, type LakeTransport } from "../ports/lake-transport.ts";
+import {
+  LakeRequestFailed,
+  LakeTransport,
+  type LakeTransportPort,
+} from "../ports/lake-transport.ts";
 
 const rejectedReplyLimit = 4 * 1024 * 1024 + 1;
 
@@ -13,7 +18,7 @@ const rejectedReplyLimit = 4 * 1024 * 1024 + 1;
  * limit (256 by default, raised only by the environment at process start) without telling the
  * caller; `node:http` has no such queue. See test/contract/transport/saturation-probe.ts.
  */
-export const nodeHttpTransport: LakeTransport = {
+export const nodeHttpTransport: LakeTransportPort = {
   post: (socket, body, observeBuffer) =>
     Effect.gen(function* () {
       let incoming: IncomingMessage | undefined;
@@ -144,3 +149,5 @@ async function readAtMost(
   }
   return Buffer.concat(read).toString("utf8");
 }
+
+export const nodeHttpTransportLayer = Layer.succeed(LakeTransport, nodeHttpTransport);

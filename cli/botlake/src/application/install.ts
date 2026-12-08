@@ -1,24 +1,31 @@
 import { join } from "node:path";
 
-import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
-import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
-import * as FiberSet from "effect/FiberSet";
-import * as Result from "effect/Result";
-import * as Scope from "effect/Scope";
+import { Cause, Clock, Context, Effect, Exit, Fiber, FiberSet, Layer, Result, Scope } from "effect";
 
-import type { CapturedJobsPort, ObserveUncertainExit } from "../ports/jobs.ts";
+import { CapturedJobs, type CapturedJobsPort, type ObserveUncertainExit } from "../ports/jobs.ts";
+import { Members } from "./members.ts";
 
 const timeoutMs = 120_000;
 const nanosPerMs = 1_000_000n;
 
+export class Installer extends Context.Service<
+  Installer,
+  {
+    readonly install: (
+      path: string,
+      env: Readonly<Record<string, string>>,
+      requestedAt: bigint,
+    ) => Effect.Effect<Result.Result<string, string>>;
+    readonly refusal: (path: string) => string | undefined;
+    readonly shutdown: Effect.Effect<void>;
+  }
+>()("botlake/Installer") {}
+
 /** Keep the job owned through interruption, independent of any later member startup. */
-export const makeInstaller = Effect.fnUntraced(function* (
-  jobs: CapturedJobsPort,
-  stopping: () => boolean,
-) {
+const makeInstaller = Effect.gen(function* () {
+  const jobs = yield* CapturedJobs;
+  const members = yield* Members;
+  const stopping = () => members.registry().stopping;
   const scope = yield* Scope.fork(yield* Effect.scope);
   const active = yield* Scope.provide(scope)(FiberSet.make<Result.Result<string, string>>());
   const fenced = new Map<string, string>();
@@ -61,6 +68,8 @@ export const makeInstaller = Effect.fnUntraced(function* (
     shutdown: Scope.close(scope, Exit.void),
   };
 });
+
+export const installerLayer = Layer.effect(Installer, makeInstaller);
 
 const installLake = Effect.fnUntraced(function* (
   jobs: CapturedJobsPort,

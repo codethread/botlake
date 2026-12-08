@@ -1,6 +1,5 @@
 import { randomBytes } from "node:crypto";
 import { Socket } from "node:net";
-import { join } from "node:path";
 import { getSystemErrorMessage } from "node:util";
 
 import * as Result from "effect/Result";
@@ -9,7 +8,7 @@ import * as Schema from "effect/Schema";
 import { encodeRequest } from "../domain/wire/client.ts";
 import { decoder } from "../domain/wire/envelope.ts";
 import { asFailure, printReply, readReply, replyFailure } from "./output.ts";
-import { callerCwd } from "./workspace.ts";
+import { callerCwd, socketPath } from "./workspace.ts";
 
 const connectTimeout = 1_000;
 const requestTimeout = 30_000;
@@ -61,19 +60,6 @@ export async function resolveLake(workspace: string, cwd: string): Promise<strin
   const reply = readReply(await call("lake-resolve", workspace, {}, cwd));
   if (!reply.ok) throw replyFailure(reply.error);
   return Result.getOrThrow(readMember(reply.result)).path;
-}
-
-/** The supervisor home: BL_HOME, else ~/.botlake. */
-export function botlakeHome(): string {
-  const home = process.env["BL_HOME"];
-  if (home !== undefined && home !== "") return home;
-  const userHome = process.env["HOME"];
-  if (userHome === undefined || userHome === "") throw new Error("$HOME is not defined");
-  return join(userHome, ".botlake");
-}
-
-export function socketPath(): string {
-  return join(botlakeHome(), "botlake.sock");
 }
 
 async function exchange(path: string, request: Uint8Array, timeout: number): Promise<Uint8Array> {

@@ -4,16 +4,19 @@ import { readdirSync } from "node:fs";
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 
-import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
-import * as Result from "effect/Result";
+import { Effect, Exit, Fiber, Layer, Result } from "effect";
 
-import { installJobs } from "../src/adapters/install-jobs.ts";
+import { installJobsLayer } from "../src/adapters/install-jobs.ts";
+import { nativeJobsLayer } from "../src/adapters/jobs.ts";
+import { supervisorEnvLayer } from "../src/adapters/supervisor-env.ts";
+import { CapturedJobs } from "../src/ports/jobs.ts";
 
 const root = process.argv[2];
 assert.ok(root !== undefined);
-const jobs = installJobs(() => join(root, "bin"));
+const adapters = Layer.merge(nativeJobsLayer, supervisorEnvLayer({ PATH: join(root, "bin") }));
+const jobs = Effect.runSync(
+  Effect.provide(CapturedJobs, installJobsLayer.pipe(Layer.provide(adapters))),
+);
 const cwd = join(root, ".botlake");
 const limit = 1024 * 1024;
 const run = (mode: string, timeoutMs = 10_000, status = "0", dir = cwd) =>

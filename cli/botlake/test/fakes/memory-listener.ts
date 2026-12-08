@@ -1,10 +1,14 @@
 import type { ReadableStreamReadResult } from "node:stream/web";
 
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
 import {
+  Listener,
   requestHandlers,
   ClientDisconnected,
   type HandleRequest,
-  type Listener,
+  type BoundListener,
 } from "../../src/ports/listener.ts";
 
 interface Client {
@@ -14,11 +18,23 @@ interface Client {
   disconnect(): Promise<void>;
 }
 
+export function memoryListener() {
+  const bound = Promise.withResolvers<ReturnType<typeof bind>>();
+  return {
+    layer: Layer.succeed(Listener, async (_path, handle, onFailure) => {
+      const listener = bind(handle, onFailure);
+      bound.resolve(listener);
+      return listener;
+    }),
+    bound: Effect.promise(() => bound.promise),
+  };
+}
+
 /** Application test seam: inject a framed line, not simulated kernel packets or timers. */
-export function memoryListener(
+function bind(
   handle: HandleRequest,
   onFailure: (error: unknown) => void,
-): Listener & {
+): BoundListener & {
   request(line: Uint8Array, terminator?: "LF" | "EOF"): Client;
 } {
   const clients = new Map<Client, () => number>();

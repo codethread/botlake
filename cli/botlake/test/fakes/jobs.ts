@@ -1,5 +1,7 @@
+import * as Layer from "effect/Layer";
+
 import { nativeJobs } from "../../src/adapters/jobs.ts";
-import type { JobExit, JobSpec, JobsPort } from "../../src/ports/jobs.ts";
+import { Jobs, type JobExit, type JobSpec } from "../../src/ports/jobs.ts";
 
 /** One job the fake started. The test plays the child and its process group through it. */
 export interface FakeJob {
@@ -17,8 +19,10 @@ export interface FakeJob {
   finishCancel(): void;
 }
 
-export interface FakeJobs extends JobsPort {
+export interface FakeJobs {
   readonly jobs: readonly FakeJob[];
+  /** Provides this fake as `Jobs`. */
+  readonly layer: Layer.Layer<Jobs>;
 }
 
 /**
@@ -69,5 +73,5 @@ export function fakeJobs({ holdCancel = false }: { holdCancel?: boolean } = {}):
       return run.promise;
     },
   }));
-  return { ...port, jobs };
+  return { jobs, layer: Layer.succeed(Jobs, port) };
 }

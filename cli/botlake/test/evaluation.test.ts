@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import * as Effect from "effect/Effect";
 
 import { runEvaluator } from "../src/application/evaluation.ts";
-import { Jobs, type JobSpec } from "../src/ports/jobs.ts";
+import type { JobSpec } from "../src/ports/jobs.ts";
 import { fakeJobs } from "./fakes/jobs.ts";
 
 const spec: JobSpec = {
@@ -22,7 +22,7 @@ const settle = () => Bun.sleep(5);
 async function start(deadlineAt: number, interrupted = Promise.withResolvers<number>().promise) {
   const jobs = fakeJobs({ holdCancel: true });
   const ending = Effect.runPromise(
-    runEvaluator(spec, deadlineAt, interrupted).pipe(Effect.provideService(Jobs, jobs)),
+    runEvaluator(spec, deadlineAt, interrupted).pipe(Effect.provide(jobs.layer)),
   );
   while (jobs.jobs.length === 0) await settle();
   return { job: jobs.jobs[0], ending };

@@ -1,76 +1,78 @@
 /* oxlint-disable import/max-dependencies -- the composition root wires every adapter. */
-import { randomBytes } from "node:crypto";
 import { fstatSync, mkdirSync, rmSync, statSync, writeSync } from "node:fs";
 import { join } from "node:path";
 
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
 
-import { nativeCustody } from "../adapters/custody.ts";
-import { canonical } from "../adapters/go-path.ts";
-import { installJobs } from "../adapters/install-jobs.ts";
+import { nativeCustodyLayer } from "../adapters/custody.ts";
+import { installJobsLayer } from "../adapters/install-jobs.ts";
 import { IoError, io } from "../adapters/io.ts";
-import { nativeLease } from "../adapters/lease.ts";
-import { listenUnix } from "../adapters/listener.ts";
-import { addonPath } from "../adapters/native.ts";
-import { nodeHttpTransport } from "../adapters/node-http-transport.ts";
-import { standaloneLakeHost } from "../adapters/standalone-lake-host.ts";
+import { nativeJobsLayer } from "../adapters/jobs.ts";
+import { nativeLeaseLayer } from "../adapters/lease.ts";
+import { unixListenerLayer } from "../adapters/listener.ts";
+import { nodeHttpTransportLayer } from "../adapters/node-http-transport.ts";
+import { standaloneLakeHostLayer } from "../adapters/standalone-lake-host.ts";
 import { stderrLogging } from "../adapters/stderr-logging.ts";
-import { supervisorEnv } from "../adapters/supervisor-env.ts";
-import { makeSupervisor, type Supervisor } from "../application/supervisor.ts";
-import { workspaceCustodies } from "../application/workspace-custodies.ts";
-import type { LeasePort } from "../ports/lease.ts";
-import type { Listen, Listener, ListenerStats } from "../ports/listener.ts";
-import { botlakeHome } from "./client.ts";
-import { printFailure } from "./output.ts";
+import { supervisorEnvLayer } from "../adapters/supervisor-env.ts";
+import {
+  supervisorFactsLayer,
+  supervisorIdsLayer,
+  supervisorMemoryLayer,
+} from "../adapters/supervisor-runtime.ts";
+import { canonicalPathsLayer } from "../adapters/workspace-paths.ts";
+import { Supervisor, supervisorLayer } from "../application/supervisor.ts";
+import { workspaceCustodiesLayer } from "../application/workspace-custodies.ts";
+import { Lease } from "../ports/lease.ts";
+import { Listener, ListenerInspection, type BoundListener } from "../ports/listener.ts";
+import {
+  audienceConfig,
+  errorFormatConfig,
+  homeConfig,
+  noOrphansConfig,
+  readConfig,
+} from "./config.ts";
+import { audienceWarning, printFailure } from "./output.ts";
 import { cliBuildId, cliVersion } from "./version.ts";
 
-export async function start(
-  warnAudience: (write: (line: string) => void) => void,
-): Promise<number> {
+export async function start(): Promise<number> {
   const logging = stderrLogging();
   try {
-    warnAudience(logging.enqueue);
+    if (readConfig(audienceConfig)) logging.enqueue(audienceWarning);
     // Bun's opt-in orphan watchdog can steal a custody wait status. Refuse even before locking.
-    if (process.env["BUN_FEATURE_FLAG_NO_ORPHANS"] !== undefined)
+    if (readConfig(noOrphansConfig))
       throw new Error(
         "BUN_FEATURE_FLAG_NO_ORPHANS is defined: process custody must be the only reaper of its children; remove it from the environment and start again",
       );
-    return await runSupervisor(
-      (home, listenerStats) =>
-        Effect.gen(function* () {
-          const env = supervisorEnv(process.env);
-          const custody = workspaceCustodies(nativeCustody(home), env.snapshot);
-          const supervisor = yield* makeSupervisor({
-            env,
-            logging: logging.inspect,
-            jobs: installJobs(() => env.snapshot()["PATH"]),
-            listener: listenerStats,
-            host: standaloneLakeHost({ home, childEnv: env.snapshot }),
-            transport: nodeHttpTransport,
-            custody,
-            canonical: (path) => canonical(path, process.cwd()),
-            facts: {
-              addonPath: addonPath(),
-              pid: process.pid,
-              runtimeVersion: Bun.version,
-              botlakeVersion: cliVersion,
-              supervisorBuildId: cliBuildId,
-            },
-            randomId: () => randomBytes(16).toString("hex"),
-            memory: () => {
-              const { rss, heapTotal, heapUsed, external, arrayBuffers } = process.memoryUsage();
-              return { rss, heapTotal, heapUsed, external, arrayBuffers };
-            },
-          });
-          return { supervisor, logLive: custody.logLive };
-        }),
-      nativeLease,
-      listenUnix,
-      logging,
+    const home = readConfig(homeConfig);
+    readConfig(errorFormatConfig);
+    const adapters = Layer.mergeAll(
+      nativeCustodyLayer(home),
+      nativeJobsLayer,
+      nativeLeaseLayer,
+      nodeHttpTransportLayer,
+      supervisorEnvLayer(process.env),
+      supervisorFactsLayer(cliVersion, cliBuildId),
+      supervisorIdsLayer,
+      supervisorMemoryLayer,
+      canonicalPathsLayer,
+      logging.inspectionLayer,
+    );
+    const application = supervisorLayer.pipe(
+      Layer.provide(
+        Layer.mergeAll(workspaceCustodiesLayer, installJobsLayer, standaloneLakeHostLayer(home)),
+      ),
+      Layer.provide(adapters),
+    );
+    return await Effect.runPromise(
+      runSupervisor(home, application, logging).pipe(
+        Effect.provide(Layer.merge(nativeLeaseLayer, unixListenerLayer)),
+      ),
     );
   } catch (error) {
     // Pre-ready failures use the CLI format, but share the supervisor's ordered, bounded sink.
@@ -124,22 +126,12 @@ class SupervisorAlreadyRunning extends Error {
   readonly _tag = "SupervisorAlreadyRunning";
 }
 
-type MakeSupervisor = (
-  home: string,
-  listenerStats: () => ListenerStats,
-) => Effect.Effect<
-  { readonly supervisor: Supervisor; readonly logLive: Effect.Effect<void> },
-  Error,
-  Scope.Scope
->;
-
 /** Before ready, unwind a failed bind; after ready, only an orderly stop closes the resource scope. */
 export function runSupervisor(
-  make: MakeSupervisor,
-  lease: LeasePort = nativeLease,
-  listen: Listen = listenUnix,
+  home: string,
+  application: Layer.Layer<Supervisor, never, typeof ListenerInspection.Identifier>,
   logging = stderrLogging(),
-): Promise<number> {
+) {
   let phase: "binding" | "serving" | "abandoning" = "binding";
   let watchingLock = true;
   let interruptOrderly: (() => void) | undefined;
@@ -147,11 +139,7 @@ export function runSupervisor(
     phase = "abandoning";
     interruptOrderly?.();
   };
-  const fail = (
-    cause: Cause.Cause<unknown>,
-    supervisor: Supervisor,
-    logLive: Effect.Effect<void>,
-  ) =>
+  const fail = (cause: Cause.Cause<unknown>, supervisor: Supervisor["Service"]) =>
     Effect.suspend(() => {
       if (phase === "abandoning") return Effect.never;
       const deadline = performance.now() + exitBudgetMs;
@@ -162,7 +150,7 @@ export function runSupervisor(
         supervisor.refuseStarts();
       }).pipe(
         Effect.catchCause((error) => Effect.logError("could not refuse lake starts", error)),
-        Effect.andThen(abandon(cause, logLive, logging, deadline)),
+        Effect.andThen(abandon(cause, supervisor.logLive, logging, deadline)),
         logging.exitLogs,
         Effect.onError(() => exitImmediately),
       );
@@ -175,9 +163,10 @@ export function runSupervisor(
       cleanup();
       return Effect.void;
     });
-  const prepare = (signalScope: Scope.Scope) =>
+  const prepare = (signalScope: Scope.Scope, resources: Scope.Scope) =>
     Effect.gen(function* () {
-      const home = yield* io(botlakeHome);
+      const lease = yield* Lease;
+      const listen = yield* Listener;
       yield* io(() => mkdirSync(home, { recursive: true, mode: 0o700 }));
       const lockPath = join(home, "botlake.lock");
       const lock = yield* lease.tryAcquire(lockPath);
@@ -196,8 +185,14 @@ export function runSupervisor(
         checkLock();
         rmSync(socket, { force: true });
       });
-      let listener: Listener;
-      const { supervisor, logLive } = yield* make(home, () => listener.inspect());
+      let listener: BoundListener;
+      const context = yield* Layer.buildWithScope(
+        application.pipe(
+          Layer.provide(Layer.succeed(ListenerInspection, () => listener.inspect())),
+        ),
+        resources,
+      );
+      const supervisor = Context.get(context, Supervisor);
       const listenerFailed = Deferred.makeUnsafe<Cause.Cause<unknown>>();
       listener = yield* Effect.acquireRelease(
         Effect.tryPromise({
@@ -228,7 +223,7 @@ export function runSupervisor(
             ),
             // A lost lock makes it unsafe to close/unlink even before ready. Do not return
             // with a bound listener holding the process open.
-            Effect.catchCause((cause) => fail(cause, supervisor, logLive)),
+            Effect.catchCause((cause) => fail(cause, supervisor)),
           ),
       );
 
@@ -236,14 +231,15 @@ export function runSupervisor(
       const signalled = yield* Scope.provide(signalScope)(
         terminationSignals(supervisor, logging, seizeExit),
       );
-      return { home, supervisor, logLive, listenerFailed, signalled, checkLock };
+      return { supervisor, listenerFailed, signalled, checkLock };
     });
 
   const program = Effect.gen(function* () {
     const signalScope = yield* Effect.scope;
     const resources = yield* Scope.make();
-    const { home, supervisor, logLive, listenerFailed, signalled, checkLock } = yield* prepare(
+    const { supervisor, listenerFailed, signalled, checkLock } = yield* prepare(
       signalScope,
+      resources,
     ).pipe(
       Scope.provide(resources),
       Effect.onError((cause) => Scope.close(resources, Exit.failCause(cause))),
@@ -305,24 +301,20 @@ export function runSupervisor(
       interruptOrderly = () => {
         draining.interruptUnsafe();
       };
-      yield* Deferred.await(finished).pipe(
-        Effect.catchCause((cause) => fail(cause, supervisor, logLive)),
-      );
+      yield* Deferred.await(finished).pipe(Effect.catchCause((cause) => fail(cause, supervisor)));
       return 0;
-    }).pipe(Effect.catchCause((cause) => fail(cause, supervisor, logLive)));
+    }).pipe(Effect.catchCause((cause) => fail(cause, supervisor)));
   });
-  return Effect.runPromise(
-    program.pipe(
-      Effect.tap((code) =>
-        Effect.promise(() =>
-          flushAtExit(logging.flush, exitBudgetMs, () =>
-            process.exit(phase === "abandoning" ? 1 : code),
-          ),
+  return program.pipe(
+    Effect.tap((code) =>
+      Effect.promise(() =>
+        flushAtExit(logging.flush, exitBudgetMs, () =>
+          process.exit(phase === "abandoning" ? 1 : code),
         ),
       ),
-      Effect.scoped,
-      Effect.provide(logging.layer),
     ),
+    Effect.scoped,
+    Effect.provide(logging.layer),
   );
 }
 
@@ -342,7 +334,7 @@ function instanceLockCheck(path: string, fd: number): () => void {
 }
 
 const terminationSignals = Effect.fnUntraced(function* (
-  supervisor: Supervisor,
+  supervisor: Supervisor["Service"],
   logging: ReturnType<typeof stderrLogging>,
   seizeExit: () => void,
 ) {

@@ -14,9 +14,10 @@ import { type Ending, runEvaluator } from "../application/evaluation.ts";
 import { runtimeScriptCandidates, runtimeScriptUnavailable } from "../domain/lake/workspace.ts";
 import { encodeValue } from "../domain/wire/frames.ts";
 import { Jobs, type JobExit, type JobSpec } from "../ports/jobs.ts";
-import { resolveLake, socketPath } from "./client.ts";
+import { resolveLake } from "./client.ts";
+import { callerEnv, errorFormatConfig, readConfig, workspaceConfig } from "./config.ts";
 import { jsonFailure, printJsonResult, readReply, replyFailure } from "./output.ts";
-import { callerCwd } from "./workspace.ts";
+import { callerCwd, socketPath } from "./workspace.ts";
 
 export interface EvalInput {
   readonly code: string;
@@ -28,6 +29,7 @@ export interface EvalInput {
 /** Failures print as raw JSON, as in Go. */
 export async function evaluate(input: EvalInput): Promise<void> {
   try {
+    readConfig(errorFormatConfig);
     await run(input);
   } catch (error) {
     throw jsonFailure(error);
@@ -41,7 +43,7 @@ async function run({ code, ...flags }: EvalInput): Promise<void> {
     flags.cwd === undefined || flags.cwd === "" ? callerCwd() : canonical(flags.cwd, callerCwd());
   const selected =
     flags.workspace === undefined || flags.workspace === ""
-      ? native.defaultWorkspace(cwd, process.env["BL_WORKSPACE"] ?? "")
+      ? native.defaultWorkspace(cwd, readConfig(workspaceConfig))
       : flags.workspace;
   const { source, filename } = await readSource(code, cwd);
 
@@ -64,11 +66,7 @@ async function run({ code, ...flags }: EvalInput): Promise<void> {
     const resultFd = openSync(resultPath, "wx+", 0o600);
     rmSync(resultPath);
     try {
-      const env = Object.fromEntries(
-        Object.entries(process.env).filter(
-          (entry): entry is [string, string] => entry[1] !== undefined,
-        ),
-      );
+      const env = callerEnv();
       // Go's os/exec keeps PWD accurate when it sets the directory of an inherited environment.
       env["PWD"] = cwd;
       const input = encodeValue({

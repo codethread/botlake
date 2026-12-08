@@ -1,3 +1,4 @@
+import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
@@ -11,7 +12,7 @@ import type { LakeStreamLost } from "./lake-stream-lost.ts";
  * closing the scope ends the exchange before headers or mid-stream, and is the only way it ends
  * early. There is no keep-alive, timeout, redirect or retry.
  */
-export interface LakeTransport {
+export interface LakeTransportPort {
   readonly post: (
     socket: string,
     body: Uint8Array,
@@ -33,3 +34,5 @@ export class LakeRequestFailed extends Data.TaggedError("LakeRequestFailed")<{
   readonly status?: number;
   readonly cause?: unknown;
 }> {}
+
+export const LakeTransport = Context.Service<LakeTransportPort>("botlake/LakeTransport");

@@ -2,15 +2,20 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
-import type { Custody, CustodyPort } from "../ports/custody.ts";
+import { Custody, type CustodyHandle, type CustodyPort } from "../ports/custody.ts";
 import { IoError } from "./io.ts";
 import { type Native, type NativeCustody, loadNative } from "./native.ts";
+
+export function nativeCustodyLayer(home: string) {
+  return Layer.succeed(Custody, nativeCustody(home));
+}
 
 const call = <A>(run: () => Promise<A>) =>
   Effect.tryPromise({ try: run, catch: (cause) => new IoError(cause) });
 
-function custody(native: NativeCustody): Custody {
+function custody(native: NativeCustody): CustodyHandle {
   return {
     // The addon copies both arguments as it is called and runs the operation to completion on its
     // own threads. Effect's interruption detaches this promise; it has no way to reach the operation.

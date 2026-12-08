@@ -1,7 +1,8 @@
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 
-import type { JobSpec, JobsPort, ObserveUncertainExit } from "../ports/jobs.ts";
+import { Jobs, type JobSpec, type JobsPort, type ObserveUncertainExit } from "../ports/jobs.ts";
 import { UncertainJobExit } from "../ports/uncertain-job-exit.ts";
 import { asError } from "./io.ts";
 import { type Native, loadNative } from "./native.ts";
@@ -73,3 +74,5 @@ export function nativeJobs(
       ),
   };
 }
+
+export const nativeJobsLayer = Layer.succeed(Jobs, nativeJobs());

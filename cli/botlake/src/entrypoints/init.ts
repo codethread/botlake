@@ -6,6 +6,7 @@ import * as Result from "effect/Result";
 import { canonical, fileFailure, hasCode, lookPath } from "../adapters/go-path.ts";
 import { concat, encodeLine, encodeValue } from "../domain/wire/frames.ts";
 import { decodeString, isNull, isString, scan, slice } from "../domain/wire/raw-json.ts";
+import { callerEnv } from "./config.ts";
 import { indentJSON } from "./output.ts";
 import { callerCwd, selectWorkspace } from "./workspace.ts";
 
@@ -194,11 +195,12 @@ async function updateIgnore(path: string): Promise<void> {
 }
 
 function startInstaller(cwd: string) {
-  const executable = lookPath("bun", process.env["PATH"]);
+  const env = callerEnv();
+  const executable = lookPath("bun", env["PATH"]);
   try {
     return Bun.spawn([executable, "install", "--frozen-lockfile"], {
       cwd,
-      env: { ...process.env, PWD: cwd },
+      env: { ...env, PWD: cwd },
       stdin: "ignore",
       stdout: process.stderr.fd,
       stderr: "inherit",

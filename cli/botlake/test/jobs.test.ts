@@ -6,10 +6,10 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 
 import { nativeJobs } from "../src/adapters/jobs.ts";
-import type { JobSpec } from "../src/ports/jobs.ts";
+import { Jobs, type JobSpec } from "../src/ports/jobs.ts";
 import { UncertainJobExit } from "../src/ports/uncertain-job-exit.ts";
 import { TestFailure } from "./fakes/failure.ts";
-import { fakeJobs } from "./fakes/jobs.ts";
+import { fakeJobs, type FakeJobs } from "./fakes/jobs.ts";
 
 const spec: JobSpec = {
   argv: ["sh", "-c", "cat"],
@@ -33,10 +33,12 @@ afterEach(() => {
 });
 
 const settle = () => Bun.sleep(5);
+const service = (fake: FakeJobs) => Effect.runSync(Effect.provide(Jobs, fake.layer));
 
 test("a job that exits reports its status and is not cancelled afterwards", async () => {
   const jobs = fakeJobs();
-  const run = Effect.runPromise(jobs.run(spec));
+  const port = service(jobs);
+  const run = Effect.runPromise(port.run(spec));
   const job = jobs.jobs[0];
   expect(job?.spec).toEqual(spec);
   expect(job?.running).toBe(true);
@@ -47,7 +49,8 @@ test("a job that exits reports its status and is not cancelled afterwards", asyn
 
 test("interruption kills the job and completes only once its leader is reaped", async () => {
   const jobs = fakeJobs({ holdCancel: true });
-  const fiber = Effect.runFork(jobs.run(spec));
+  const port = service(jobs);
+  const fiber = Effect.runFork(port.run(spec));
   const job = jobs.jobs[0];
   expect(job?.running).toBe(true);
 
@@ -69,9 +72,10 @@ test("interruption kills the job and completes only once its leader is reaped", 
 
 test("a failure to stop an interrupted job joins the interruption instead of vanishing", async () => {
   const jobs = fakeJobs({ holdCancel: true });
+  const port = service(jobs);
   const observed: UncertainJobExit[] = [];
   const fiber = Effect.runFork(
-    jobs.run(spec, (error) => {
+    port.run(spec, (error) => {
       observed.push(error);
     }),
   );
@@ -91,10 +95,11 @@ test("a failure to stop an interrupted job joins the interruption instead of van
 
 test("an unconfirmed exit is typed and observed once", async () => {
   const jobs = fakeJobs();
+  const port = service(jobs);
   const observed: UncertainJobExit[] = [];
   const run = Effect.runPromise(
     Effect.flip(
-      jobs.run(spec, (error) => {
+      port.run(spec, (error) => {
         observed.push(error);
       }),
     ),
@@ -107,9 +112,10 @@ test("an unconfirmed exit is typed and observed once", async () => {
 
 test("the adapter preserves spawn and validation errors", async () => {
   const jobs = fakeJobs();
+  const port = service(jobs);
   const run = Effect.runPromise(
     Effect.flip(
-      jobs.run(spec, () => {
+      port.run(spec, () => {
         throw new TestFailure("unexpected observer call");
       }),
     ),
@@ -132,7 +138,8 @@ test("the adapter preserves spawn and validation errors", async () => {
 
 test("interruption before the job starts never starts it", async () => {
   const jobs = fakeJobs();
-  const fiber = Effect.runFork(Effect.yieldNow.pipe(Effect.andThen(jobs.run(spec))));
+  const port = service(jobs);
+  const fiber = Effect.runFork(Effect.yieldNow.pipe(Effect.andThen(port.run(spec))));
   await Effect.runPromise(Fiber.interrupt(fiber));
   expect(jobs.jobs).toHaveLength(0);
 });

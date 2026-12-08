@@ -1,15 +1,18 @@
+import * as Context from "effect/Context";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 
-import type { LakeBytes, LakeRequestFailed, LakeTransport } from "../ports/lake-transport.ts";
+import type { LakeBytes, LakeRequestFailed, LakeTransportPort } from "../ports/lake-transport.ts";
 
 /**
  * Open exchanges the supervisor holds across all lakes. Each holds a caller's connection and a
  * lake connection, and quiet streams stay open for days; this cap keeps descriptors bounded and
  * makes the refusal visible instead of leaving a caller waiting.
  */
-export const defaultUpstreamLimit = 1024;
+export const UpstreamLimit = Context.Reference<number>("botlake/UpstreamLimit", {
+  defaultValue: () => 1024,
+});
 
 /** The supervisor already holds its limit of open lake exchanges; the invocation was not sent. */
 export class UpstreamSaturated extends Data.TaggedError("UpstreamSaturated")<{
@@ -42,10 +45,7 @@ export interface CountedTransport {
  * Counts exchanges from before the request until the caller's scope closes, and refuses one
  * beyond `limit` before anything reaches the transport.
  */
-export function countedTransport(
-  transport: LakeTransport,
-  limit = defaultUpstreamLimit,
-): CountedTransport {
+export function countedTransport(transport: LakeTransportPort, limit: number): CountedTransport {
   const exchanges = new Set<{ read?: () => number }>();
   let refused = 0;
   const slot = Effect.acquireRelease(

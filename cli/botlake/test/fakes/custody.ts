@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 
+import * as Layer from "effect/Layer";
+
 import { nativeCustody } from "../../src/adapters/custody.ts";
 import type { NativeCustody } from "../../src/adapters/native.ts";
-import type { ActiveProcess, CustodyPort, LiveHandle } from "../../src/ports/custody.ts";
+import { Custody, type ActiveProcess, type LiveHandle } from "../../src/ports/custody.ts";
 
 /** One call the fake received. The test plays custody through it, under its own clock. */
 export interface FakeCustodyRequest {
@@ -28,11 +30,13 @@ export interface FakeCustodyWorkspace {
   releaseShutdown(): void;
 }
 
-export interface FakeCustody extends CustodyPort {
+export interface FakeCustody {
   /** One per `open`, in order: like the addon, every open starts a fresh ledger. */
   readonly workspaces: readonly (FakeCustodyWorkspace & { readonly root: string })[];
   /** The most recently opened custody for a canonical workspace path. */
   workspace(path: string): FakeCustodyWorkspace;
+  /** Provides this fake as `Custody`. */
+  readonly layer: Layer.Layer<Custody>;
 }
 
 /**
@@ -123,7 +127,7 @@ export function fakeCustody(
     },
   }));
   return {
-    ...port,
+    layer: Layer.succeed(Custody, port),
     workspaces,
     workspace(path) {
       const root = join(home, "processes", createHash("sha256").update(path).digest("hex"));

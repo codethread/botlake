@@ -3,11 +3,11 @@ import * as Result from "effect/Result";
 import type { Json } from "effect/Schema";
 
 import { hostRestartMembers } from "../domain/lake/registry.ts";
-import type { Members } from "./members.ts";
+import type { MemberOperations } from "./members.ts";
 
 /** Drain the whole snapshot before restoring any lake, under one lifecycle lock. */
 export function restartHost(
-  members: Pick<Members, "registry" | "locked" | "request">,
+  members: Pick<MemberOperations, "registry" | "locked" | "request">,
   requestId: string,
 ): Effect.Effect<Result.Result<Json, string>> {
   return members.locked(

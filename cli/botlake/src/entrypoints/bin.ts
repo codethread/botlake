@@ -5,6 +5,7 @@ import { getSystemErrorMessage } from "node:util";
 import { lookPath } from "../adapters/go-path.ts";
 import { encodeLine } from "../domain/wire/frames.ts";
 import { call } from "./client.ts";
+import { callerEnv, errorFormatConfig, readConfig } from "./config.ts";
 import { jsonFailure, printFailure, readReply, replyFailure } from "./output.ts";
 import { selectWorkspace } from "./workspace.ts";
 
@@ -28,6 +29,7 @@ export async function bin(
   workspace: string | undefined,
 ): Promise<void> {
   try {
+    readConfig(errorFormatConfig);
     await perform(action, args, workspace);
   } catch (error) {
     throw jsonFailure(error);
@@ -47,8 +49,10 @@ async function perform(action: Action, args: readonly string[], explicit = ""): 
   }
 
   const plan = readPlan(reply.result, name);
-  const env = environment(plan.exec.env);
-  if (action === "build") return build(plan, env);
+  // The plan's overlay reaches the child only; bare names are looked up in the caller's PATH.
+  const ambient = callerEnv();
+  const env = { ...ambient, ...plan.exec.env };
+  if (action === "build") return build(plan, env, ambient["PATH"]);
 
   if (plan.runnable === false) {
     if (plan.build !== undefined)
@@ -56,7 +60,7 @@ async function perform(action: Action, args: readonly string[], explicit = ""): 
     throw new Error(`bin ${plan.bin} is not executable: ${plan.exec.path}`);
   }
   const path =
-    plan.exec.path === "" ? lookPath(plan.exec.command, process.env["PATH"]) : plan.exec.path;
+    plan.exec.path === "" ? lookPath(plan.exec.command, ambient["PATH"]) : plan.exec.path;
   // Replacing this client keeps the caller's PID, cwd, descriptors, terminal, signals and exit
   // status. The supervisor never owns an interactive bin.
   if (process.execve === undefined)
@@ -75,7 +79,11 @@ async function perform(action: Action, args: readonly string[], explicit = ""): 
   }
 }
 
-async function build(plan: Plan, env: Record<string, string>): Promise<void> {
+async function build(
+  plan: Plan,
+  env: Record<string, string>,
+  searchPath: string | undefined,
+): Promise<void> {
   if (plan.build === undefined) throw new Error(`bin ${plan.bin} has no build recipe`);
   const [command = "", ...args] = plan.build.argv;
   const { cwd } = plan.build;
@@ -83,7 +91,7 @@ async function build(plan: Plan, env: Record<string, string>): Promise<void> {
   let file = command;
   try {
     // Go searches the caller's PATH for a bare name; any other path is used as given, from cwd.
-    if (!command.includes("/")) file = lookPath(command, process.env["PATH"]);
+    if (!command.includes("/")) file = lookPath(command, searchPath);
   } catch (error) {
     throw failed(error instanceof Error ? error.message : String(error));
   }
@@ -180,15 +188,6 @@ function strings(value: unknown): string[] {
   if (!Array.isArray(value) || !value.every((item) => typeof item === "string"))
     throw new Error("json: bin plan build.argv must be an array of strings");
   return value;
-}
-
-/** The caller's environment with the plan's overlay. */
-function environment(overlay: Readonly<Record<string, string>>): Record<string, string> {
-  const values = new Map<string, string>();
-  for (const [key, value] of Object.entries(process.env))
-    if (value !== undefined) values.set(key, value);
-  for (const [key, value] of Object.entries(overlay)) values.set(key, value);
-  return Object.fromEntries(values);
 }
 
 /** A failed system call as Go's `syscall.Errno` prints it. */

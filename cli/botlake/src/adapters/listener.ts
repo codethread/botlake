@@ -1,9 +1,12 @@
 import { once } from "node:events";
 import { createServer, type Socket } from "node:net";
 
+import * as Layer from "effect/Layer";
+
 import { lineFramer, requestLineLimit, type LineFramer } from "../domain/wire/framer.ts";
 import {
   ClientDisconnected,
+  Listener,
   requestHandlers,
   type HandleRequest,
   type Listen,
@@ -156,3 +159,5 @@ export async function listenUnix(
     },
   };
 }
+
+export const unixListenerLayer = Layer.succeed(Listener, listenUnix);

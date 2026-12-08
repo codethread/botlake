@@ -1,137 +1,133 @@
-import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
-import * as Result from "effect/Result";
+import { Effect, Fiber, Layer, Result } from "effect";
 
 import { encodeActivate, encodeDrain } from "../domain/wire/lake.ts";
-import type { Env, HostedMember, LakeHostPort, MemberExit } from "../ports/lake-host.ts";
-import type { LeasePort } from "../ports/lease.ts";
+import { LakeHost, type Env, type HostedMember, type MemberExit } from "../ports/lake-host.ts";
+import { Lease } from "../ports/lease.ts";
+import { SupervisorEnv } from "../ports/supervisor-env.ts";
+import { SupervisorIds } from "../ports/supervisor-runtime.ts";
 import { IoError, io } from "./io.ts";
 import { lakeReplies, makeReplyQueue } from "./lake-replies.ts";
 import { createRun } from "./lake-run.ts";
-import { nativeLease, probeLease } from "./lease.ts";
+import { probeLease } from "./lease.ts";
 
-interface Options {
-  readonly home: string;
-  readonly childEnv: () => Readonly<Record<string, string>>;
-  /** Separate from the machine's deadline for receiving the stop reply. */
-  readonly exitGraceMs?: number;
-  readonly lease?: LeasePort;
-}
-
-export function standaloneLakeHost({
-  home,
-  childEnv,
-  exitGraceMs = 2_000,
-  lease = nativeLease,
-}: Options): LakeHostPort {
+/** Exit grace is separate from the machine's deadline for receiving the stop reply. */
+export function standaloneLakeHostLayer(home: string, exitGraceMs = 2_000) {
   if (!Number.isSafeInteger(exitGraceMs) || exitGraceMs < 0)
     throw new Error("invalid lake exit grace");
-  const start = Effect.fnUntraced(function* (workspace: string, env: Env) {
-    const queue = yield* makeReplyQueue;
-    const run = yield* io(() => createRun(home, workspace));
-    const { child, process } = yield* run.spawn(lease, env, childEnv);
-    const { generation, socket } = run;
-    const { wait, forceAndReap, kill } = process;
-    let draining = false;
-    const channel = yield* io(() => {
-      const fd = child.stdio[3];
-      if (typeof fd !== "number")
-        throw new TypeError("runner reply descriptor missing after spawn");
-      return lakeReplies(fd, queue);
-    }).pipe(
-      Effect.onError(() => forceAndReap.pipe(Effect.andThen(Effect.sync(() => run.finish(true))))),
-    );
+  const host = Effect.gen(function* () {
+    const lease = yield* Lease;
+    const env = yield* SupervisorEnv;
+    const nextId = yield* SupervisorIds;
+    const start = Effect.fnUntraced(function* (workspace: string, launchEnv: Env) {
+      const queue = yield* makeReplyQueue;
+      const run = yield* io(() => createRun(home, workspace, nextId));
+      const { child, process } = yield* run.spawn(lease, launchEnv, env.snapshot);
+      const { generation, socket } = run;
+      const { wait, forceAndReap, kill } = process;
+      let draining = false;
+      const channel = yield* io(() => {
+        const fd = child.stdio[3];
+        if (typeof fd !== "number")
+          throw new TypeError("runner reply descriptor missing after spawn");
+        return lakeReplies(fd, queue);
+      }).pipe(
+        Effect.onError(() =>
+          forceAndReap.pipe(Effect.andThen(Effect.sync(() => run.finish(true)))),
+        ),
+      );
 
-    // Observe exit eagerly, including when no lifecycle request is in progress. The
-    // terminal clock races *observation*, not a cached PID or publication of a replacement.
-    const startedAt = performance.now();
-    const observe = Effect.gen(function* () {
-      yield* Effect.raceFirst(
-        wait,
-        channel.terminal.pipe(
-          Effect.andThen(Effect.sleep(exitGraceMs)),
-          Effect.andThen(forceAndReap),
+      // Observe exit eagerly, including when no lifecycle request is in progress. The
+      // terminal clock races *observation*, not a cached PID or publication of a replacement.
+      const startedAt = performance.now();
+      const observe = Effect.gen(function* () {
+        yield* Effect.raceFirst(
+          wait,
+          channel.terminal.pipe(
+            Effect.andThen(Effect.sleep(exitGraceMs)),
+            Effect.andThen(forceAndReap),
+          ),
+        );
+        const { forced } = process;
+        const phase = channel.phase;
+        const unexpected =
+          !draining ||
+          forced ||
+          child.exitCode !== 0 ||
+          phase === "failed" ||
+          phase === "reply-error";
+        const ownership = yield* probeLease(lease, run.lock);
+        const artifacts = yield* Effect.result(io(() => run.finish(unexpected)));
+        const exit: MemberExit = {
+          code: child.exitCode,
+          signal: child.signalCode === null ? null : String(child.signalCode),
+          phase,
+          forced,
+          ...ownership,
+          logPath: Result.isSuccess(artifacts) ? artifacts.success : null,
+          ...(Result.isFailure(artifacts) ? { artifactError: artifacts.failure.message } : {}),
+        };
+        yield* (
+          unexpected || exit.lease !== "available" || exit.artifactError !== undefined
+            ? Effect.logError
+            : Effect.logInfo
+        )("lake member exited").pipe(
+          Effect.annotateLogs({ ...exit, uptimeMs: performance.now() - startedAt }),
+        );
+        return exit;
+      }).pipe(
+        Effect.tapCause((cause) => Effect.logError("lake exit cleanup failed", cause)),
+        Effect.annotateLogs({ member: workspace, generation }),
+      );
+      // The member scope, not the starting request, owns the observer. Its sole
+      // finalizer kills and joins even in a scope with parallel finalizers.
+      const monitor = yield* Effect.acquireRelease(Effect.forkDetach(observe), (fiber) =>
+        forceAndReap.pipe(
+          Effect.andThen(Fiber.join(fiber)),
+          Effect.orDie,
+          Effect.ensuring(
+            Effect.sync(() => {
+              channel.close();
+            }),
+          ),
         ),
       );
-      const { forced } = process;
-      const phase = channel.phase;
-      const unexpected =
-        !draining ||
-        forced ||
-        child.exitCode !== 0 ||
-        phase === "failed" ||
-        phase === "reply-error";
-      const ownership = yield* probeLease(lease, run.lock);
-      const artifacts = yield* Effect.result(io(() => run.finish(unexpected)));
-      const exit: MemberExit = {
-        code: child.exitCode,
-        signal: child.signalCode === null ? null : String(child.signalCode),
-        phase,
-        forced,
-        ...ownership,
-        logPath: Result.isSuccess(artifacts) ? artifacts.success : null,
-        ...(Result.isFailure(artifacts) ? { artifactError: artifacts.failure.message } : {}),
-      };
-      yield* (
-        unexpected || exit.lease !== "available" || exit.artifactError !== undefined
-          ? Effect.logError
-          : Effect.logInfo
-      )("lake member exited").pipe(
-        Effect.annotateLogs({ ...exit, uptimeMs: performance.now() - startedAt }),
-      );
-      return exit;
-    }).pipe(
-      Effect.tapCause((cause) => Effect.logError("lake exit cleanup failed", cause)),
-      Effect.annotateLogs({ member: workspace, generation }),
-    );
-    // The member scope, not the starting request, owns the observer. Its sole
-    // finalizer kills and joins even in a scope with parallel finalizers.
-    const monitor = yield* Effect.acquireRelease(Effect.forkDetach(observe), (fiber) =>
-      forceAndReap.pipe(
-        Effect.andThen(Fiber.join(fiber)),
-        Effect.orDie,
-        Effect.ensuring(
-          Effect.sync(() => {
-            channel.close();
+      let inputEnded = false;
+      const write = (line: Uint8Array, end: boolean) =>
+        Effect.tryPromise({
+          try: async () => {
+            if (child.exitCode !== null || child.signalCode !== null || inputEnded)
+              throw new Error("member control input closed");
+            if (end) inputEnded = true;
+            if ((await child.stdin.write(line)) !== line.byteLength)
+              throw new Error("short write to member control input");
+            if (end) await child.stdin.end();
+            else await child.stdin.flush();
+          },
+          catch: (cause) => new IoError(cause),
+        });
+      return {
+        generation,
+        socket,
+        pid: child.pid,
+        exited: Fiber.join(monitor),
+        reaped: () =>
+          child.exitCode === null && child.signalCode === null
+            ? undefined
+            : {
+                code: child.exitCode,
+                signal: child.signalCode === null ? null : String(child.signalCode),
+              },
+        nextReply: channel.next,
+        kill,
+        activate: write(encodeActivate(generation), false),
+        drain: (reason, finishMs) =>
+          Effect.suspend(() => {
+            draining = true;
+            return write(encodeDrain(generation, reason, finishMs), true);
           }),
-        ),
-      ),
-    );
-    let inputEnded = false;
-    const write = (line: Uint8Array, end: boolean) =>
-      Effect.tryPromise({
-        try: async () => {
-          if (child.exitCode !== null || child.signalCode !== null || inputEnded)
-            throw new Error("member control input closed");
-          if (end) inputEnded = true;
-          if ((await child.stdin.write(line)) !== line.byteLength)
-            throw new Error("short write to member control input");
-          if (end) await child.stdin.end();
-          else await child.stdin.flush();
-        },
-        catch: (cause) => new IoError(cause),
-      });
-    return {
-      generation,
-      socket,
-      pid: child.pid,
-      exited: Fiber.join(monitor),
-      reaped: () =>
-        child.exitCode === null && child.signalCode === null
-          ? undefined
-          : {
-              code: child.exitCode,
-              signal: child.signalCode === null ? null : String(child.signalCode),
-            },
-      nextReply: channel.next,
-      kill,
-      activate: write(encodeActivate(generation), false),
-      drain: (reason, finishMs) =>
-        Effect.suspend(() => {
-          draining = true;
-          return write(encodeDrain(generation, reason, finishMs), true);
-        }),
-    } satisfies HostedMember;
-  }, Effect.uninterruptible);
-  return { start };
+      } satisfies HostedMember;
+    }, Effect.uninterruptible);
+    return { start };
+  });
+  return Layer.effect(LakeHost, host);
 }

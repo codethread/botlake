@@ -17,12 +17,12 @@ import { buildInvocation, readInvokePayload } from "../domain/wire/invocation.ts
 import { LakeStreamLost } from "../ports/lake-stream-lost.ts";
 import type { Reply } from "../ports/listener.ts";
 import { withLogContext } from "./logging.ts";
-import type { Members } from "./members.ts";
+import type { MemberOperations } from "./members.ts";
 import { aborted, type Writer } from "./reply.ts";
 import { type CountedTransport, UpstreamSaturated } from "./upstream-limit.ts";
 
 export interface InvokeDeps {
-  readonly members: Members;
+  readonly members: MemberOperations;
   readonly transport: CountedTransport;
   readonly resolve: (target: string, cwd: string) => Result.Result<Member, string>;
 }

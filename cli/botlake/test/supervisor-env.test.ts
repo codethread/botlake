@@ -11,10 +11,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import * as Effect from "effect/Effect";
+import { Effect, Layer } from "effect";
 
-import { standaloneLakeHost } from "../src/adapters/standalone-lake-host.ts";
-import { supervisorEnv } from "../src/adapters/supervisor-env.ts";
+import { standaloneLakeHostLayer } from "../src/adapters/standalone-lake-host.ts";
+import { supervisorEnvLayer } from "../src/adapters/supervisor-env.ts";
+import { supervisorIdsLayer } from "../src/adapters/supervisor-runtime.ts";
+import { Lease } from "../src/ports/lease.ts";
 import { makeHarness, run } from "./supervisor-harness.ts";
 
 // Exercise both sides of the port. The fake runner records its actual inherited environment,
@@ -42,24 +44,23 @@ test("env add and remove change subsequent runner spawns but not the caller's la
       }
     `,
     );
-    const env = supervisorEnv({ PATH: process.env["PATH"], PROBE_VAR: "initial" });
-    const host = standaloneLakeHost({
-      home,
-      childEnv: env.snapshot,
-      lease: {
-        tryAcquire: (path) =>
-          Effect.acquireRelease(
-            Effect.sync(() => openSync(path, "a+", 0o600)),
-            (fd) =>
-              Effect.sync(() => {
-                closeSync(fd);
-              }),
-          ),
-      },
+    const env = supervisorEnvLayer({ PATH: process.env["PATH"], PROBE_VAR: "initial" });
+    const lease = Layer.succeed(Lease, {
+      tryAcquire: (path) =>
+        Effect.acquireRelease(
+          Effect.sync(() => openSync(path, "a+", 0o600)),
+          (fd) =>
+            Effect.sync(() => {
+              closeSync(fd);
+            }),
+        ),
     });
+    const host = standaloneLakeHostLayer(home).pipe(
+      Layer.provide(Layer.mergeAll(lease, env, supervisorIdsLayer)),
+    );
     await run(() =>
       Effect.gen(function* () {
-        const h = yield* makeHarness({ env, host });
+        const h = yield* makeHarness(Layer.merge(env, host));
         const start = () =>
           h.call({ operation: "lake-start", workspace, payload: { env: { PROBE_VAR: "caller" } } })
             .finished;

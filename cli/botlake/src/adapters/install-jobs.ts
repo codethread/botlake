@@ -1,18 +1,22 @@
-import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
-import * as Option from "effect/Option";
-import * as Result from "effect/Result";
+import { Effect, Exit, Fiber, Layer, Option, Result } from "effect";
 
-import type { CapturedJobsPort, JobsPort } from "../ports/jobs.ts";
+import { CapturedJobs, Jobs, type CapturedJobsPort, type JobsPort } from "../ports/jobs.ts";
+import { SupervisorEnv } from "../ports/supervisor-env.ts";
 import { lookPath } from "./go-path.ts";
 import { openInstallOutput } from "./install-output.ts";
 import { IoError, io } from "./io.ts";
-import { nativeJobs } from "./jobs.ts";
 
 /** Go looks up Bun in the supervisor's PATH, but passes only the caller's environment to it. */
-export function installJobs(path: () => string | undefined): CapturedJobsPort {
-  const jobs = nativeJobs();
+export const installJobsLayer = Layer.effect(
+  CapturedJobs,
+  Effect.gen(function* () {
+    const env = yield* SupervisorEnv;
+    const jobs = yield* Jobs;
+    return installJobs(jobs, () => env.snapshot()["PATH"]);
+  }),
+);
+
+function installJobs(jobs: JobsPort, path: () => string | undefined): CapturedJobsPort {
   return captureJobs({
     run: (spec, observeUncertainExit) =>
       io(() => lookPath("bun", path())).pipe(

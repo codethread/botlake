@@ -15,22 +15,29 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 
-import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
-import type * as Scope from "effect/Scope";
+import { Effect, Fiber, Layer, type Scope } from "effect";
 
+import { nativeLeaseLayer } from "../src/adapters/lease.ts";
 import { loadNative } from "../src/adapters/native.ts";
-import { standaloneLakeHost } from "../src/adapters/standalone-lake-host.ts";
-import { supervisorEnv } from "../src/adapters/supervisor-env.ts";
-
-type Member = Effect.Success<ReturnType<ReturnType<typeof standaloneLakeHost>["start"]>>;
+import { standaloneLakeHostLayer } from "../src/adapters/standalone-lake-host.ts";
+import { supervisorEnvLayer } from "../src/adapters/supervisor-env.ts";
+import { supervisorIdsLayer } from "../src/adapters/supervisor-runtime.ts";
+import { LakeHost, type HostedMember } from "../src/ports/lake-host.ts";
 
 const fixtures = join(import.meta.dirname, "fixtures/lake-host");
 const core = resolve(import.meta.dirname, "../../../packages/core");
 const captured = { LAKE_HOST_CONTRACT_VALUE: "captured", PATH: "/not-the-supervisors-path" };
 const leasePath = (workspace: string) => join(workspace, ".botlake/world.db.botlake.lock");
-const host = (home: string) =>
-  standaloneLakeHost({ home, childEnv: supervisorEnv(process.env).snapshot, exitGraceMs: 150 });
+// Built per launch: scenarios change process.env, which the supervisor environment copies.
+function host(home: string) {
+  const adapters = Layer.mergeAll(
+    nativeLeaseLayer,
+    supervisorEnvLayer(process.env),
+    supervisorIdsLayer,
+  );
+  const layer = standaloneLakeHostLayer(home, 150).pipe(Layer.provide(adapters));
+  return Effect.runSync(Effect.provide(LakeHost, layer));
+}
 const native = loadNative();
 const launch = (home: string, workspace: string) => host(home).start(workspace, captured);
 
@@ -80,7 +87,7 @@ function makeWorkspace(workspace: string, runner: "core" | "hoisted" | "fake" | 
   return join(installedCore, "src/runtime/runner.ts");
 }
 
-function next(member: Member, kind: string) {
+function next(member: HostedMember, kind: string) {
   return member.nextReply.pipe(
     Effect.timeout("5 seconds"),
     Effect.map((reply) => {
@@ -102,7 +109,7 @@ function assertReaped(pid: number): void {
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 }
 
-function readyReal(member: Member, workspace: string) {
+function readyReal(member: HostedMember, workspace: string) {
   return Effect.gen(function* () {
     const prepared = yield* next(member, "prepared");
     assert.equal(prepared.wireVersion, 1);
@@ -197,7 +204,7 @@ function boundedExit(home: string, workspace: string, phase: "stopped" | "failed
   );
 }
 
-function assertForcedExit(member: Member, workspace: string, phase?: string) {
+function assertForcedExit(member: HostedMember, workspace: string, phase?: string) {
   return Effect.gen(function* () {
     const exit = yield* member.exited.pipe(Effect.timeout("2 seconds"));
     assert.equal(exit.forced, true);

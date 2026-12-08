@@ -10,11 +10,13 @@
  */
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
+import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -41,19 +43,11 @@ import {
   type RegistryEvent,
 } from "../domain/lake/registry.ts";
 import type { DrainReason } from "../domain/wire/client.ts";
-import type { HostedMember, LakeHostPort } from "../ports/lake-host.ts";
-import type { WorkspaceCustodies } from "../ports/workspace-custodies.ts";
+import { LakeHost, type HostedMember } from "../ports/lake-host.ts";
+import { SupervisorIds } from "../ports/supervisor-runtime.ts";
+import { WorkspaceCustodies } from "../ports/workspace-custodies.ts";
 import { inspectIdentity, inspectPath, inspectionSampleLimit } from "./inspection-limits.ts";
 import { invocationInspection } from "./invocation-inspection.ts";
-
-export interface MembersOptions {
-  readonly host: LakeHostPort;
-  readonly custody: WorkspaceCustodies;
-  /** A fresh invocation ID: 32 lowercase hex digits, as Go's `randomGeneration`. */
-  readonly randomId: () => string;
-  /** An essential fiber failed. The supervisor cannot vouch for its state any more. */
-  readonly fatal: (cause: Cause.Cause<unknown>) => void;
-}
 
 /** A lifecycle request's answer, with the member as published when it settled. */
 export interface Settled {
@@ -107,7 +101,7 @@ export type LifecycleRequest = Extract<
   { readonly type: "START" | "STOP" | "RESTART" }
 >;
 
-export interface Members {
+export interface MemberOperations {
   readonly registry: () => Registry;
   /** Runs `effect` holding the lifecycle lock. */
   readonly locked: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
@@ -179,8 +173,21 @@ interface Runtime {
 /** How long an observed exit waits for replies the runner wrote before it. */
 const exitReplyGraceMs = 1000;
 
-export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions) {
-  const { host, custody, fatal } = options;
+export const Members = Context.Service<MemberOperations>("botlake/Members");
+
+/** An essential fiber failed. The supervisor cannot vouch for its state any more. */
+export const SupervisorFailure = Context.Service<Deferred.Deferred<Cause.Cause<unknown>>>(
+  "botlake/SupervisorFailure",
+);
+
+const makeMembers = Effect.gen(function* () {
+  const host = yield* LakeHost;
+  const custody = yield* WorkspaceCustodies;
+  const randomId = yield* SupervisorIds;
+  const failure = yield* SupervisorFailure;
+  const fatal = (cause: Cause.Cause<unknown>) => {
+    Deferred.doneUnsafe(failure, Effect.succeed(cause));
+  };
   const runFork = yield* FiberSet.makeRuntime();
   const runSync = Effect.runSyncWith(yield* Effect.context());
   const lock = yield* Semaphore.make(1);
@@ -191,16 +198,6 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
   const histories = new Map<string, { transitions: Transition[]; lastExit: LastExit | null }>();
   const clock = yield* Clock.Clock;
   const invocationDiagnostics = invocationInspection(clock);
-
-  // A supervisor scope that closes with live members, as on a startup failure, discards them.
-  yield* Effect.addFinalizer(() =>
-    Effect.forEach(
-      runtimes.values(),
-      (runtime) =>
-        runtime.current === undefined ? Effect.void : Scope.close(runtime.current.scope, Exit.void),
-      { concurrency: "unbounded", discard: true },
-    ),
-  );
 
   const log = (level: "info" | "warning" | "error", message: string, fields: object) => {
     runSync(
@@ -551,7 +548,12 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
     outcome: Outcome,
     generation: string | undefined,
   ) => {
-    const fields = { member: path, generation, operation, request_id: runtime.pending?.requestId };
+    const fields = {
+      member: path,
+      generation,
+      operation,
+      request_id: runtime.pending?.requestId,
+    };
     if (outcome.ok) log("info", `lake ${operation} settled`, fields);
     else if (operation === "recovery" && registry.stopping)
       log("info", "lake recovery abandoned: supervisor is stopping", fields);
@@ -578,7 +580,7 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
       return Effect.undefined;
     });
 
-  const members: Members = {
+  const members: MemberOperations = {
     registry: () => registry,
     locked: (effect) => lock.withPermit(effect),
     request,
@@ -589,7 +591,7 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
       const runtime = runtimeOf(found.path);
       const socket = live(runtime, found.generation)?.hosted.socket;
       if (socket === undefined) return;
-      const invocationId = options.randomId();
+      const invocationId = randomId();
       runtime.relays.set(invocationId, onDrain);
       return {
         admitted: true,
@@ -665,6 +667,8 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
   };
   return members;
 });
+
+export const membersLayer = Layer.effect(Members, makeMembers);
 
 function generationOf(snapshot: MemberSnapshot): string | undefined {
   return snapshot.context.generation === "" ? undefined : snapshot.context.generation;

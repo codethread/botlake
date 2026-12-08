@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test";
-import assert from "node:assert/strict";
 import {
   closeSync,
   existsSync,
@@ -13,11 +12,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import * as Effect from "effect/Effect";
+import { Cause, Effect, Exit, Layer } from "effect";
 
-import { standaloneLakeHost } from "../src/adapters/standalone-lake-host.ts";
-import { supervisorEnv } from "../src/adapters/supervisor-env.ts";
-import type { LeasePort } from "../src/ports/lease.ts";
+import { standaloneLakeHostLayer } from "../src/adapters/standalone-lake-host.ts";
+import { supervisorEnvLayer } from "../src/adapters/supervisor-env.ts";
+import { supervisorIdsLayer } from "../src/adapters/supervisor-runtime.ts";
+import { LakeHost } from "../src/ports/lake-host.ts";
+import { Lease, type LeasePort } from "../src/ports/lease.ts";
 
 function fixture(temp: string, script: string) {
   const workspace = join(temp, "ws");
@@ -26,6 +27,16 @@ function fixture(temp: string, script: string) {
   mkdirSync(runtime, { recursive: true });
   writeFileSync(join(runtime, "runner.ts"), script);
   return { workspace, marker: join(cwd, "pid"), home: join(temp, "home") };
+}
+
+function lakeHost(home: string, lease: LeasePort) {
+  const adapters = Layer.mergeAll(
+    Layer.succeed(Lease, lease),
+    supervisorEnvLayer(process.env),
+    supervisorIdsLayer,
+  );
+  const layer = standaloneLakeHostLayer(home).pipe(Layer.provide(adapters));
+  return Effect.runSync(Effect.provide(LakeHost, layer));
 }
 
 test("a failure closing the parent's descriptors rolls back even an already-running member", async () => {
@@ -51,10 +62,10 @@ test("a failure closing the parent's descriptors rolls back even an already-runn
             }),
         ),
     };
-    const host = standaloneLakeHost({ home, childEnv: supervisorEnv(process.env).snapshot, lease });
-    await assert.rejects(
-      Effect.runPromise(Effect.scoped(host.start(workspace, {}))),
-      /injected release failure/u,
+    const host = lakeHost(home, lease);
+    const started = await Effect.runPromiseExit(Effect.scoped(host.start(workspace, {})));
+    expect(Exit.isFailure(started) ? Cause.pretty(started.cause) : "").toContain(
+      "injected release failure",
     );
     const pid = Number(readFileSync(marker, "utf8"));
     expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
@@ -79,7 +90,7 @@ test("a post-reap probe close failure preserves exit and crash-log evidence", as
             }),
         ),
     };
-    const host = standaloneLakeHost({ home, childEnv: supervisorEnv(process.env).snapshot, lease });
+    const host = lakeHost(home, lease);
     const exit = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -91,8 +102,8 @@ test("a post-reap probe close failure preserves exit and crash-log evidence", as
     expect(exit.code).toBe(17);
     expect(exit.lease).toBe("unknown");
     expect(exit.leaseError).toContain("probe close failed");
-    assert.ok(exit.logPath !== null);
-    expect(readFileSync(exit.logPath, "utf8")).toContain("crash witness");
+    const crashLog = exit.logPath === null ? null : readFileSync(exit.logPath, "utf8");
+    expect(crashLog).toContain("crash witness");
   } finally {
     rmSync(temp, { recursive: true, force: true });
   }

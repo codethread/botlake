@@ -322,6 +322,7 @@ The Go supervisor is not an oracle: nothing compares bytes or error prose agains
 | Custody command lookup | Lexically cleans `PATH` entries and tests non-directory entries | Resolves entries as written and accepts executable regular files only | Respect the filesystem’s path resolution and skip special files |
 | Child environment entries | A NUL byte fails the start with `exec`'s message; a name containing `=` is passed through | Either is a launch failure from the spawn layer | Neither entry has one faithful meaning |
 | Missing admin home (`BL_HOME` and `HOME` empty) | Panics | Reports a local CLI error and exits 1, without connecting | Invalid caller configuration is not a supervisor failure |
+| Invalid `BL_ERROR_FORMAT` | Uses the default format | Rejects command handlers before acting; help and version still work offline | A misspelt format is a configuration error, not a request for the default |
 | Inspection | None | `inspect` operation and command | Diagnosis |
 | Eval group stop failure | Reports the interrupt or deadline | Reports that stopping the evaluator's process group failed, with the reason | The group's state is unknown |
 | Bin plan member names | Matched case-insensitively | Matched exactly; a differently cased member leaves the plan malformed | An ambiguous plan fails loudly |

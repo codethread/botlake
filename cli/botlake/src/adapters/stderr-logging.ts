@@ -1,9 +1,10 @@
 import { fstatSync, write } from "node:fs";
 
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 
-import type { LogStats } from "../ports/logging.ts";
+import { LogInspection, type LogStats } from "../ports/logging.ts";
 
 const newline = Buffer.from("\n");
 const newlineByte = 0x0a;
@@ -196,12 +197,14 @@ export function stderrLogging(
   // Same FIFO, not priority writes. Only the exiting fiber (and its report children) may
   // consume this headroom; a sibling logging requests cannot crowd out the final diagnosis.
   const terminal = within(limit + exitReserve);
+  const inspect = (): LogStats => ({ bufferedBytes, droppedLines, lastWriteError });
   return {
     enqueue,
     terminal,
     exitLogs: Effect.provideService(Logger.CurrentLoggers, new Set([jsonLines(terminal)])),
     layer: Logger.layer([jsonLines(enqueue)]),
-    inspect: (): LogStats => ({ bufferedBytes, droppedLines, lastWriteError }),
+    inspectionLayer: Layer.succeed(LogInspection, inspect),
+    inspect,
     /** Call after the final producer. A pending OS write can't be cancelled; the caller owns exit. */
     flush: () => running ?? Promise.resolve(),
   };

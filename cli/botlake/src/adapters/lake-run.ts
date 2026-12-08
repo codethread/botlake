@@ -1,5 +1,3 @@
-/* oxlint-disable import/max-dependencies -- one runner spawn: run directory, lease, launch codec and Go's lookup. */
-import { randomBytes } from "node:crypto";
 import {
   closeSync,
   lstatSync,
@@ -27,9 +25,9 @@ class LakeAlreadyOwned extends Error {
   readonly _tag = "LakeAlreadyOwned";
 }
 
-export function createRun(home: string, workspace: string) {
+export function createRun(home: string, workspace: string, nextId: () => string) {
   const cwd = realpathSync(join(workspace, ".botlake"));
-  const generation = randomBytes(16).toString("hex");
+  const generation = nextId();
   const runs = join(home, "lakes");
   const runDir = join(runs, generation);
   const socket = join(home, `l-${generation.slice(0, 8)}.sock`);

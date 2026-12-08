@@ -3,9 +3,10 @@ import { closeSync } from "node:fs";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
 
 import type { MemberExit } from "../ports/lake-host.ts";
-import type { LeasePort } from "../ports/lease.ts";
+import { Lease, type LeasePort } from "../ports/lease.ts";
 import { io } from "./io.ts";
 import { loadNative } from "./native.ts";
 
@@ -22,6 +23,8 @@ export const nativeLease: LeasePort = {
 
 /** Probe on a fresh open after reap. Its close is part of the evidence, not part of
  * member custody: even a finalizer defect here cannot invalidate the wait result. */
+export const nativeLeaseLayer = Layer.succeed(Lease, nativeLease);
+
 export function probeLease(
   lease: LeasePort,
   path: string,

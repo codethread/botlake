@@ -2,6 +2,7 @@
  * The admin command tree. effect/cli owns parsing, help and shell completions; handlers import
  * their implementation lazily so a command loads only its own graph.
  */
+/* oxlint-disable import/max-dependencies -- the command tree reads each command's configuration. */
 import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
@@ -11,6 +12,8 @@ import * as Option from "effect/Option";
 
 import type { bin as binHandler } from "./bin.ts";
 import { relay } from "./client.ts";
+import { audienceConfig, callerEnv, errorFormatConfig, readConfig } from "./config.ts";
+import { audienceWarning } from "./output.ts";
 import { versionLine } from "./version.ts";
 import { selectWorkspace } from "./workspace.ts";
 
@@ -30,8 +33,16 @@ export class HandlerFailure extends Error {
   }
 }
 
-const attempt = (run: () => Promise<void>) =>
+/** Preserve the command's original failure for the renderer. */
+const commandEffect = (run: () => Promise<void>) =>
   Effect.tryPromise({ try: run, catch: (cause) => new HandlerFailure(cause) });
+
+/** A malformed BL_ERROR_FORMAT fails the command before it acts. */
+const attempt = (run: () => Promise<void>) =>
+  commandEffect(async () => {
+    readConfig(errorFormatConfig);
+    await run();
+  });
 
 const optional = (flag: Flag.Flag<string>) =>
   flag.pipe(
@@ -46,19 +57,8 @@ const workspace = optional(
   ),
 );
 
-function warnAudience(write: (line: string) => void = (line) => process.stderr.write(line)): void {
-  if (process.env["BL_AUDIENCE"] !== undefined)
-    write(
-      "warning: BL_AUDIENCE is set at lake startup; it is session-scoped, not a lake default, and will be removed from managed agent launches\n",
-    );
-}
-
-function callerEnv(): Record<string, string> {
-  return Object.fromEntries(
-    Object.entries(process.env).filter(
-      (entry): entry is [string, string] => entry[1] !== undefined,
-    ),
-  );
+function warnAudience(): void {
+  if (readConfig(audienceConfig)) process.stderr.write(audienceWarning);
 }
 
 /** A supervisor request without arguments. */
@@ -107,9 +107,9 @@ hyphens.`),
 );
 
 const start = Command.make("start", {}, () =>
-  attempt(async () => {
+  commandEffect(async () => {
     // oxlint-disable-next-line no-restricted-imports -- the one lazy edge into the supervisor graph.
-    process.exitCode = await (await import("./start.ts")).start(warnAudience);
+    process.exitCode = await (await import("./start.ts")).start();
   }),
 ).pipe(
   Command.withShortDescription("Run the foreground supervisor"),
@@ -296,7 +296,7 @@ canonical path. This command does not start or discover inactive workspaces.`),
           Argument.withDescription("Inline code, a caller-relative @file, or - for stdin"),
         ),
       },
-      (input) => attempt(async () => (await import("./eval.ts")).evaluate(input)),
+      (input) => commandEffect(async () => (await import("./eval.ts")).evaluate(input)),
     ).pipe(
       Command.withShortDescription("Run trusted JavaScript against a running lake"),
       describe(`Run a trusted JavaScript async function body in a caller-side Bun process. Use
@@ -333,7 +333,7 @@ const binSelection = `${selection}
 The selected lake must be active and provide its bins operation.`;
 const binName = Argument.String("name").pipe(Argument.withMetavar("NAME"));
 const runBin = (...args: Parameters<typeof binHandler>) =>
-  attempt(async () => (await import("./bin.ts")).bin(...args));
+  commandEffect(async () => (await import("./bin.ts")).bin(...args));
 
 const bin = Command.make("bin").pipe(
   Command.withShortDescription("List, build or run extension-provided programs"),
