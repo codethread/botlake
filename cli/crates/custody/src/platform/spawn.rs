@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 use std::env;
-use std::ffi::{CString, OsStr, OsString};
+use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Write};
 use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::ptr;
 
 pub struct SpawnSpec {
@@ -48,6 +48,7 @@ pub fn spawn(spec: &SpawnSpec, fds: &[(BorrowedFd<'_>, RawFd)]) -> io::Result<li
     let program = resolve(
         command,
         spec.env.get(OsStr::new("PATH")).map(OsString::as_os_str),
+        effective_execute_access,
     )?;
 
     let mut mappings = BTreeMap::new();
@@ -136,7 +137,11 @@ fn prepare_stdin(input: &[u8]) -> io::Result<File> {
     Ok(reader)
 }
 
-fn resolve(command: &OsStr, path: Option<&OsStr>) -> io::Result<CString> {
+fn resolve(
+    command: &OsStr,
+    path: Option<&OsStr>,
+    execute_access: impl Fn(&CStr) -> io::Result<()>,
+) -> io::Result<CString> {
     let name = command.as_bytes();
     if name.contains(&b'/') {
         // posix_spawn interprets an explicit relative path after child chdir.
@@ -148,15 +153,28 @@ fn resolve(command: &OsStr, path: Option<&OsStr>) -> io::Result<CString> {
         for dir in env::split_paths(path) {
             let candidate = dir.join(command);
             let file = CString::new(candidate.as_os_str().as_bytes())?;
-            if executable(&candidate, &file) {
-                // A relative match is decisive, even with a later absolute hit.
-                if !dir.is_absolute() {
-                    return Err(invalid(format!(
-                        "exec: {command:?}: cannot run executable found relative to current directory"
-                    )));
-                }
-                return Ok(file);
+            let Ok(metadata) = fs::metadata(&candidate) else {
+                continue;
+            };
+            if !metadata.is_file() {
+                continue;
             }
+            match execute_access(&file) {
+                Ok(()) => {}
+                // The access probe itself can be missing or refused (e.g. by
+                // seccomp). Use the mode bits then; spawn still enforces access.
+                Err(error)
+                    if matches!(error.raw_os_error(), Some(libc::EPERM | libc::ENOSYS))
+                        && metadata.permissions().mode() & 0o111 != 0 => {}
+                Err(_) => continue,
+            }
+            // A relative match is decisive, even with a later absolute hit.
+            if !dir.is_absolute() {
+                return Err(invalid(format!(
+                    "exec: {command:?}: cannot run executable found relative to current directory"
+                )));
+            }
+            return Ok(file);
         }
     }
     Err(io::Error::new(
@@ -165,10 +183,13 @@ fn resolve(command: &OsStr, path: Option<&OsStr>) -> io::Result<CString> {
     ))
 }
 
-fn executable(path: &Path, file: &CString) -> bool {
-    fs::metadata(path).is_ok_and(|meta| meta.is_file())
-        && unsafe { libc::faccessat(libc::AT_FDCWD, file.as_ptr(), libc::X_OK, libc::AT_EACCESS) }
-            == 0
+fn effective_execute_access(file: &CStr) -> io::Result<()> {
+    if unsafe { libc::faccessat(libc::AT_FDCWD, file.as_ptr(), libc::X_OK, libc::AT_EACCESS) } == 0
+    {
+        Ok(())
+    } else {
+        Err(io::Error::last_os_error())
+    }
 }
 
 fn c_pointers(strings: &[CString]) -> Vec<*mut libc::c_char> {
@@ -265,10 +286,29 @@ mod tests {
             fs::set_permissions(file, Permissions::from_mode(mode)).unwrap();
         }
         let path = env::join_paths(&entries).unwrap();
+        let first = entries[2].join(command);
+        let lookup =
+            |probe: &dyn Fn(&CStr) -> io::Result<()>| resolve(command, Some(&path), probe).unwrap();
         assert_eq!(
-            resolve(command, Some(&path)).unwrap().as_bytes(),
-            entries[2].join(command).as_os_str().as_bytes()
+            lookup(&effective_execute_access).as_bytes(),
+            first.as_os_str().as_bytes()
         );
+        for errno in [libc::EPERM, libc::ENOSYS] {
+            assert_eq!(
+                lookup(&|_| Err(io::Error::from_raw_os_error(errno))).as_bytes(),
+                first.as_os_str().as_bytes()
+            );
+        }
+        let later_path = entries[3].join(command);
+        let later = later_path.as_os_str().as_bytes();
+        let deny_earlier = |file: &CStr| {
+            if file.to_bytes() == later {
+                Ok(())
+            } else {
+                Err(io::Error::from_raw_os_error(libc::EACCES))
+            }
+        };
+        assert_eq!(lookup(&deny_earlier).as_bytes(), later);
     }
 
     #[test]
@@ -283,9 +323,13 @@ mod tests {
         fs::set_permissions(program, Permissions::from_mode(0o700)).unwrap();
         let entry = link.join("..");
         assert_eq!(
-            resolve(OsStr::new("tool"), Some(entry.as_os_str()))
-                .unwrap()
-                .as_bytes(),
+            resolve(
+                OsStr::new("tool"),
+                Some(entry.as_os_str()),
+                effective_execute_access
+            )
+            .unwrap()
+            .as_bytes(),
             entry.join("tool").as_os_str().as_bytes()
         );
     }
