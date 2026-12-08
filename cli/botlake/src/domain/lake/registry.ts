@@ -7,11 +7,10 @@
 import { isAbsolute, join } from "node:path";
 
 import * as Result from "effect/Result";
+import type { Json } from "effect/Schema";
 
 import type { CustodySnapshot } from "../custody-status.ts";
 import { protocolVersion } from "../wire/client.ts";
-import { compareBytes, type GoJson, Struct } from "../wire/encode.ts";
-import { goValue } from "../wire/go-value.ts";
 import {
   createMember,
   type Env,
@@ -118,22 +117,22 @@ export function resolve(
 // Projections, each in the shape Go's handler encodes.
 
 /** `lake-resolve`, `lake-start`, `lake-stop` and `lake-restart`: Go's `Member` struct. */
-export function memberResult(found: Member): GoJson {
-  return new Struct({
+export function memberResult(found: Member): Json {
+  return {
     path: found.path,
     name: found.name,
     coreVersion: found.coreVersion,
     lakeWireVersion: found.lakeWireVersion,
-  });
+  };
 }
 
 /** `lake-list`. */
-export function lakeList(registry: Registry): GoJson {
+export function lakeList(registry: Registry): Json {
   return published(registry).map((found) => memberResult(found));
 }
 
 /** `lake-status`. */
-export function lakeStatus(found: Member): GoJson {
+export function lakeStatus(found: Member): Json {
   return {
     path: found.path,
     name: found.name,
@@ -144,13 +143,13 @@ export function lakeStatus(found: Member): GoJson {
   };
 }
 
-/** `lake-info`: the ready info object, re-encoded as the Go map it was decoded into. */
-export function lakeInfo(found: Member): GoJson {
-  return found.info === undefined ? null : goValue(found.info);
+/** `lake-info`: the ready info object, as received. */
+export function lakeInfo(found: Member): Uint8Array | null {
+  return found.info ?? null;
 }
 
 /** `host-status`. Go reports one member's Core version; with several, it picks any of them. */
-export function hostStatus(registry: Registry): GoJson {
+export function hostStatus(registry: Registry): Json {
   const members = published(registry);
   return { coreVersion: members[0]?.coreVersion ?? "", members: members.length };
 }
@@ -165,11 +164,7 @@ export interface SupervisorFacts {
 }
 
 /** `status`, including the placeholder fields of the retired Bun host. */
-export function status(
-  registry: Registry,
-  facts: SupervisorFacts,
-  custody: CustodySnapshot,
-): GoJson {
+export function status(registry: Registry, facts: SupervisorFacts, custody: CustodySnapshot): Json {
   const members = published(registry);
   return {
     pid: facts.pid,
@@ -184,7 +179,7 @@ export function status(
     activeProcesses: Object.fromEntries(
       Object.entries(custody.activeProcesses).map(([path, processes]) => [
         path,
-        processes.map(({ handle, owner, key }) => new Struct({ handle, owner, key })),
+        processes.map(({ handle, owner, key }) => ({ handle, owner, key })),
       ]),
     ),
     ...(Object.keys(custody.custodyFaults).length > 0
@@ -226,4 +221,9 @@ function view(snapshot: MemberSnapshot): Member | undefined {
     pid: context.pid,
     info: context.info,
   };
+}
+
+/** The registry's path order is UTF-8 byte order. */
+function compareBytes(a: string, b: string): number {
+  return Buffer.compare(Buffer.from(a), Buffer.from(b));
 }

@@ -109,3 +109,5 @@ function stringToken(next: () => number): string {
   ];
   return `"${Array.from({ length: Math.floor(next() * 6) }, () => parts[Math.floor(next() * parts.length)]).join("")}"`;
 }
+
+export const lossless = String.raw`[9007199254740993,1e400, 1.0,-0, {"repeat":"\u0061","repeat":"\"<&>\/"}]`;

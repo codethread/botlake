@@ -4,9 +4,8 @@ import { basename, join } from "node:path";
 import * as Result from "effect/Result";
 
 import { canonical, fileFailure, hasCode, lookPath } from "../adapters/go-path.ts";
-import { goSignalText } from "../domain/go-signal.ts";
-import { encodeLine, encodeValue } from "../domain/wire/encode.ts";
-import { decodeString, isNull, isString, scan, slice } from "../domain/wire/json.ts";
+import { concat, encodeLine, encodeValue } from "../domain/wire/frames.ts";
+import { decodeString, isNull, isString, scan, slice } from "../domain/wire/raw-json.ts";
 import { indentJSON } from "./output.ts";
 import { callerCwd, selectWorkspace } from "./workspace.ts";
 
@@ -41,9 +40,7 @@ export async function initWorkspace(values: {
   const manifest =
     raw === undefined
       ? new Map(Object.entries({ private: encodeValue(true), type: encodeValue("module") }))
-      : new Map(
-          readObject(raw, "map[string]json.RawMessage", ".botlake/package.json must be an object"),
-        );
+      : new Map(readObject(raw, ".botlake/package.json"));
 
   const lakeFile = join(config, "lake.ts");
   const explicitName = values.name ?? "";
@@ -132,35 +129,11 @@ function bunGuidance(lock: boolean, rootBunfig: boolean): string {
     : "No root bun.lock and no root bunfig.toml found.";
 }
 
-function jsonType(bytes: Uint8Array): string {
-  const byte = bytes[0];
-  if (byte === 0x5b) return "array";
-  if (byte === 0x7b) return "object";
-  if (byte === 0x22) return "string";
-  if (byte === 0x74 || byte === 0x66) return "bool";
-  return "number";
-}
-
-function readObject(raw: Uint8Array, type: string, nullMessage: string): [string, Uint8Array][] {
+function readObject(raw: Uint8Array, label: string): [string, Uint8Array][] {
   const result = scan(raw);
-  if (Result.isFailure(result)) {
-    const { message } = result.failure;
-    if (message === "unexpected end of JSON input") {
-      throw new Error(
-        raw.every((byte) => byte === 0x20 || byte === 9 || byte === 10 || byte === 13)
-          ? "EOF"
-          : "unexpected EOF",
-      );
-    }
-    throw new Error(message);
-  }
-  const { members, value } = result.success;
-  if (isNull(raw, value)) throw new Error(nullMessage);
-  if (members === undefined) {
-    throw new Error(
-      `json: cannot unmarshal ${jsonType(slice(raw, value))} into Go value of type ${type}`,
-    );
-  }
+  if (Result.isFailure(result)) throw new Error(result.failure.message);
+  const { members } = result.success;
+  if (members === undefined) throw new Error(`${label} must be an object`);
   return members.map((member) => [member.name, slice(raw, member.value)]);
 }
 
@@ -168,16 +141,11 @@ function addDependencies(manifest: Map<string, Uint8Array>): void {
   const raw = manifest.get("dependencies");
   const dependencies = new Map<string, string>();
   if (raw !== undefined) {
-    for (const [key, value] of readObject(
-      raw,
-      "map[string]string",
-      "package dependencies must be an object",
-    )) {
+    for (const [key, value] of readObject(raw, "package dependencies")) {
       const span = { start: 0, end: value.length };
       if (isNull(value, span)) dependencies.set(key, "");
       else if (isString(value, span)) dependencies.set(key, decodeString(value, span));
-      else
-        throw new Error(`json: cannot unmarshal ${jsonType(value)} into Go value of type string`);
+      else throw new Error(`package dependency ${JSON.stringify(key)} must be a string`);
     }
   }
   if (!dependencies.has(core)) {
@@ -186,28 +154,26 @@ function addDependencies(manifest: Map<string, Uint8Array>): void {
     const overrides =
       rawOverrides === undefined
         ? new Map<string, Uint8Array>()
-        : new Map(
-            readObject(
-              rawOverrides,
-              "map[string]json.RawMessage",
-              "package overrides must be an object",
-            ),
-          );
+        : new Map(readObject(rawOverrides, "package overrides"));
     if (!overrides.has(core)) overrides.set(core, encodeValue(coreArchive));
-    manifest.set("overrides", encodeValue(Object.fromEntries(overrides)));
+    manifest.set("overrides", manifestObject(overrides));
   }
   if (!dependencies.has(batteries)) dependencies.set(batteries, "0.2.0");
   manifest.set("dependencies", encodeValue(Object.fromEntries(dependencies)));
 }
 
+function manifestObject(entries: ReadonlyMap<string, Uint8Array>): Uint8Array {
+  const parts: (string | Uint8Array)[] = ["{"];
+  for (const [name, value] of entries) {
+    if (parts.length > 1) parts.push(",");
+    parts.push(`${JSON.stringify(name)}:`, value);
+  }
+  parts.push("}");
+  return concat(parts);
+}
+
 function formatManifest(manifest: Map<string, Uint8Array>): string {
-  const json = new TextDecoder().decode(encodeValue(Object.fromEntries(manifest)));
-  // These characters can only occur inside strings in the validated values.
-  const escaped = json.replaceAll(
-    /[<>&\u2028\u2029]/gu,
-    (char) => `\\u${(char.codePointAt(0) ?? 0).toString(16).padStart(4, "0")}`,
-  );
-  return `${indentJSON(Buffer.from(escaped))}\n`;
+  return `${indentJSON(manifestObject(manifest))}\n`;
 }
 
 async function updateIgnore(path: string): Promise<void> {
@@ -249,9 +215,7 @@ async function install(cwd: string): Promise<void> {
     if (code !== 0) {
       const signal = child.signalCode;
       if (signal === null) throw new Error(`exit status ${code}`);
-      throw new Error(
-        `signal: ${goSignalText(signal, process.platform) ?? `signal ${code - 128}`}`,
-      );
+      throw new Error(`signal: ${signal}`);
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);

@@ -1,15 +1,15 @@
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
+import type { Json } from "effect/Schema";
 
 import { hostRestartMembers } from "../domain/lake/registry.ts";
-import type { GoJson } from "../domain/wire/encode.ts";
 import type { Members } from "./members.ts";
 
 /** Drain the whole snapshot before restoring any lake, under one lifecycle lock. */
 export function restartHost(
   members: Pick<Members, "registry" | "locked" | "request">,
   requestId: string,
-): Effect.Effect<Result.Result<GoJson, string>> {
+): Effect.Effect<Result.Result<Json, string>> {
   return members.locked(
     Effect.gen(function* () {
       const registry = members.registry();

@@ -1,10 +1,12 @@
 import { isatty } from "node:tty";
 
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 
-import { decodeObject } from "../domain/wire/decode.ts";
-import { encodeValue } from "../domain/wire/encode.ts";
-import { decodeString, isNull, isString, scan, slice } from "../domain/wire/json.ts";
+import { decodeUnary } from "../domain/wire/client.ts";
+import { decoder, Raw } from "../domain/wire/envelope.ts";
+import { encodeValue } from "../domain/wire/frames.ts";
+import { decodeString, isNull, isString } from "../domain/wire/raw-json.ts";
 
 const utf8 = new TextDecoder();
 
@@ -59,71 +61,35 @@ export function printFailure(
   }
 }
 
-/** A unary reply read as Go's `json.Unmarshal` reads it: names match case-insensitively. */
-export interface Reply {
-  readonly ok: boolean;
-  readonly result: Uint8Array | undefined;
-  /** Empty when absent. */
-  readonly error: Uint8Array;
-  readonly contentType: string;
-  readonly diagnostics: string;
+/** Read a complete unary supervisor reply; names are exact. */
+export function readReply(bytes: Uint8Array) {
+  return Result.getOrThrow(decodeUnary(bytes));
 }
 
-export function readReply(bytes: Uint8Array): Reply {
-  const { members, value } = Result.getOrThrow(scan(bytes));
-  if (members === undefined && !isNull(bytes, value)) throw new Error("json: expected an object");
-  let ok = false;
-  let result: Uint8Array | undefined;
-  let error: Uint8Array = new Uint8Array(0);
-  let contentType = "";
-  let diagnostics = "";
-  for (const member of members ?? []) {
-    const span = member.value;
-    const name = member.name.toUpperCase();
-    switch (name) {
-      case "RESULT":
-        result = slice(bytes, span);
-        break;
-      case "ERROR":
-        error = slice(bytes, span);
-        break;
-      case "OK": {
-        if (isNull(bytes, span)) break;
-        const flag = utf8.decode(slice(bytes, span));
-        if (flag !== "true" && flag !== "false")
-          throw new Error('json: field "ok" must be a boolean');
-        ok = flag === "true";
-        break;
-      }
-      case "CONTENT_TYPE":
-      case "DIAGNOSTICS": {
-        if (isNull(bytes, span)) break;
-        if (!isString(bytes, span))
-          throw new Error(`json: field ${JSON.stringify(member.name)} must be a string`);
-        const text = decodeString(bytes, span);
-        if (name === "CONTENT_TYPE") contentType = text;
-        else diagnostics = text;
-        break;
-      }
-    }
-  }
-  return { ok, result, error, contentType, diagnostics };
-}
-
-/**
- * Go's strict `decode` of a `{ok, result, error}` frame: exactly one object with no other members.
- * Names match exactly and may not repeat (a recorded divergence).
- */
-export function readStrictReply(bytes: Uint8Array): Pick<Reply, "ok" | "result" | "error"> {
-  const frame = Result.getOrThrow(
-    decodeObject(bytes, { ok: "boolean", result: "raw", error: "raw" }),
-  );
-  return { ok: frame.ok, result: frame.result, error: frame.error ?? new Uint8Array(0) };
-}
+const readFailure = decoder(
+  Schema.Struct({
+    type: Schema.optionalKey(Schema.String),
+    code: Schema.optionalKey(Schema.String),
+    message: Schema.optionalKey(Schema.String),
+    details: Schema.optionalKey(Raw),
+  }),
+  { details: "raw" },
+);
 
 /** The error a failed reply carries, printed as the supervisor sent it. */
-export function replyFailure(error: Uint8Array): Failure {
-  return new Failure(error, readErrorFields(error));
+export function replyFailure(error: Uint8Array | undefined): Failure {
+  if (error === undefined) throw new Error("failed reply did not contain an error");
+  const decoded = readFailure(error);
+  if (Result.isFailure(decoded)) return new Failure(error, undefined);
+  const { code = "", message = "", details } = decoded.success;
+  return new Failure(error, {
+    code,
+    message,
+    details:
+      details !== undefined && !isNull(details, { start: 0, end: details.length })
+        ? details
+        : undefined,
+  });
 }
 
 /**
@@ -137,7 +103,7 @@ export function jsonFailure(error: unknown): Failure {
 
 /** Go's `renderResult(raw, "", true)`: the result's own bytes, whatever the terminal. */
 export function printJsonResult(raw: Uint8Array | undefined): void {
-  if (raw === undefined || Result.isFailure(scan(raw))) throw new Error("malformed result");
+  if (raw === undefined) throw new Error("malformed result");
   process.stdout.write(raw);
   process.stdout.write("\n");
 }
@@ -165,28 +131,6 @@ function printResult(raw: Uint8Array, contentType: string): void {
     process.stdout.write(indentJSON(raw, 0));
   } else process.stdout.write(raw);
   process.stdout.write("\n");
-}
-
-function readErrorFields(raw: Uint8Array): ErrorFields | undefined {
-  const parsed = scan(raw);
-  if (Result.isFailure(parsed)) return undefined;
-  const { members, value } = parsed.success;
-  if (members === undefined && !isNull(raw, value)) return undefined;
-  let code = "";
-  let message = "";
-  let details: Uint8Array | undefined;
-  for (const member of members ?? []) {
-    const name = member.name.toUpperCase();
-    const span = member.value;
-    if (name === "DETAILS") details = isNull(raw, span) ? undefined : slice(raw, span);
-    if (name !== "CODE" && name !== "MESSAGE") continue;
-    if (isNull(raw, span)) continue;
-    if (!isString(raw, span)) return undefined;
-    const text = decodeString(raw, span);
-    if (name === "CODE") code = text;
-    else message = text;
-  }
-  return { code, message, details };
 }
 
 /** Indent a validated value without changing any token, including number and escape spellings. */

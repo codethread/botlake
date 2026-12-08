@@ -21,7 +21,8 @@ import {
   runtimeScriptUnavailable,
 } from "../../src/domain/lake/workspace.ts";
 import { frame } from "../../src/domain/wire/client.ts";
-import { wireReply } from "./go-vectors.ts";
+import { expectProtocol } from "../wire/protocol.ts";
+import { wireReply } from "./protocol-vectors.ts";
 import { bytes, reply, text } from "./support.ts";
 
 function feed(registry: Registry, path: string, events: readonly RegistryEvent[]) {
@@ -243,10 +244,11 @@ describe("environment changes", () => {
   test.each([
     ["env-add", "sample"],
     ["env-remove", undefined],
-  ] as const)("%s result matches Go", (operation, value) => {
+  ] as const)("%s result has the protocol shape", (operation, value) => {
     const valid = validateEnvChange(operation, { name: "BOTLAKE_PARITY_VALUE", value });
     if (Result.isFailure(valid)) throw new Error(valid.failure);
-    expect(text(frame({ ok: true, result: envChangeResult(valid.success) }))).toBe(
+    expectProtocol(
+      text(frame({ ok: true, result: envChangeResult(valid.success) })),
       wireReply(operation),
     );
   });

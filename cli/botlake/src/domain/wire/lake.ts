@@ -1,14 +1,10 @@
-/**
- * Lake wire version 1, between the supervisor and one `runner.ts`: the launch value, control
- * lines on the runner's stdin, reply lines on its descriptor 3, and invocation frames on its
- * HTTP socket. The supervisor carries its own copy because each lake installs its own Core.
- */
+/** Lake wire version 1: launch value, lifecycle control and reply lines, and invocation frames. */
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 
 import type { DrainReason } from "./client.ts";
-import { DecodeError, decodeObject } from "./decode.ts";
-import { encodeLine, encodeValue } from "./encode.ts";
-import { fitsFloat64 } from "./go-value.ts";
+import { decoder, Raw, type DecodeError } from "./envelope.ts";
+import { jsonLine } from "./frames.ts";
 
 export const lakeWireVersion = 1;
 
@@ -19,31 +15,50 @@ export interface Launch {
   readonly socket: string;
   /** The supervisor's socket, for the lake's own requests. */
   readonly botlakeSocket: string;
-  /** Null when the caller supplied none, as Go writes a nil map. */
+  /** The caller's environment overlay, null when none was supplied. */
   readonly env: Readonly<Record<string, string>> | null;
 }
 
+const writeLaunch = Schema.encodeSync(
+  Schema.Struct({
+    workspace: Schema.String,
+    generation: Schema.String,
+    socket: Schema.String,
+    botlakeSocket: Schema.String,
+    env: Schema.Record(Schema.String, Schema.String),
+  }),
+);
+
 /** The `BOTLAKE_LAUNCH` environment value. */
 export function encodeLaunch(launch: Launch): string {
-  return new TextDecoder().decode(encodeValue({ ...launch }));
+  return JSON.stringify(writeLaunch({ ...launch, env: launch.env ?? {} }));
 }
 
-/** Lets a prepared lake open its socket. */
+const controlFields = { v: Schema.Literal(lakeWireVersion), generation: Schema.String };
+const writeActivate = Schema.encodeSync(
+  Schema.Struct({ ...controlFields, kind: Schema.Literal("activate") }),
+);
+const writeDrain = Schema.encodeSync(
+  Schema.Struct({
+    ...controlFields,
+    kind: Schema.Literal("drain"),
+    reason: Schema.Literals(["stop", "restart"]),
+    finish_ms: Schema.Int,
+  }),
+);
+
 export function encodeActivate(generation: string): Uint8Array {
-  return encodeLine({ v: lakeWireVersion, kind: "activate", generation });
+  return jsonLine(writeActivate({ v: lakeWireVersion, kind: "activate", generation }));
 }
 
-/** Asks a ready lake to finish admitted work within `finishMs`, then stop. */
 export function encodeDrain(generation: string, reason: DrainReason, finishMs: number): Uint8Array {
-  return encodeLine({ v: lakeWireVersion, kind: "drain", generation, reason, finish_ms: finishMs });
+  return jsonLine(
+    writeDrain({ v: lakeWireVersion, kind: "drain", generation, reason, finish_ms: finishMs }),
+  );
 }
 
-/**
- * One reply line, decoded into every member any reply kind may carry, as Go does. Which members a
- * kind requires, and what a mismatch means, belongs to the lifecycle.
- */
+/** One control reply. The lifecycle interprets its kind and validates the handshake. */
 export interface LakeReply {
-  /** `prepared`, `ready`, `stopped` or `failed`; anything else is a protocol violation. */
   readonly kind: string;
   readonly v: number;
   readonly generation: string;
@@ -53,42 +68,37 @@ export interface LakeReply {
   /** The `ready` info object's bytes, forwarded by `lake-info`. */
   readonly info: Uint8Array | undefined;
   readonly phase: string;
-  /** The `failed` error value's bytes. */
+  /** The `failed` error object's bytes. */
   readonly error: Uint8Array | undefined;
 }
 
+const readLakeReply = decoder(
+  Schema.Struct({
+    v: Schema.optionalKey(Schema.Int),
+    kind: Schema.optionalKey(Schema.String),
+    generation: Schema.optionalKey(Schema.String),
+    wire_version: Schema.optionalKey(Schema.Int),
+    name: Schema.optionalKey(Schema.String),
+    core_version: Schema.optionalKey(Schema.String),
+    info: Schema.optionalKey(Raw),
+    phase: Schema.optionalKey(Schema.String),
+    error: Schema.optionalKey(Raw),
+  }),
+  { info: "object-span", error: "object-span" },
+);
+
 export function decodeLakeReply(line: Uint8Array): Result.Result<LakeReply, DecodeError> {
-  const decoded = Result.map(
-    decodeObject(line, {
-      v: "integer",
-      kind: "string",
-      generation: "string",
-      wire_version: "integer",
-      name: "string",
-      core_version: "string",
-      info: "object",
-      phase: "string",
-      error: "raw",
-    }),
-    (reply) => ({
-      kind: reply.kind,
-      v: reply.v,
-      generation: reply.generation,
-      wireVersion: reply.wire_version,
-      name: reply.name,
-      coreVersion: reply.core_version,
-      info: reply.info,
-      phase: reply.phase,
-      error: reply.error,
-    }),
-  );
-  // Go decodes `info` and `error` into `any`, where a number that overflows float64 fails.
-  if (Result.isFailure(decoded)) return decoded;
-  const { info, error } = decoded.success;
-  if ([info, error].every((value) => value === undefined || fitsFloat64(value))) return decoded;
-  return Result.fail(
-    new DecodeError({ message: "json: cannot unmarshal number into Go value of type float64" }),
-  );
+  return Result.map(readLakeReply(line), (reply) => ({
+    kind: reply.kind ?? "",
+    v: reply.v ?? 0,
+    generation: reply.generation ?? "",
+    wireVersion: reply.wire_version ?? 0,
+    name: reply.name ?? "",
+    coreVersion: reply.core_version ?? "",
+    info: reply.info,
+    phase: reply.phase ?? "",
+    error: reply.error,
+  }));
 }
 
 /** One invocation response frame. Values stay as the lake wrote them. */
@@ -99,25 +109,26 @@ export interface InvokeFrame {
   /** The value's bytes, `null` included; undefined when absent. */
   readonly value: Uint8Array | undefined;
   readonly contentType: string;
-  /** The error value's bytes; undefined when absent. */
   readonly error: Uint8Array | undefined;
 }
 
+const readInvokeFrame = decoder(
+  Schema.Struct({
+    kind: Schema.String,
+    invocation_id: Schema.String,
+    value: Schema.optionalKey(Raw),
+    content_type: Schema.optionalKey(Schema.String),
+    error: Schema.optionalKey(Raw),
+  }),
+  { value: "raw", error: "object-span" },
+);
+
 export function decodeInvokeFrame(line: Uint8Array): Result.Result<InvokeFrame, DecodeError> {
-  return Result.map(
-    decodeObject(line, {
-      kind: "string",
-      invocation_id: "string",
-      value: "raw",
-      content_type: "string",
-      error: "raw",
-    }),
-    (frame) => ({
-      kind: frame.kind,
-      invocationId: frame.invocation_id,
-      value: frame.value,
-      contentType: frame.content_type,
-      error: frame.error,
-    }),
-  );
+  return Result.map(readInvokeFrame(line), (frame) => ({
+    kind: frame.kind,
+    invocationId: frame.invocation_id,
+    value: frame.value,
+    contentType: frame.content_type ?? "",
+    error: frame.error,
+  }));
 }

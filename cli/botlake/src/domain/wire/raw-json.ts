@@ -1,7 +1,7 @@
 import * as Data from "effect/Data";
 import * as Result from "effect/Result";
 
-/** Go's encoding/json nesting limit; one more level is a syntax error there and here. */
+/** Cap the scanner stack at 10,000 nested containers, independent of the line-size limit. */
 export const maxDepth = 10_000;
 
 /** A half-open byte range `[start, end)` into the scanned bytes. */
@@ -13,8 +13,8 @@ export interface Span {
 /** One top-level member of an object, by its decoded name. */
 export interface Member {
   readonly name: string;
-  /** From the opening quote of the name to the end of the value. */
-  readonly member: Span;
+  /** Offset of the opening quote of the name. */
+  readonly start: number;
   readonly value: Span;
 }
 
@@ -24,23 +24,28 @@ export class JsonSyntaxError extends Data.TaggedError("JsonSyntaxError")<{
   readonly offset: number;
 }> {}
 
-const utf8 = new TextDecoder("utf-8", { fatal: true });
+const utf8 = new TextDecoder();
+const noRepeats = new Set<string>();
 
 /** One scanned JSON value, with the top-level members when it is an object. */
 export interface Scanned {
   readonly value: Span;
-  /** In order, duplicates included; undefined unless the value is an object. */
+  /** In order; undefined unless the value is an object. */
   readonly members: readonly Member[] | undefined;
 }
 
 /**
  * Validates that `bytes` hold exactly one JSON value, optionally surrounded by whitespace.
  * Numbers are checked against the grammar and never decoded. Strings must be valid UTF-8.
+ * The root object rejects repeated decoded names unless the caller explicitly allows them.
  */
-export function scan(bytes: Uint8Array, depth = maxDepth): Result.Result<Scanned, JsonSyntaxError> {
+export function scan(
+  bytes: Uint8Array,
+  allowRepeated: ReadonlySet<string> | "all" = noRepeats,
+): Result.Result<Scanned, JsonSyntaxError> {
   const members: Member[] = [];
   try {
-    const value = scanOrThrow(bytes, depth, members);
+    const value = scanOrThrow(bytes, members, allowRepeated);
     return Result.succeed({
       value,
       members: bytes[value.start] === LEFT_BRACE ? members : undefined,
@@ -71,11 +76,13 @@ export function isObject(bytes: Uint8Array, span: Span): boolean {
   return bytes[span.start] === LEFT_BRACE;
 }
 
-/** Decodes a scanned string span. A lone surrogate escape becomes U+FFFD, as in Go. */
+/** Decodes a string span whose syntax and UTF-8 were already validated by the scanner. */
 export function decodeString(bytes: Uint8Array, span: Span): string {
-  const value: unknown = JSON.parse(utf8.decode(slice(bytes, span)));
+  const text = utf8.decode(slice(bytes, span));
+  if (!text.includes("\\")) return text.slice(1, -1);
+  const value: unknown = JSON.parse(text);
   if (typeof value !== "string") throw new TypeError("span is not a JSON string");
-  return value.toWellFormed();
+  return value;
 }
 
 const TAB = 0x09;
@@ -111,9 +118,14 @@ const simpleEscapes: ReadonlySet<number | undefined> = new Set(encoder.encode('"
  * One pass over `bytes` with an explicit container stack, so depth costs no call stack. When the
  * root is an object, its top-level members are appended to `members`.
  */
-function scanOrThrow(bytes: Uint8Array, depth: number, members: Member[]): Span {
+function scanOrThrow(
+  bytes: Uint8Array,
+  members: Member[],
+  allowRepeated: ReadonlySet<string> | "all",
+): Span {
   const length = bytes.length;
   const stack: number[] = [];
+  let seen: Set<string> | undefined;
   let i = whitespace(bytes, 0);
   const start = i;
   // The member being read at depth one: its name and where its name and value begin.
@@ -141,12 +153,24 @@ function scanOrThrow(bytes: Uint8Array, depth: number, members: Member[]): Span 
     i = whitespace(bytes, i);
     if (stack.length === 1) {
       name = decodeString(bytes, { start: keyStart, end: keyEnd });
+      if (allowRepeated !== "all") {
+        // Most envelopes carry only a few members; use the spans already collected. Use a set
+        // for larger objects so a line with many small keys still takes linear time.
+        if (members.length === 8) seen = new Set(members.map((member) => member.name));
+        let repeated = false;
+        if (seen !== undefined) {
+          repeated = seen.has(name);
+          seen.add(name);
+        } else repeated = hasMember(members, name);
+        if (repeated && !allowRepeated.has(name))
+          fail(`repeated member ${JSON.stringify(name)}`, keyStart);
+      }
       nameStart = keyStart;
       valueStart = i;
     }
   };
   const open = (container: number) => {
-    if (stack.length >= depth) fail("exceeded max depth");
+    if (stack.length >= maxDepth) fail("JSON nesting limit exceeded");
     stack.push(container);
     i = whitespace(bytes, i + 1);
   };
@@ -179,13 +203,14 @@ function scanOrThrow(bytes: Uint8Array, depth: number, members: Member[]): Span 
       if (stack.length === 1 && stack[0] === RIGHT_BRACE)
         members.push({
           name,
-          member: { start: nameStart, end: i },
+          start: nameStart,
           value: { start: valueStart, end: i },
         });
       const container = stack.at(-1);
       if (container === undefined) {
         const end = i;
-        if (whitespace(bytes, i) !== length) fail("expected one JSON value", whitespace(bytes, i));
+        i = whitespace(bytes, i);
+        if (i !== length) fail("expected one JSON value");
         return { start, end };
       }
       i = whitespace(bytes, i);
@@ -202,13 +227,18 @@ function scanOrThrow(bytes: Uint8Array, depth: number, members: Member[]): Span 
   }
 }
 
+function hasMember(members: readonly Member[], name: string): boolean {
+  for (const member of members) if (member.name === name) return true;
+  return false;
+}
+
 function literal(
   bytes: Uint8Array,
   i: number,
   fail: (message: string, offset?: number) => never,
 ): number {
   const word = literals.get(bytes[i]);
-  if (word === undefined) return fail("invalid character looking for beginning of value", i);
+  if (word === undefined) return fail("expected a JSON value", i);
   word.forEach((expected, k) => {
     if (bytes[i + k] !== expected) fail("invalid literal", i + k);
   });
@@ -304,7 +334,7 @@ function string(
 function escapeWidth(bytes: Uint8Array, i: number): number {
   const escape = bytes[i + 1];
   if (escape !== 0x75) return simpleEscapes.has(escape) ? 2 : 0;
-  return [2, 3, 4, 5].every((k) => hex(bytes[i + k])) ? 6 : 0;
+  return hex(bytes[i + 2]) && hex(bytes[i + 3]) && hex(bytes[i + 4]) && hex(bytes[i + 5]) ? 6 : 0;
 }
 
 /** The length of the well-formed UTF-8 sequence at `i` (Unicode table 3-7), or 0. */

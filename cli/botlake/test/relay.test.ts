@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { expectProtocol } from "./wire/protocol.ts";
+
 const main = fileURLToPath(new URL("../src/entrypoints/main.ts", import.meta.url));
 const client = new URL("../src/entrypoints/client.ts", import.meta.url).href;
 const presenter = new URL("../src/entrypoints/output.ts", import.meta.url).href;
@@ -136,7 +138,7 @@ const rawPretty = String.raw`{
   "escape": "\u003c\"\n"
 }`;
 
-test("writes the Go request line without half-closing, then relays raw output and diagnostics", async () => {
+test("writes the request line without half-closing, then relays raw output and diagnostics", async () => {
   const { home, request, halfClosed, output } = await exchange(
     ` {\n"ok":true, "result":${raw}, "diagnostics":"first\\nlast"}\n`,
     { operation: "lake-install-start" },
@@ -144,9 +146,17 @@ test("writes the Go request line without half-closing, then relays raw output an
   expect(halfClosed).toBe(false);
   const id = /"request_id":"([A-Z2-7]{26})"/u.exec(request)?.[1];
   expect(id).toBeDefined();
-  expect(request).toBe(
-    String.raw`{"protocol_version":1,"request_id":${JSON.stringify(id)},"operation":"lake-install-start","workspace":"target","cwd":${JSON.stringify(home)},"payload":{"env":{"A":"first","Z":"\u003c\u0026\u003e"}}}` +
-      "\n",
+  expect(request).toEndWith("\n");
+  expectProtocol(
+    request,
+    JSON.stringify({
+      protocol_version: 1,
+      request_id: id,
+      operation: "lake-install-start",
+      workspace: "target",
+      cwd: home,
+      payload: { env: { A: "first", Z: "<&>" } },
+    }),
   );
   expect(output).toEqual({ code: 0, stdout: `${raw}\n`, stderr: "first\nlast" });
 });
@@ -219,11 +229,13 @@ test("reports malformed and unsupported replies and gives the Go-compatible dial
     ],
     ['{"ok":true,"result":42}\n{}', "expected one JSON value"],
   ] as const) {
-    expect((await exchange(reply, { mode: "json" })).output).toEqual({
-      code: 1,
-      stdout: "",
-      stderr: `${JSON.stringify({ code: "cli", details: null, message, type: "local" })}\n`,
-    });
+    const { output } = await exchange(reply, { mode: "json" });
+    expect(output).toMatchObject({ code: 1, stdout: "" });
+    if (!("stderr" in output)) throw new Error("expected a pipe");
+    expectProtocol(
+      output.stderr,
+      JSON.stringify({ code: "cli", details: null, message, type: "local" }),
+    );
   }
   const { home, output } = await exchange(null);
   expect(output).toEqual({
@@ -291,7 +303,7 @@ test("CLI dispatch sends install options, full caller env and logical cwd, and r
     request_id: requestId,
     operation: "inspect",
     cwd: inspect.home,
-    payload: null,
+    payload: {},
   });
   expect(inspect.output).toEqual({ code: 0, stdout: '{"ready":true}\n', stderr: "" });
 });

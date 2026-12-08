@@ -3,8 +3,7 @@ import { isAbsolute } from "node:path";
 import { getSystemErrorMessage } from "node:util";
 
 import { lookPath } from "../adapters/go-path.ts";
-import { goSignalText } from "../domain/go-signal.ts";
-import { compareBytes, encodeLine } from "../domain/wire/encode.ts";
+import { encodeLine } from "../domain/wire/frames.ts";
 import { call } from "./client.ts";
 import { jsonFailure, printFailure, readReply, replyFailure } from "./output.ts";
 import { selectWorkspace } from "./workspace.ts";
@@ -101,8 +100,7 @@ async function build(plan: Plan, env: Record<string, string>): Promise<void> {
   }
   const code = await child.exited;
   const signal = child.signalCode;
-  if (signal !== null)
-    throw failed(`signal: ${goSignalText(signal, process.platform) ?? `signal ${signal}`}`);
+  if (signal !== null) throw failed(`signal: ${signal}`);
   if (code !== 0) throw failed(`exit status ${code}`);
   process.stdout.write(encodeLine({ operation: "bin build", bin: plan.bin, exit: 0 }));
 }
@@ -184,13 +182,13 @@ function strings(value: unknown): string[] {
   return value;
 }
 
-/** The caller's environment with the plan's overlay, keys in Go's bytewise order. */
+/** The caller's environment with the plan's overlay. */
 function environment(overlay: Readonly<Record<string, string>>): Record<string, string> {
   const values = new Map<string, string>();
   for (const [key, value] of Object.entries(process.env))
     if (value !== undefined) values.set(key, value);
   for (const [key, value] of Object.entries(overlay)) values.set(key, value);
-  return Object.fromEntries([...values].toSorted(([a], [b]) => compareBytes(a, b)));
+  return Object.fromEntries(values);
 }
 
 /** A failed system call as Go's `syscall.Errno` prints it. */

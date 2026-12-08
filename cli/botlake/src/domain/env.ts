@@ -1,8 +1,8 @@
 /** `env-add` and `env-remove`: changes to the environment supervisor-launched processes inherit. */
 import * as Result from "effect/Result";
+import type { Json } from "effect/Schema";
 
 import type { EnvChange } from "./wire/client.ts";
-import type { GoJson } from "./wire/encode.ts";
 
 export type EnvAction = "add" | "remove";
 
@@ -34,6 +34,6 @@ export function validateEnvChange(
 }
 
 /** The success result Go returns. */
-export function envChangeResult(change: ValidEnvChange): GoJson {
+export function envChangeResult(change: ValidEnvChange): Json {
   return { name: change.name, action: change.action };
 }

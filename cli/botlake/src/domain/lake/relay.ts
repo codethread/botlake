@@ -1,6 +1,6 @@
 /**
  * The relay translator: a pure reducer from one invocation's lake frames, its member's drain and
- * its upstream end to the frames the caller receives. It keeps Go's orderings: at most one
+ * its upstream end to the frames the caller receives. It preserves the delivery contract: at most one
  * terminal frame, an opener before any stream terminal, `uncertain` for a drain that interrupts an
  * admitted call, and no fabricated terminal when the lake disappears without a drain.
  */
@@ -18,8 +18,8 @@ import {
   streamItem,
   streamOpener,
 } from "../wire/client.ts";
-import { decodeString, isString, scan } from "../wire/json.ts";
 import { decodeInvokeFrame } from "../wire/lake.ts";
+import { decodeString, isString, scan } from "../wire/raw-json.ts";
 
 export interface RelayState {
   readonly requestId: string;
@@ -99,7 +99,6 @@ function translate(state: RelayState, line: Uint8Array): RelayStep {
   const streaming = state.phase === "streaming";
   switch (lake.kind) {
     case "result":
-      // Go writes a unary result even after an opener; that breaks the stream contract.
       if (streaming) return abandon(state, "lake returned a result inside a stream");
       return finish(state, resultFrame(lake.value, lake.contentType));
     case "stream": {
@@ -159,16 +158,12 @@ function abandon(state: RelayState, anomaly: string): RelayStep {
   return { state: { ...state, phase: "done" }, frames: [], anomaly };
 }
 
-/**
- * The error's `code`, as Go reads it into `struct{ Code string }` ignoring the error: names match
- * case-insensitively, the last string wins, and null or other types leave it unchanged.
- */
-function errorCode(error: Uint8Array): string {
+/** Inspect only the exact `code` member; never normalize the forwarded error. */
+function errorCode(error: Uint8Array): string | undefined {
   const scanned = scan(error);
-  if (Result.isFailure(scanned)) return "";
-  let code = "";
-  for (const member of scanned.success.members ?? [])
-    if (member.name.toLowerCase() === "code" && isString(error, member.value))
-      code = decodeString(error, member.value);
-  return code;
+  if (Result.isFailure(scanned)) return undefined;
+  const code = scanned.success.members?.find((member) => member.name === "code");
+  return code !== undefined && isString(error, code.value)
+    ? decodeString(error, code.value)
+    : undefined;
 }

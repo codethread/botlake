@@ -6,7 +6,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { buildInspectSnapshot } from "../src/application/inspect.ts";
 import { invocationInspection } from "../src/application/invocation-inspection.ts";
-import { encodeValue } from "../src/domain/wire/encode.ts";
+import { encodeValue } from "../src/domain/wire/frames.ts";
 import { bytes, reply, text } from "./lake/support.ts";
 import { crashed, frameLine, harness, run, tick, until } from "./supervisor-harness.ts";
 

@@ -80,7 +80,7 @@ test("restart-host collects stop failures, still drains the later lakes, and res
       yield* h.answerDrain(gamma, "restart");
 
       expect(yield* restarted.finished).toEqual([
-        botlakeError("lake stop failed: boom\nlake exited during stop: exit status 1"),
+        botlakeError('lake stop failed: "boom"\nlake exited during stop: exit status 1'),
       ]);
       expect(h.custodyEvents).toEqual([
         `open ${alphaPath}`,
@@ -121,8 +121,8 @@ test("restart-host collects replacement failures and still restores a healthy si
 
       expect(yield* restarted.finished).toEqual([
         botlakeError(
-          `restart ${alphaPath}: lake prepare failed: bad configuration\n` +
-            `restart ${betaPath}: lake prepare failed: bad configuration`,
+          `restart ${alphaPath}: lake prepare failed: "bad configuration"\n` +
+            `restart ${betaPath}: lake prepare failed: "bad configuration"`,
         ),
       ]);
       expect(yield* h.call({ operation: "lake-list" }).finished).toEqual([

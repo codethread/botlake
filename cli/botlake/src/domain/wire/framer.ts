@@ -34,15 +34,10 @@ export interface LineFramer {
 }
 
 /**
- * Splits a byte stream into lines as Go's `bufio.Scanner` does with `ScanLines` and
- * `Buffer(_, limit)`: a line ends at LF and loses one trailing CR, and the line plus its LF must
- * fit in `limit` bytes. Lines before an overlong one are still returned; after it every call
- * fails. Returned lines may share memory with the pushed chunk, so consume them before reusing
- * it; unfinished bytes are copied.
- *
- * Go can accept a final unterminated line of exactly `limit` bytes when its reader returns the
- * last bytes together with end of input. That depends on read sizes, so here the cap is always
- * `limit - 1` bytes before the LF. Supervisor peers end every line with LF.
+ * Splits at LF and removes at most one CR immediately before the line ends. With or without LF,
+ * a line may have at most `limit - 1` bytes before LF, including CR. Lines before an overlong one
+ * are still returned; after it every call fails. Completed lines may share memory with the chunk;
+ * unfinished bytes are copied.
  */
 export function lineFramer(limit: number): LineFramer {
   let pending: Uint8Array[] = [];

@@ -1,6 +1,7 @@
+import type { Json } from "effect/Schema";
+
 import type { CustodySnapshot } from "../domain/custody-status.ts";
 import type { SupervisorFacts } from "../domain/lake/registry.ts";
-import type { GoJson } from "../domain/wire/encode.ts";
 import type { ListenerStats } from "../ports/listener.ts";
 import type { LogStats } from "../ports/logging.ts";
 import { inspectIdentity, inspectPath, inspectionSampleLimit } from "./inspection-limits.ts";
@@ -51,7 +52,7 @@ export function buildInspectSnapshot(options: InspectOptions) {
     bufferedBytes: listenerBytes + upstreamBytes + memberSnapshot.invocations.bufferedBytes,
     custody: inspectCustody(custody),
     memory: { ...options.memory },
-  } satisfies GoJson;
+  } satisfies Json;
 }
 
 function inspectCustody(custody: CustodySnapshot) {

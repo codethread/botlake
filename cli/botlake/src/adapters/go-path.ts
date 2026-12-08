@@ -3,8 +3,6 @@ import { accessSync, constants, lstatSync, readlinkSync, statSync } from "node:f
 import { dirname, isAbsolute, join, normalize, resolve } from "node:path";
 import { getSystemErrorMessage } from "node:util";
 
-import { goQuote } from "../domain/wire/go-value.ts";
-
 export function hasCode(error: unknown, code: string): boolean {
   return error instanceof Error && "code" in error && error.code === code;
 }
@@ -75,11 +73,11 @@ export function lookPath(command: string, path: string | undefined): string {
     if (!executable(candidate)) continue;
     if (!isAbsolute(candidate))
       throw new Error(
-        `exec: ${goQuote(command)}: cannot run executable found relative to current directory`,
+        `exec: ${JSON.stringify(command)}: cannot run executable found relative to current directory`,
       );
     return candidate;
   }
-  throw new Error(`exec: ${goQuote(command)}: executable file not found in $PATH`);
+  throw new Error(`exec: ${JSON.stringify(command)}: executable file not found in $PATH`);
 }
 
 function executable(path: string): boolean {

@@ -157,7 +157,7 @@ test("a successful install still returns diagnostics if the member cannot start"
         }),
       );
       expect(yield* call.finished).toEqual([
-        { ...botlakeError("lake prepare failed: bad config"), diagnostics: "installed\n" },
+        { ...botlakeError('lake prepare failed: "bad config"'), diagnostics: "installed\n" },
       ]);
     }),
   ));

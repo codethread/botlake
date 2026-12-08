@@ -53,7 +53,7 @@ describe("requests", () => {
           },
         ]);
         expect(
-          yield* h.call({ operation: "invoke", workspace: "alpha", payload: null }).finished,
+          yield* h.call({ operation: "invoke", workspace: "alpha", payload: [] }).finished,
         ).toEqual([botlakeError("invoke payload must be an object")]);
         expect(h.custodyEvents).toEqual(["open /w/alpha"]);
       }),
@@ -205,7 +205,7 @@ describe("replies racing deadlines and exits", () => {
           reply({ kind: "failed", generation: runner.generation, phase: "activate", error }),
         );
         yield* runner.exit(crashed);
-        expect(yield* started.finished).toEqual([botlakeError("lake activate failed: boom")]);
+        expect(yield* started.finished).toEqual([botlakeError('lake activate failed: "boom"')]);
       }),
     ));
 });
@@ -273,7 +273,7 @@ describe("lifecycle", () => {
             error: bytes('"boom"'),
           }),
         );
-        const failure = "Lake recovery failed for /w/alpha: lake prepare failed: boom";
+        const failure = 'Lake recovery failed for /w/alpha: lake prepare failed: "boom"';
         yield* until(() => (messages(logs).includes(failure) ? true : undefined));
         yield* tick;
         expect(yield* h.call({ operation: "lake-list" }).finished).toEqual([

@@ -12,10 +12,10 @@ import { nativeJobs } from "../adapters/jobs.ts";
 import { loadNative } from "../adapters/native.ts";
 import { type Ending, runEvaluator } from "../application/evaluation.ts";
 import { runtimeScriptCandidates, runtimeScriptUnavailable } from "../domain/lake/workspace.ts";
-import { encodeValue } from "../domain/wire/encode.ts";
+import { encodeValue } from "../domain/wire/frames.ts";
 import { Jobs, type JobExit, type JobSpec } from "../ports/jobs.ts";
 import { resolveLake, socketPath } from "./client.ts";
-import { jsonFailure, printJsonResult, readStrictReply, replyFailure } from "./output.ts";
+import { jsonFailure, printJsonResult, readReply, replyFailure } from "./output.ts";
 import { callerCwd } from "./workspace.ts";
 
 export interface EvalInput {
@@ -128,7 +128,7 @@ function render(ended: Ending, result: () => Uint8Array): void {
     if (failure !== undefined) throw failure;
     throw new Error("eval exited without a result; use return instead of process.exit");
   }
-  const frame = readStrictReply(raw);
+  const frame = readReply(raw);
   if (!frame.ok) throw replyFailure(frame.error);
   if (failure !== undefined) throw failure;
   printJsonResult(frame.result);

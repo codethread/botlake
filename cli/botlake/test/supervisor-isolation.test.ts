@@ -70,3 +70,27 @@ test("request, handle and workspace faults leave a sibling routable and inspect 
       expect((yield* stopped.finished)[0]).toMatchObject({ ok: true });
     }),
   ));
+
+test("ambiguous or malformed request envelopes each receive one error frame", () =>
+  run(() =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const base = '{"protocol_version":1,"request_id":"r","operation":"status"';
+      for (const request of [
+        bytes(`${base},"oper\\u0061tion":"stop"}\n`),
+        bytes(`${base},"__proto__":null}\n`),
+        bytes(`${base},"extra":1}\n`),
+        Buffer.concat([bytes(`${base},"workspace":"`), Uint8Array.of(0xff), bytes('"}\n')]),
+        bytes(`${base}} {}\n`),
+      ]) {
+        const frames = yield* h.callRaw(request).finished;
+        const message: unknown = expect.any(String);
+        expect(frames).toEqual([
+          {
+            ok: false,
+            error: { type: "error", code: "botlake", message },
+          },
+        ]);
+      }
+    }),
+  ));

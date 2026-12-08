@@ -1,9 +1,10 @@
 /** Replays recorded relay cases through the translator and the real framer. */
-import { describe, expect, test } from "bun:test";
+import { describe, test } from "bun:test";
 
 import { notAdmitted, openRelay, relay, type RelayInput } from "../../src/domain/lake/relay.ts";
 import { invokeFrameLimit, lineFramer } from "../../src/domain/wire/framer.ts";
-import { frames, observation } from "./go-vectors.ts";
+import { expectProtocol } from "../wire/protocol.ts";
+import { frames, observation } from "./protocol-vectors.ts";
 import { bytes, text } from "./support.ts";
 
 // -- Lake inputs, as the synthetic runner writes them --
@@ -28,7 +29,7 @@ const drained = lakeFrame(
 );
 
 /** Each relay case's response body. */
-const bodies: Readonly<Record<string, string>> = {
+const bodies = {
   "unary-result": lakeFrame(
     "result",
     `,"content_type":"application/json","value":{"markup":"<&>", "raw":[1e2, -0, 9007199254740993]}`,
@@ -71,39 +72,13 @@ function translate(
   return out;
 }
 
-// These frames preserve the lake's original number tokens and may change escaping and whitespace.
-const tokenComparedFrames = new Map([
-  ["unary-result", 0],
-  ["lake-error-before-opener", 0],
-  ["lake-error-after-opener", 2],
-]);
-
-/** Lexical tokens, with strings unescaped and whitespace dropped. */
-function tokens(json: string): string[] {
-  return [
-    ...json.matchAll(
-      /"(?:\\.|[^"\\])*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|[{}[\]:,]/gu,
-    ),
-  ].map(([token]) => (token.startsWith('"') ? JSON.stringify(JSON.parse(token)) : token));
-}
-
-function expectFrames(name: string, actual: readonly string[], expected: readonly string[]) {
-  expect(actual).toHaveLength(expected.length);
-  expected.forEach((go, index) => {
-    if (tokenComparedFrames.get(name) === index)
-      expect(tokens(actual[index] ?? "")).toEqual(tokens(go));
-    else expect(actual[index]).toBe(go);
-  });
-}
-
 describe("relay vectors", () => {
-  test.each(Object.keys(bodies))("%s", (name) => {
-    expectFrames(name, translate(name, [bodies[name] ?? ""]), frames(observation(name)));
+  test.each(Object.entries(bodies))("%s", (name, body) => {
+    expectProtocol(translate(name, [body]), frames(observation(name)));
   });
 
   test("non-200-reply", () => {
-    expectFrames(
-      "non-200-reply",
+    expectProtocol(
       translate("non-200-reply", [
         { type: "rejected", message: "lake rejected invocation: fixture rejected" },
       ]),
@@ -116,7 +91,7 @@ describe("relay vectors", () => {
       open + item,
       { type: "end", error: "ECONNRESET" },
     ]);
-    expectFrames("lake-death-mid-stream", written, frames(observation("lake-death-mid-stream")));
+    expectProtocol(written, frames(observation("lake-death-mid-stream")));
   });
 
   describe.each(["stop", "restart"] as const)("%s-drain", (reason) => {
@@ -126,11 +101,11 @@ describe("relay vectors", () => {
     const draining: RelayInput = { type: "drain", reason };
 
     test("a new request is not admitted", () => {
-      expect([text(notAdmitted(workspace, reason))]).toEqual(frames(recorded["notAdmitted"]));
+      expectProtocol([text(notAdmitted(workspace, reason))], frames(recorded["notAdmitted"]));
     });
     test("a held unary call is uncertain", () => {
       const written = translate("held-unary", [draining, drained], workspace);
-      expect(written).toEqual(frames(recorded["uncertain"]));
+      expectProtocol(written, frames(recorded["uncertain"]));
     });
     test("a unary call may complete during the drain", () => {
       const written = translate(
@@ -138,15 +113,15 @@ describe("relay vectors", () => {
         [draining, lakeFrame("result", ',"value":"finished while draining"')],
         workspace,
       );
-      expect(written).toEqual(frames(recorded["completed"]));
+      expectProtocol(written, frames(recorded["completed"]));
     });
     test("a held stream is interrupted after its items", () => {
       const written = translate("held-stream", [open + item, draining, drained], workspace);
-      expect(written).toEqual(frames(recorded["interruptedStream"]));
+      expectProtocol(written, frames(recorded["interruptedStream"]));
     });
     test("an opener during the drain precedes the terminal", () => {
       const written = translate("late-opener", [draining, open, drained], workspace);
-      expect(written).toEqual(frames(recorded["openerDuringDrain"]));
+      expectProtocol(written, frames(recorded["openerDuringDrain"]));
     });
   });
 });

@@ -19,7 +19,7 @@ function frame(limit: number, chunks: readonly Uint8Array[]): string[] | "too lo
   return lines;
 }
 
-/** Go's ScanLines over the whole input at once: split at LF, drop one CR, keep a final line. */
+/** Reference implementation over the whole input at once: split at LF, drop one CR, keep a final line. */
 function reference(input: string): string[] {
   const lines = input.split("\n");
   if (lines.at(-1) === "") lines.pop();
@@ -27,12 +27,26 @@ function reference(input: string): string[] {
 }
 
 describe("lineFramer", () => {
-  test("uses Go's caps", () => {
-    expect([requestLineLimit, lakeReplyLineLimit, invokeFrameLimit]).toEqual([
-      4 << 20,
-      1 << 20,
-      16 << 20,
-    ]);
+  test.each([
+    ["request", requestLineLimit, 4 << 20],
+    ["lake reply", lakeReplyLineLimit, 1 << 20],
+    ["invocation frame", invokeFrameLimit, 16 << 20],
+  ] as const)("%s fits exactly, and not one byte more", (_name, limit, expected) => {
+    expect(limit).toBe(expected);
+    const input = new Uint8Array(limit + 1).fill(0x20);
+    // A JSON value followed by padding and CRLF.
+    input[0] = 0x30;
+    input[limit - 2] = 0x0d;
+    input[limit - 1] = 0x0a;
+    const split = limit >> 1;
+    const framer = lineFramer(limit);
+    expect(framer.push(input.subarray(0, split)).error).toBeUndefined();
+    const boundary = framer.push(input.subarray(split, limit));
+    expect(boundary.error).toBeUndefined();
+    expect(boundary.lines[0]?.byteLength).toBe(limit - 2);
+    input[limit - 1] = 0x0d;
+    input[limit] = 0x0a;
+    expect(lineFramer(limit).push(input).error?.limit).toBe(limit);
   });
 
   test("splits at LF, drops one CR and keeps a final line without newline", () => {
@@ -43,7 +57,7 @@ describe("lineFramer", () => {
     expect(frame(64, [])).toEqual([]);
   });
 
-  test("matches Go however the input is chunked, splitting multibyte characters too", () => {
+  test("matches the reference however the input is chunked, splitting multibyte characters too", () => {
     const next = random(3);
     const pieces = ["a", "é", "😀", "\r", "\n", "\r\n", " ", '{"k":1}', "ﬀ"];
     for (let round = 0; round < 2000; round += 1) {
@@ -66,7 +80,7 @@ describe("lineFramer", () => {
     const limit = 16;
     expect(frame(limit, [bytes(`${"x".repeat(limit - 1)}\n`)])).toEqual(["x".repeat(limit - 1)]);
     expect(frame(limit, [bytes(`${"x".repeat(limit)}\n`)])).toBe("too long");
-    // CR counts towards the line, as it does in Go's buffer.
+    // CR counts towards the line.
     expect(frame(limit, [bytes(`${"x".repeat(limit - 1)}\r\n`)])).toBe("too long");
     expect(frame(limit, [bytes("x".repeat(limit - 1))])).toEqual(["x".repeat(limit - 1)]);
     expect(frame(limit, [bytes("x".repeat(limit))])).toBe("too long");

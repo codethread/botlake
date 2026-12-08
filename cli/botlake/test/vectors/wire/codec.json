@@ -1,13 +1,0 @@
-{
-  "source": "Go supervisor and admin client through scripts/capture-codec-vectors.ts",
-  "escapedError": {
-    "request": "{\"protocol_version\":1,\"request_id\":\"codec-<&>  \\b\\f\\n\\r\\t\\u0001\\u001f\\\"\\\\/é😀\\ud800x\",\"operation\":\"<&>  \\b\\f\\n\\r\\t\\u0001\\u001f\\\"\\\\/é😀\\ud800x\",\"workspace\":\"\",\"payload\":null}\n",
-    "reply": "{\"ok\":false,\"error\":{\"code\":\"botlake\",\"message\":\"unknown Botlake operation: \\u003c\\u0026\\u003e\\u2028\\u2029\\b\\f\\n\\r\\t\\u0001\\u001f\\\"\\\\/é😀�x\",\"type\":\"error\"}}\n"
-  },
-  "clientRequests": [
-    "{\"protocol_version\":1,\"request_id\":\"SZL5RKXWEKFRLAINMTLVY3G6OI\",\"operation\":\"env-add\",\"cwd\":\"/private/tmp/claude/codec-vectors-0N9DCn\",\"payload\":{\"name\":\"K\",\"value\":\"\\b\\f\\t\\n\\r\\u0001\\u001f\\\"\\\\/\\u003c\\u0026\\u003e😀\"}}\n",
-    "{\"protocol_version\":1,\"request_id\":\"UO5FIEA44NPFTRZ53VC4JGZRUD\",\"operation\":\"env-remove\",\"cwd\":\"/private/tmp/claude/codec-vectors-0N9DCn\",\"payload\":{\"name\":\"K\"}}\n",
-    "{\"protocol_version\":1,\"request_id\":\"AEWSFVFDPBM5YTCEZQLBQYOGEP\",\"operation\":\"status\",\"cwd\":\"/private/tmp/claude/codec-vectors-0N9DCn\",\"payload\":null}\n",
-    "{\"protocol_version\":1,\"request_id\":\"LMPSX7YQV6UCTRZE4PL6LZKP6I\",\"operation\":\"lake-list\",\"cwd\":\"/private/tmp/claude/codec-vectors-0N9DCn\",\"payload\":null}\n"
-  ]
-}

@@ -3,10 +3,11 @@
  * the supervisor owns written once by the supervisor.
  */
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 
-import { DecodeError } from "./decode.ts";
-import { concat, quote } from "./encode.ts";
-import { decodeString, isString, type Member, scan, slice } from "./json.ts";
+import { DecodeError } from "./envelope.ts";
+import { concat } from "./frames.ts";
+import { decodeString, isString, type Member, scan } from "./raw-json.ts";
 
 /** Members the supervisor writes. Every caller spelling of them is removed. */
 const injected = new Set(["workspace", "request_id", "generation", "invocation_id"]);
@@ -14,10 +15,7 @@ const injected = new Set(["workspace", "request_id", "generation", "invocation_i
 export interface InvokePayload {
   readonly bytes: Uint8Array;
   readonly members: readonly Member[];
-  /**
-   * The caller's `workspace` override: the last `workspace` member when it is a string, as Go's
-   * map decoding keeps the last duplicate and ignores a non-string value.
-   */
+  /** An optional workspace override; only the last supplied value can select a workspace. */
   readonly workspace: string | undefined;
 }
 
@@ -26,7 +24,7 @@ export function readInvokePayload(
   payload: Uint8Array | undefined,
 ): Result.Result<InvokePayload, DecodeError> {
   const bytes = payload ?? new Uint8Array();
-  const scanned = scan(bytes);
+  const scanned = scan(bytes, injected);
   if (Result.isFailure(scanned))
     return Result.fail(new DecodeError({ message: scanned.failure.message }));
   const { members } = scanned.success;
@@ -50,16 +48,31 @@ export interface Injected {
   readonly invocationId: string;
 }
 
+const writeInjected = Schema.encodeSync(
+  Schema.Struct({
+    workspace: Schema.String,
+    request_id: Schema.String,
+    generation: Schema.String,
+    invocation_id: Schema.String,
+  }),
+);
+
 /** The caller's other members byte for byte and in order, then the injected members once each. */
 export function buildInvocation(payload: InvokePayload, fields: Injected): Uint8Array {
   const parts: (string | Uint8Array)[] = ["{"];
   for (const member of payload.members) {
     if (injected.has(member.name)) continue;
-    parts.push(slice(payload.bytes, member.member), ",");
+    parts.push(payload.bytes.subarray(member.start, member.value.end), ",");
   }
   parts.push(
-    `"workspace":${quote(fields.workspace)},"request_id":${quote(fields.requestId)},` +
-      `"generation":${quote(fields.generation)},"invocation_id":${quote(fields.invocationId)}}`,
+    JSON.stringify(
+      writeInjected({
+        workspace: fields.workspace,
+        request_id: fields.requestId,
+        generation: fields.generation,
+        invocation_id: fields.invocationId,
+      }),
+    ).slice(1),
   );
   return concat(parts);
 }

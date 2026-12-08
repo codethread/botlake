@@ -3,12 +3,11 @@ import { describe, expect, test } from "bun:test";
 import * as Result from "effect/Result";
 
 import { buildInvocation, readInvokePayload } from "../../src/domain/wire/invocation.ts";
-import { scan, slice } from "../../src/domain/wire/json.ts";
+import { scan } from "../../src/domain/wire/raw-json.ts";
 import { bytes, generate, random, text } from "./support.ts";
 
 const fields = { workspace: "/w<&>", requestId: "r", generation: "g", invocationId: "i" };
-const injected =
-  '"workspace":"/w\\u003c\\u0026\\u003e","request_id":"r","generation":"g","invocation_id":"i"';
+const injected = '"workspace":"/w<&>","request_id":"r","generation":"g","invocation_id":"i"';
 
 function build(payload: string): string {
   return text(buildInvocation(Result.getOrThrow(readInvokePayload(bytes(payload))), fields));
@@ -36,7 +35,7 @@ describe("invocation payload", () => {
     expect(workspace('{"workspace":"a","workspace":null}')).toBeUndefined();
     expect(workspace('{"input":{"workspace":"nested"}}')).toBeUndefined();
     expect(workspace('{"workspace":"\\u00e9"}')).toBe("é");
-    expect(workspace('{"workspace":"\\udc00"}')).toBe("\uFFFD");
+    expect(workspace('{"workspace":"\\udc00"}')).toBe("\uDC00");
   });
 
   test("requires one JSON object", () => {
@@ -53,7 +52,7 @@ describe("invocation payload", () => {
   test("keeps every other member's bytes for generated payloads", () => {
     const next = random(4);
     for (let round = 0; round < 1000; round += 1) {
-      const json = `{${Array.from({ length: Math.floor(next() * 5) }, (_, k) => `"${["workspace", "name", "w\\u006frkspace", `m${k}`, "request_id"][Math.floor(next() * 5)]}" : ${generate(next, 2)}`).join(" , ")}}`;
+      const json = `{${Array.from({ length: Math.floor(next() * 5) }, (_, k) => `"${["workspace", `name${k}`, "w\\u006frkspace", `m${k}`, "request_id"][Math.floor(next() * 5)]}" : ${generate(next, 2)}`).join(" , ")}}`;
       const payload = Result.getOrThrow(readInvokePayload(bytes(json)));
       const output = buildInvocation(payload, fields);
       const scanned = Result.getOrThrow(scan(output));
@@ -65,9 +64,11 @@ describe("invocation payload", () => {
       ]);
       kept.forEach((member, index) => {
         const written = scanned.members?.[index];
-        expect(written === undefined ? undefined : text(slice(output, written.member))).toBe(
-          text(slice(payload.bytes, member.member)),
-        );
+        expect(
+          written === undefined
+            ? undefined
+            : text(output.subarray(written.start, written.value.end)),
+        ).toBe(text(payload.bytes.subarray(member.start, member.value.end)));
       });
     }
   });

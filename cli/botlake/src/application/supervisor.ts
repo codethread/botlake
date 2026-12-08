@@ -1,6 +1,6 @@
 /* oxlint-disable import/max-dependencies -- Effect is imported module by module, as the plan requires, and each counts. */
 /**
- * The supervisor: one request line in, Go's frames out. Operations are a dispatch table over the
+ * The supervisor: one request line in, protocol frames out. Operations are a dispatch table over the
  * member interpreter, custody and the relay. Shutdown has one idempotent owner.
  */
 import { isAbsolute, join } from "node:path";
@@ -34,7 +34,7 @@ import {
   frame,
   type Request,
 } from "../domain/wire/client.ts";
-import type { GoJson } from "../domain/wire/encode.ts";
+import type { FrameValue } from "../domain/wire/frames.ts";
 import type { CapturedJobsPort } from "../ports/jobs.ts";
 import type { LakeHostPort } from "../ports/lake-host.ts";
 import type { LakeTransport } from "../ports/lake-transport.ts";
@@ -150,7 +150,7 @@ export const makeSupervisor = Effect.fnUntraced(function* (options: SupervisorOp
     write: Writer,
   ): Effect.Effect<void, CallerGone> => {
     const { operation } = request;
-    const answer = (result: Result.Result<GoJson, string>) =>
+    const answer = (result: Result.Result<FrameValue, string>) =>
       write(
         Result.isSuccess(result)
           ? frame({ ok: true, result: result.success })
@@ -274,7 +274,7 @@ export const makeSupervisor = Effect.fnUntraced(function* (options: SupervisorOp
       const path = resolved.success;
       const env = lakeOptions.success.env ?? null;
       // Only consult these states while holding the lifecycle lock.
-      const existing = (): Result.Result<GoJson, string> | undefined => {
+      const existing = (): Result.Result<FrameValue, string> | undefined => {
         const registry = members.registry();
         const found = member(registry, path);
         if (found !== undefined) return Result.succeed(memberResult(found));
@@ -345,7 +345,7 @@ export const makeSupervisor = Effect.fnUntraced(function* (options: SupervisorOp
     path: string,
     settled: Settled | undefined,
     refused: string,
-  ): Result.Result<GoJson, string> => {
+  ): Result.Result<FrameValue, string> => {
     if (settled === undefined)
       return Result.fail(members.registry().stopping ? "supervisor is stopping" : refused);
     const { outcome } = settled;

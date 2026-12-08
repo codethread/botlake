@@ -8,6 +8,7 @@ import {
   type RelayInput,
   type RelayState,
 } from "../../src/domain/lake/relay.ts";
+import { expectProtocol } from "../wire/protocol.ts";
 import { bytes, text } from "./support.ts";
 
 const id = "inv-1";
@@ -62,19 +63,19 @@ describe("frame-ordering table", () => {
       frame("result", ',"content_type":"text/plain","value":[1e2,-0]'),
       eof,
     ]);
-    expect(frames).toEqual(['{"content_type":"text/plain","ok":true,"result":[1e2,-0]}\n']);
+    expectProtocol(frames, ['{"content_type":"text/plain","ok":true,"result":[1e2,-0]}\n']);
     expect(state.phase).toBe("done");
   });
 
   test("unary result without a value is null", () => {
-    expect(run([frame("result")]).frames).toEqual([
+    expectProtocol(run([frame("result")]).frames, [
       '{"content_type":"","ok":true,"result":null}\n',
     ]);
   });
 
   test("stream success: opener, raw items, one success terminal", () => {
     const { frames } = run([open, item("9007199254740993"), item("null"), end, item("1")]);
-    expect(frames).toEqual([
+    expectProtocol(frames, [
       opener,
       "9007199254740993\n",
       "null\n",
@@ -83,13 +84,13 @@ describe("frame-ordering table", () => {
   });
 
   test("ordinary lake error before the opener", () => {
-    expect(run([lakeError]).frames).toEqual([
+    expectProtocol(run([lakeError]).frames, [
       '{"error":{"code":"fixture","message":"m","n":9007199254740993},"ok":false}\n',
     ]);
   });
 
   test("ordinary lake error after the opener", () => {
-    expect(run([open, item("1"), lakeError]).frames).toEqual([
+    expectProtocol(run([open, item("1"), lakeError]).frames, [
       opener,
       "1\n",
       '{"done":true,"error":{"code":"fixture","message":"m","n":9007199254740993},"protocol_version":1,"request_id":"R","success":false}\n',
@@ -97,42 +98,43 @@ describe("frame-ordering table", () => {
   });
 
   test("a new request refused by a draining member is not admitted", () => {
-    expect(text(notAdmitted(workspace, "restart"))).toBe(
+    expectProtocol(
+      text(notAdmitted(workspace, "restart")),
       `{"ok":false,"error":${lifecycle("restart", "not-admitted")}}\n`,
     );
   });
 
   test.each(["stop", "restart"] as const)("admitted unary interrupted by a %s drain", (reason) => {
-    expect(run([drain(reason), drained]).frames).toEqual([uncertainUnary(reason)]);
+    expectProtocol(run([drain(reason), drained]).frames, [uncertainUnary(reason)]);
   });
 
   test("an admitted unary call may still finish during a drain", () => {
-    expect(run([drain(), frame("result", ',"value":"done"')]).frames).toEqual([
+    expectProtocol(run([drain(), frame("result", ',"value":"done"')]).frames, [
       '{"content_type":"","ok":true,"result":"done"}\n',
     ]);
   });
 
   test("admitted stream interrupted by a drain: opener, items, then the terminal", () => {
     const { frames, state } = run([open, item("1"), drain("restart"), item("2"), end]);
-    expect(frames).toEqual([opener, "1\n", uncertainTerminal("restart")]);
+    expectProtocol(frames, [opener, "1\n", uncertainTerminal("restart")]);
     expect(state.phase).toBe("done");
   });
 
   test("an opener that arrives after the drain is still written before the terminal", () => {
-    expect(run([drain(), open]).frames).toEqual([opener, uncertainTerminal()]);
+    expectProtocol(run([drain(), open]).frames, [opener, uncertainTerminal()]);
   });
 
   test("upstream loss without a drain fabricates no terminal", () => {
     const loss = run([open, item("1"), { type: "end", error: "ECONNRESET" }]);
-    expect(loss.frames).toEqual([opener, "1\n"]);
+    expectProtocol(loss.frames, [opener, "1\n"]);
     expect(loss.anomaly).toBe("ECONNRESET");
     const early = run([eof]);
-    expect(early.frames).toEqual([]);
+    expectProtocol(early.frames, []);
     expect(early.anomaly).toBe("response ended without a terminal frame");
   });
 
   test("upstream loss during a drain is uncertain", () => {
-    expect(run([drain(), eof]).frames).toEqual([uncertainUnary()]);
+    expectProtocol(run([drain(), eof]).frames, [uncertainUnary()]);
   });
 
   test("the invocation ID is checked on every frame", () => {
@@ -146,18 +148,17 @@ describe("frame-ordering table", () => {
     expect(wrongLater.anomaly).toBe("lake returned a mismatched invocation ID");
   });
 
-  test("the drained code is read as Go reads it: any case, last string wins", () => {
+  test("only the exact and unambiguous code member signals a drain", () => {
     for (const error of [
       '{"Code":"drained"}',
       '{"code":"drained","code":null}',
       '{"code":1,"CODE":"drained"}',
-    ])
-      expect(run([drain(), frame("error", `,"error":${error}`)]).frames).toEqual([
-        uncertainUnary(),
-      ]);
-    expect(run([frame("error", ',"error":{"code":"drained","code":"other"}')]).frames).toEqual([
-      '{"error":{"code":"drained","code":"other"},"ok":false}\n',
-    ]);
+    ]) {
+      const written = run([drain(), frame("error", `,"error":${error}`)]).frames;
+      expectProtocol(written, [`{"error":${error},"ok":false}\n`]);
+      expect(written[0]).toContain(error);
+    }
+    expectProtocol(run([drain(), drained]).frames, [uncertainUnary()]);
   });
 
   test("the runner's drained error without a drain is a protocol violation", () => {
@@ -185,14 +186,11 @@ describe("frame-ordering table", () => {
       "lake returned a result inside a stream",
     ],
     ["unknown kind", [frame("ping")], [], 'lake returned unknown invocation frame "ping"'],
-    [
-      "unknown member",
-      [open, frame("end", ',"surplus":true')],
-      [opener],
-      'json: unknown field "surplus"',
-    ],
+    ["unknown member", [open, frame("end", ',"surplus":true')], [opener], "surplus"],
   ])("protocol violation: %s ends with no terminal", (_, inputs, frames, anomaly) => {
-    expect(run(inputs)).toMatchObject({ frames, anomaly });
+    const received = run(inputs);
+    expectProtocol(received.frames, frames);
+    expect(received.anomaly).toContain(anomaly);
   });
 
   test("at most one terminal: nothing is written after the relay is done", () => {
@@ -200,19 +198,20 @@ describe("frame-ordering table", () => {
   });
 
   test("a request that fails before headers", () => {
-    expect(run([{ type: "unavailable", message: "connect ENOENT" }]).frames).toEqual([
+    expectProtocol(run([{ type: "unavailable", message: "connect ENOENT" }]).frames, [
       '{"ok":false,"error":{"code":"botlake","message":"response ended; request delivery uncertain and was not replayed: connect ENOENT","type":"error"}}\n',
     ]);
-    expect(run([drain(), { type: "unavailable", message: "connect ENOENT" }]).frames).toEqual([
+    expectProtocol(run([drain(), { type: "unavailable", message: "connect ENOENT" }]).frames, [
       `{"ok":false,"error":${lifecycle("stop", "uncertain")}}\n`,
     ]);
   });
 
   test("a non-200 reply", () => {
-    expect(
+    expectProtocol(
       run([{ type: "rejected", message: "lake rejected invocation: fixture rejected" }]).frames,
-    ).toEqual([
-      '{"ok":false,"error":{"code":"botlake","message":"response ended; request delivery uncertain and was not replayed: lake rejected invocation: fixture rejected","type":"error"}}\n',
-    ]);
+      [
+        '{"ok":false,"error":{"code":"botlake","message":"response ended; request delivery uncertain and was not replayed: lake rejected invocation: fixture rejected","type":"error"}}\n',
+      ],
+    );
   });
 });

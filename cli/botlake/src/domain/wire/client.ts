@@ -1,11 +1,9 @@
-/**
- * Client protocol version 1: one request line from `bl`, an admin command or a lake, answered by
- * one frame, or by a stream opener, items and one terminal frame.
- */
+/** Client wire version 1: one request line, then a unary reply or an ordered stream. */
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 
-import { DecodeError, decodeObject } from "./decode.ts";
-import { encodeLine, Struct, type GoJson } from "./encode.ts";
+import { DecodeError, decoder, Raw } from "./envelope.ts";
+import { concat, jsonLine, spliceFrame, type FrameValue } from "./frames.ts";
 
 export const protocolVersion = 1;
 
@@ -16,26 +14,27 @@ export interface Request {
   readonly workspace: string;
   /** `""` when absent. */
   readonly cwd: string;
-  /** The payload's original bytes, `null` included; undefined when absent. */
+  /** The payload as received, when supplied. */
   readonly payload: Uint8Array | undefined;
 }
 
-const requestSchema = {
-  protocol_version: "integer",
-  request_id: "string",
-  operation: "string",
-  workspace: "string",
-  cwd: "string",
-  payload: "raw",
-} as const;
+const requestFields = {
+  protocol_version: Schema.optionalKey(Schema.Int),
+  request_id: Schema.optionalKey(Schema.String),
+  operation: Schema.optionalKey(Schema.String),
+  workspace: Schema.optionalKey(Schema.String),
+  cwd: Schema.optionalKey(Schema.String),
+};
+const readRequest = decoder(Schema.Struct({ ...requestFields, payload: Schema.optionalKey(Raw) }), {
+  payload: "non-null-span",
+});
+const writeRequest = Schema.encodeSync(Schema.Struct({ ...requestFields, payload: Schema.Json }));
 
-/**
- * Decodes one request line: exactly one JSON object, member names exact and unrepeated, then
- * Go's version and request ID check with its message.
- */
 export function decodeRequest(line: Uint8Array): Result.Result<Request, DecodeError> {
-  return Result.flatMap(decodeObject(line, requestSchema), (request) =>
-    request.protocol_version !== protocolVersion || request.request_id === ""
+  return Result.flatMap(readRequest(line), (request) =>
+    request.protocol_version !== protocolVersion ||
+    request.request_id === undefined ||
+    request.request_id === ""
       ? Result.fail(
           new DecodeError({
             message: `protocol_version=${protocolVersion} and request_id are required`,
@@ -43,82 +42,108 @@ export function decodeRequest(line: Uint8Array): Result.Result<Request, DecodeEr
         )
       : Result.succeed({
           requestId: request.request_id,
-          operation: request.operation,
-          workspace: request.workspace,
-          cwd: request.cwd,
+          operation: request.operation ?? "",
+          workspace: request.workspace ?? "",
+          cwd: request.cwd ?? "",
           payload: request.payload,
         }),
   );
 }
 
-/** A request line as Go's client writes it. The payload is encoded, not forwarded. */
 export function encodeRequest(
-  request: Omit<Request, "payload"> & { readonly payload: GoJson },
+  request: Omit<Request, "payload"> & { readonly payload: Exclude<Schema.Json, null> },
 ): Uint8Array {
-  return encodeLine(
-    new Struct({
+  return jsonLine(
+    writeRequest({
       protocol_version: protocolVersion,
       request_id: request.requestId,
       operation: request.operation,
-      workspace: request.workspace === "" ? undefined : request.workspace,
-      cwd: request.cwd === "" ? undefined : request.cwd,
+      ...(request.workspace === "" ? {} : { workspace: request.workspace }),
+      ...(request.cwd === "" ? {} : { cwd: request.cwd }),
       payload: request.payload,
     }),
   );
 }
 
-// Typed payloads. Go decodes each with the same strict decoder as the envelope, so an absent
-// payload fails with "EOF" and a null payload decodes to zero values.
-
-export interface LakeOptions {
-  readonly env: Readonly<Record<string, string>> | undefined;
-}
-
 /** `lake-start`, `lake-install-start`, `lake-restart` and `lake-stop`. */
-export function decodeLakeOptions(
-  payload: Uint8Array | undefined,
-): Result.Result<LakeOptions, DecodeError> {
-  return decodePayload(payload, { env: "stringMap" });
-}
+export const decodeLakeOptions = decoder(
+  Schema.Struct({ env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) }),
+  { env: "parsed-object" },
+);
 
 export interface EnvChange {
   readonly name: string;
   readonly value: string | undefined;
 }
 
-/** `env-add` and `env-remove`. */
+/** `env-add` and `env-remove`. The domain validates the variable name and operation. */
+const readEnvChange = decoder(
+  Schema.Struct({
+    name: Schema.optionalKey(Schema.String),
+    value: Schema.optionalKey(Schema.String),
+  }),
+);
+
 export function decodeEnvChange(
   payload: Uint8Array | undefined,
 ): Result.Result<EnvChange, DecodeError> {
-  return decodePayload(payload, { name: "string", value: "optionalString" });
+  return Result.map(readEnvChange(payload), ({ name, value }) => ({ name: name ?? "", value }));
 }
 
-function decodePayload<
-  const S extends Readonly<Record<string, "string" | "optionalString" | "stringMap">>,
->(payload: Uint8Array | undefined, schema: S) {
-  return decodeObject(payload ?? new Uint8Array(), schema);
-}
+const unaryFields = {
+  ok: Schema.Boolean,
+  diagnostics: Schema.optionalKey(Schema.String),
+  content_type: Schema.optionalKey(Schema.String),
+};
+const readUnary = decoder(
+  Schema.Struct({
+    ...unaryFields,
+    result: Schema.optionalKey(Raw),
+    error: Schema.optionalKey(Raw),
+  }),
+  { result: "raw", error: "object-span" },
+);
+const writeUnary = Schema.encodeSync(
+  Schema.Struct({
+    ...unaryFields,
+    result: Schema.optionalKey(Schema.Json),
+    error: Schema.optionalKey(Schema.Json),
+  }),
+);
+const writeUnaryHead = Schema.encodeSync(Schema.Struct(unaryFields));
 
-// Frames. Member order and escaping follow Go: `Frame` is a struct, relay frames are maps.
-
-/** A unary reply, Go's `Frame`. */
-export function frame(fields: {
+export interface UnaryReply {
   readonly ok: boolean;
-  readonly result?: GoJson;
-  readonly error?: GoJson;
-  readonly diagnostics?: string;
-}): Uint8Array {
-  return encodeLine(
-    new Struct({
-      ok: fields.ok,
-      result: fields.result,
-      error: fields.error,
-      diagnostics: fields.diagnostics === "" ? undefined : fields.diagnostics,
-    }),
-  );
+  readonly result: Uint8Array | undefined;
+  readonly error: Uint8Array | undefined;
+  readonly contentType: string;
+  readonly diagnostics: string;
 }
 
-/** The supervisor's own error, Go's `errFrame`. */
+export function decodeUnary(bytes: Uint8Array): Result.Result<UnaryReply, DecodeError> {
+  return Result.map(readUnary(bytes), ({ ok, result, error, diagnostics, content_type }) => ({
+    ok,
+    result,
+    error,
+    diagnostics: diagnostics ?? "",
+    contentType: content_type ?? "",
+  }));
+}
+
+export function frame(
+  fields: {
+    readonly diagnostics?: string;
+  } & (
+    | { readonly ok: true; readonly result: FrameValue }
+    | { readonly ok: false; readonly error: FrameValue }
+  ),
+): Uint8Array {
+  const diagnostics = fields.diagnostics === "" ? undefined : fields.diagnostics;
+  return fields.ok
+    ? unary(true, fields.result, undefined, diagnostics)
+    : unary(false, undefined, fields.error, diagnostics);
+}
+
 export function errorFrame(message: string, diagnostics = ""): Uint8Array {
   return frame({ ok: false, error: { type: "error", code: "botlake", message }, diagnostics });
 }
@@ -127,8 +152,11 @@ export type DrainReason = "stop" | "restart";
 /** Whether a request interrupted by a drain reached the lake. */
 export type Delivery = "not-admitted" | "uncertain";
 
-/** The error value for a request that met a stopping or restarting lake. */
-export function lifecycleError(workspace: string, reason: DrainReason, delivery: Delivery): GoJson {
+export function lifecycleError(
+  workspace: string,
+  reason: DrainReason,
+  delivery: Delivery,
+): Schema.Json {
   const restarting = reason === "restart";
   return {
     type: "error",
@@ -138,47 +166,93 @@ export function lifecycleError(workspace: string, reason: DrainReason, delivery:
   };
 }
 
-/** A unary invocation result; the value is forwarded as received, or `null` when absent. */
 export function resultFrame(value: Uint8Array | undefined, contentType: string): Uint8Array {
-  return encodeLine({ ok: true, result: value ?? null, content_type: contentType });
+  return unary(true, value ?? null, undefined, undefined, contentType);
 }
 
-/** A unary invocation failure: the lake's error bytes as received, or a lifecycle error. */
-export function failureFrame(error: GoJson): Uint8Array {
-  return encodeLine({ ok: false, error });
+export function failureFrame(error: FrameValue): Uint8Array {
+  return unary(false, undefined, error);
 }
 
-/** Opens a stream; items follow, then one terminal frame. */
+const streamFields = {
+  protocol_version: Schema.Literal(protocolVersion),
+  request_id: Schema.String,
+};
+const writeStreamOpener = Schema.encodeSync(
+  Schema.Struct({ ...streamFields, stream: Schema.Literal(true) }),
+);
+const writeStreamEnd = Schema.encodeSync(
+  Schema.Struct({
+    ...streamFields,
+    done: Schema.Literal(true),
+    success: Schema.Literal(true),
+    result: Schema.Null,
+  }),
+);
+const streamFailureFields = {
+  ...streamFields,
+  done: Schema.Literal(true),
+  success: Schema.Literal(false),
+};
+const writeStreamFailure = Schema.encodeSync(
+  Schema.Struct({ ...streamFailureFields, error: Schema.Json }),
+);
+const writeStreamFailureHead = Schema.encodeSync(Schema.Struct(streamFailureFields));
+
 export function streamOpener(requestId: string): Uint8Array {
-  return encodeLine({ protocol_version: protocolVersion, request_id: requestId, stream: true });
+  return jsonLine(
+    writeStreamOpener({ protocol_version: protocolVersion, request_id: requestId, stream: true }),
+  );
 }
 
 /** One stream item: the lake's value exactly as received, then a newline. */
 export function streamItem(value: Uint8Array): Uint8Array {
-  const line = new Uint8Array(value.length + 1);
-  line.set(value);
-  line[value.length] = 0x0a;
-  return line;
+  return concat([value, "\n"]);
 }
 
-/** The successful terminal frame of a stream. */
 export function streamEnd(requestId: string): Uint8Array {
-  return encodeLine({
-    protocol_version: protocolVersion,
-    request_id: requestId,
-    done: true,
-    success: true,
-    result: null,
-  });
+  return jsonLine(
+    writeStreamEnd({
+      protocol_version: protocolVersion,
+      request_id: requestId,
+      done: true,
+      success: true,
+      result: null,
+    }),
+  );
 }
 
-/** The failed terminal frame of a stream: the lake's error bytes as received, or a lifecycle error. */
-export function streamFailure(requestId: string, error: GoJson): Uint8Array {
-  return encodeLine({
+export function streamFailure(requestId: string, error: FrameValue): Uint8Array {
+  const fields = {
     protocol_version: protocolVersion,
     request_id: requestId,
     done: true,
     success: false,
-    error,
-  });
+  } as const;
+  return error instanceof Uint8Array
+    ? spliceFrame(writeStreamFailureHead(fields), "error", error)
+    : jsonLine(writeStreamFailure({ ...fields, error }));
+}
+
+function unary(
+  ok: boolean,
+  result?: FrameValue,
+  error?: FrameValue,
+  diagnostics?: string,
+  contentType?: string,
+): Uint8Array {
+  const head = {
+    ok,
+    ...(diagnostics === undefined ? {} : { diagnostics }),
+    ...(contentType === undefined ? {} : { content_type: contentType }),
+  };
+  if (result instanceof Uint8Array) return spliceFrame(writeUnaryHead(head), "result", result);
+  if (error instanceof Uint8Array) return spliceFrame(writeUnaryHead(head), "error", error);
+  return jsonLine(
+    writeUnary({
+      ...head,
+      ...(result === undefined ? {} : { result }),
+      ...(error === undefined ? {} : { error }),
+    }),
+  );
 }

@@ -72,7 +72,7 @@ describe("startup", () => {
           error: bytes('{"code":"x","n":5000}'),
         }),
       ],
-      "lake prepare failed: map[code:x n:5000]",
+      'lake prepare failed: {"code":"x","n":5000}',
     ],
     [
       "incompatible wire version",
@@ -89,7 +89,11 @@ describe("startup", () => {
       [lakeReply("g1", { kind: "stopped", wireVersion: 1 })],
       "lake returned an incompatible prepared handshake",
     ],
-    ["invalid name", [prepared("g1", { name: "9 " })], 'invalid workspace name "9\\u2028"'],
+    [
+      "invalid name",
+      [prepared("g1", { name: "9 " })],
+      `invalid workspace name ${JSON.stringify("9\u2028")}`,
+    ],
     ["name taken", [prepared("g1", {}, true)], "duplicate workspace name: alpha"],
     [
       "reply channel ended before prepared",
@@ -104,7 +108,7 @@ describe("startup", () => {
     [
       "ready failed",
       [prepared(), lakeReply("g1", { kind: "failed", phase: "activate", error: undefined })],
-      "lake activate failed: <nil>",
+      "lake activate failed: null",
     ],
     [
       "ready metadata mismatch",
@@ -348,7 +352,7 @@ describe("stop", () => {
         exit("g1", { code: 1, signal: null }),
       ],
       "failed",
-      "lake drain failed: map[code:runtime details:<nil> message:cleanup-boom type:error]",
+      'lake drain failed: {"type":"error","code":"runtime","message":"cleanup-boom","details":null}',
     ],
     [
       "unclean exit after stopped",
@@ -360,7 +364,7 @@ describe("stop", () => {
       "exit forced by the host after stopped",
       [lakeReply("g1", { kind: "stopped" }), exit("g1", { code: null, signal: "SIGKILL" })],
       "failed",
-      "lake exited during stop: signal: killed",
+      "lake exited during stop: signal: SIGKILL",
     ],
     [
       "stop deadline",
@@ -427,7 +431,7 @@ describe("stop", () => {
     expect(settled(driven)).toEqual({
       type: "settle",
       operation: "restart",
-      outcome: { ok: false, message: "lake drain failed: <nil>" },
+      outcome: { ok: false, message: "lake drain failed: null" },
     });
   });
 

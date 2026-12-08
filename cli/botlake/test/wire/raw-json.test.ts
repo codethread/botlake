@@ -3,11 +3,11 @@ import { describe, expect, test } from "bun:test";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import { decodeString, maxDepth, scan, slice } from "../../src/domain/wire/json.ts";
+import { decodeString, maxDepth, scan, slice } from "../../src/domain/wire/raw-json.ts";
 import { bytes, generate, numbers, parses, random, text } from "./support.ts";
 
 function valid(input: Uint8Array): boolean {
-  return Result.isSuccess(scan(input));
+  return Result.isSuccess(scan(input, "all"));
 }
 
 describe("scan", () => {
@@ -64,7 +64,7 @@ describe("scan", () => {
     expect(valid(bytes(" "))).toBe(false);
   });
 
-  test("reports one JSON value as Go words it", () => {
+  test("refuses trailing JSON data", () => {
     const failure = scan(bytes("{} {}"));
     expect(Result.isFailure(failure) && failure.failure.message).toBe("expected one JSON value");
   });
@@ -73,7 +73,7 @@ describe("scan", () => {
     const json =
       '{ "w\\u006frkspace" : 9007199254740993 ,"a":{"workspace":[1e2, -0]},"workspace":"x\\"y" , "😀":null}';
     const input = bytes(json);
-    const members = Result.getOrThrow(scan(input)).members ?? [];
+    const members = Result.getOrThrow(scan(input, "all")).members ?? [];
     expect(members.map((member) => member.name)).toEqual(["workspace", "a", "workspace", "😀"]);
     expect(members.map((member) => text(slice(input, member.value)))).toEqual([
       "9007199254740993",
@@ -81,7 +81,7 @@ describe("scan", () => {
       '"x\\"y"',
       "null",
     ]);
-    expect(text(slice(input, members[0]?.member ?? { start: 0, end: 0 }))).toBe(
+    expect(text(input.subarray(members[0]?.start, members[0]?.value.end))).toBe(
       '"w\\u006frkspace" : 9007199254740993',
     );
     expect(decodeString(input, members[2]?.value ?? { start: 0, end: 0 })).toBe('x"y');
@@ -96,7 +96,7 @@ describe("scan", () => {
     const next = random(2);
     for (let round = 0; round < 1000; round += 1) {
       const json = generate(next, 3);
-      const scanned = Result.getOrThrow(scan(bytes(json)));
+      const scanned = Result.getOrThrow(scan(bytes(json), "all"));
       if (scanned.members === undefined) continue;
       const input = bytes(json);
       // Duplicates collapse in JSON.parse, so compare names in order and each last value.
@@ -112,13 +112,12 @@ describe("scan", () => {
     }
   });
 
-  test("limits nesting to Go's depth", () => {
+  test("enforces the scanner nesting limit", () => {
     expect(valid(bytes(`${"[".repeat(maxDepth)}${"]".repeat(maxDepth)}`))).toBe(true);
     const deep = scan(bytes(`${"[".repeat(maxDepth + 1)}${"]".repeat(maxDepth + 1)}`));
-    expect(Result.isFailure(deep) && deep.failure.message).toBe("exceeded max depth");
+    expect(Result.isFailure(deep) && deep.failure.message).toBe("JSON nesting limit exceeded");
     expect(valid(bytes('{"a":'.repeat(maxDepth) + "1" + "}".repeat(maxDepth)))).toBe(true);
     expect(valid(bytes('{"a":'.repeat(maxDepth + 1) + "1" + "}".repeat(maxDepth + 1)))).toBe(false);
-    expect(Result.isFailure(scan(bytes("[[1]]"), 1))).toBe(true);
   });
 
   test("rejects control characters, bad escapes and malformed UTF-8 in strings", () => {

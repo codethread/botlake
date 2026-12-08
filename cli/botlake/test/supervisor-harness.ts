@@ -121,7 +121,11 @@ export const makeHarness = (options: Partial<SupervisorOptions> = {}) =>
       });
       const raw = typeof payload === "string" ? payload : JSON.stringify(payload);
       const line = `${raw === undefined ? envelope : `${envelope.slice(0, -1)},"payload":${raw}}`}\n`;
-      const client = listener.request(bytes(line), terminator);
+      return callRaw(bytes(line), terminator);
+    };
+
+    const callRaw = (line: Uint8Array, terminator?: "LF" | "EOF"): Call => {
+      const client = listener.request(line, terminator);
       const frames: unknown[] = [];
       let done = false;
       const finished = (async () => {
@@ -197,6 +201,7 @@ export const makeHarness = (options: Partial<SupervisorOptions> = {}) =>
       env,
       listener,
       call,
+      callRaw,
       start,
       handshake,
       answerDrain,

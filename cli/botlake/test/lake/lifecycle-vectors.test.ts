@@ -1,7 +1,4 @@
-/**
- * Replays the Go supervisor's captured lifecycle and wire vectors through the member machine and
- * the registry: control lines, lifecycle failures and every projection, byte for byte.
- */
+/** Replays lifecycle protocol cases through the member machine and registry. */
 import { describe, expect, test } from "bun:test";
 
 import * as Result from "effect/Result";
@@ -20,10 +17,12 @@ import {
   resolve,
   status,
 } from "../../src/domain/lake/registry.ts";
-import { errorFrame, frame } from "../../src/domain/wire/client.ts";
-import type { GoJson } from "../../src/domain/wire/encode.ts";
-import { encodeActivate, encodeDrain } from "../../src/domain/wire/lake.ts";
-import { controls, frames, observation, wireReply } from "./go-vectors.ts";
+import { decodeUnary, errorFrame, frame } from "../../src/domain/wire/client.ts";
+import type { FrameValue } from "../../src/domain/wire/frames.ts";
+import { decodeLakeReply, encodeActivate, encodeDrain } from "../../src/domain/wire/lake.ts";
+import { expectProtocol } from "../wire/protocol.ts";
+import { lossless } from "../wire/support.ts";
+import { controls, frames, observation, wireReply } from "./protocol-vectors.ts";
 import { bytes, reply, text } from "./support.ts";
 
 // -- Lifecycle through the registry --
@@ -100,7 +99,7 @@ function startEvents(
   ];
 }
 
-function ok(result: GoJson): string {
+function ok(result: FrameValue): string {
   return text(frame({ ok: true, result }));
 }
 
@@ -115,13 +114,13 @@ describe("lifecycle vectors", () => {
     "%s-drain: status, controls, result and after",
     (reason) => {
       const name = `${reason}-drain`;
-      const recorded = observation(name);
+      const recorded = observation(`${reason}-drain`);
       const path = `@parity:root/${name}`;
       const state = lake();
       const first = reason === "stop" ? "@parity:id-14" : "@parity:id-15";
       feed(state, path, startEvents(path, name, first, reason === "stop" ? 1 : 2));
       const before = publishedAt(state.registry, path);
-      expect([ok(lakeStatus(before))]).toEqual(frames(recorded["before"]));
+      expectProtocol([ok(lakeStatus(before))], frames(recorded["before"]));
 
       feed(state, path, [
         reason === "stop" ? { type: "STOP", reason } : { type: "RESTART", env: null },
@@ -133,15 +132,16 @@ describe("lifecycle vectors", () => {
       expect(state.controls).toEqual(controls(recorded));
       expect(state.settled.at(-1)).toMatchObject({ operation: reason, outcome: { ok: true } });
 
-      // Go answers a stop with the member it resolved, and a restart with the replacement.
+      // A stop answers with the member it resolved, a restart with the replacement.
       const answered = reason === "stop" ? before : publishedAt(state.registry, path);
       expect(answered.generation).toBe(reason === "stop" ? first : "@parity:id-16");
-      expect([ok(memberResult(answered))]).toEqual(frames(recorded["action"]));
+      expectProtocol([ok(memberResult(answered))], frames(recorded["action"]));
 
       const after = resolve(state.registry, name, "", identity);
-      expect([
-        Result.isSuccess(after) ? ok(lakeStatus(after.success)) : text(errorFrame(after.failure)),
-      ]).toEqual(frames(recorded["after"]));
+      expectProtocol(
+        [Result.isSuccess(after) ? ok(lakeStatus(after.success)) : text(errorFrame(after.failure))],
+        frames(recorded["after"]),
+      );
     },
   );
 
@@ -150,12 +150,12 @@ describe("lifecycle vectors", () => {
     const path = "@parity:root/crash";
     const state = lake();
     feed(state, path, startEvents(path, "crash", "@parity:id-17", 4));
-    expect([ok(lakeStatus(publishedAt(state.registry, path)))]).toEqual(frames(recorded["before"]));
+    expectProtocol([ok(lakeStatus(publishedAt(state.registry, path)))], frames(recorded["before"]));
     feed(state, path, [
       { type: "EXIT", generation: "@parity:id-17", status: { code: 23, signal: null } },
       ...startEvents(path, "crash", "@parity:id-18", 5).slice(1),
     ]);
-    expect([ok(lakeStatus(publishedAt(state.registry, path)))]).toEqual(frames(recorded["after"]));
+    expectProtocol([ok(lakeStatus(publishedAt(state.registry, path)))], frames(recorded["after"]));
     expect(state.controls).toEqual(controls(recorded));
     expect(state.settled.at(-1)).toMatchObject({ operation: "recovery", outcome: { ok: true } });
   });
@@ -180,12 +180,13 @@ describe("lifecycle vectors", () => {
     ]);
     expect(state.controls.length - controlsBefore).toBe(controls(recorded).length);
     const outcome = state.settled.at(-1);
-    expect(
+    expectProtocol(
       outcome?.type === "settle" && !outcome.outcome.ok
         ? [text(errorFrame(outcome.outcome.message))]
         : [],
-    ).toEqual(frames(recorded));
-    expect([ok(lakeList(state.registry))]).toEqual(frames(recorded["members"]));
+      frames(recorded),
+    );
+    expectProtocol([ok(lakeList(state.registry))], frames(recorded["members"]));
   });
 
   test("incompatible-lake-wire-version: refused and never resolvable", () => {
@@ -198,13 +199,15 @@ describe("lifecycle vectors", () => {
     ]);
     expect(state.controls).toEqual(controls(recorded));
     const outcome = state.settled.at(-1);
-    expect(
+    expectProtocol(
       outcome?.type === "settle" && !outcome.outcome.ok
         ? [text(errorFrame(outcome.outcome.message))]
         : [],
-    ).toEqual(frames(recorded));
+      frames(recorded),
+    );
     const resolved = resolve(state.registry, "incompatible", "", identity);
-    expect([text(errorFrame(Result.isFailure(resolved) ? resolved.failure : ""))]).toEqual(
+    expectProtocol(
+      [text(errorFrame(Result.isFailure(resolved) ? resolved.failure : ""))],
       frames(recorded["resolved"]),
     );
   });
@@ -217,15 +220,16 @@ describe("lifecycle vectors", () => {
       { type: "SPAWN_FAILED", message: "lake database is already owned by another supervisor" },
     ]);
     const outcome = state.settled.at(-1);
-    expect(
+    expectProtocol(
       outcome?.type === "settle" && !outcome.outcome.ok
         ? [text(errorFrame(outcome.outcome.message))]
         : [],
-    ).toEqual(frames(recorded));
-    expect([ok(lakeList(state.registry))]).toEqual(frames(recorded["members"]));
+      frames(recorded),
+    );
+    expectProtocol([ok(lakeList(state.registry))], frames(recorded["members"]));
   });
 
-  test("stop-cleanup-failure: Go's %v of the runner's error", () => {
+  test("stop-cleanup-failure: the runner error is rendered as JSON", () => {
     const recorded = observation("stop-cleanup-failure");
     const path = "@parity:root/cleanup";
     const state = lake();
@@ -250,9 +254,12 @@ describe("lifecycle vectors", () => {
       outcome?.type === "settle" && !outcome.outcome.ok
         ? `error [botlake]: ${outcome.outcome.message}\n`
         : "",
-    ).toBe(String(recorded["stderr"]));
+    ).toBe(
+      'error [botlake]: lake drain failed: {"type":"error","code":"runtime","message":"cleanup-boom","details":null}\n',
+    );
     const after = resolve(state.registry, "cleanup", "", identity);
-    expect([text(errorFrame(Result.isFailure(after) ? after.failure : ""))]).toEqual(
+    expectProtocol(
+      [text(errorFrame(Result.isFailure(after) ? after.failure : ""))],
       frames(recorded["resolved"]),
     );
   });
@@ -274,7 +281,7 @@ describe("wire projections", () => {
     {
       type: "REPLY",
       generation: "g",
-      // The runner's own member order and escaping; Go re-encodes the map it decoded.
+      // The runner chooses the member order and escaping.
       reply: reply({
         kind: "ready",
         generation: "g",
@@ -286,27 +293,40 @@ describe("wire projections", () => {
   ]);
 
   test("status-empty", () => {
-    expect(ok(status(emptyRegistry, facts, custody))).toBe(wireReply("status-empty"));
+    expectProtocol(ok(status(emptyRegistry, facts, custody)), wireReply("status-empty"));
   });
   test("status", () => {
-    expect(ok(status(state.registry, facts, custody))).toBe(wireReply("status"));
+    expectProtocol(ok(status(state.registry, facts, custody)), wireReply("status"));
   });
   test("lake-list", () => {
-    expect(ok(lakeList(state.registry))).toBe(wireReply("lake-list"));
+    expectProtocol(ok(lakeList(state.registry)), wireReply("lake-list"));
   });
   test("lake-resolve, lake-start and lake-stop", () => {
     const resolved = resolve(state.registry, path, "", identity);
     if (Result.isFailure(resolved)) throw new Error(resolved.failure);
-    for (const name of ["lake-resolve", "lake-start", "lake-stop"])
-      expect(ok(memberResult(resolved.success))).toBe(wireReply(name));
+    for (const name of ["lake-resolve", "lake-start", "lake-stop"] as const)
+      expectProtocol(ok(memberResult(resolved.success)), wireReply(name));
   });
   test("lake-status", () => {
-    expect(ok(lakeStatus(publishedAt(state.registry, path)))).toBe(wireReply("lake-status"));
+    expectProtocol(ok(lakeStatus(publishedAt(state.registry, path))), wireReply("lake-status"));
   });
-  test("lake-info is re-encoded as Go's map", () => {
-    expect(ok(lakeInfo(publishedAt(state.registry, path)))).toBe(wireReply("lake-info"));
+  test("lake-info retains the ready metadata", () => {
+    expectProtocol(ok(lakeInfo(publishedAt(state.registry, path))), wireReply("lake-info"));
   });
   test("host-status", () => {
-    expect(ok(hostStatus(state.registry))).toBe(wireReply("host-status"));
+    expectProtocol(ok(hostStatus(state.registry)), wireReply("host-status"));
   });
+});
+
+test("lake-info forwards the exact ready metadata even with out-of-range numbers", () => {
+  const state = lake();
+  const path = "/w/lossless";
+  feed(state, path, startEvents(path, "lossless", "g", 7).slice(0, 4));
+  const info = `{"path":"${path}","name":"lossless","coreVersion":"${parityCore}", "metadata":${lossless}}`;
+  const ready = Result.getOrThrow(
+    decodeLakeReply(bytes(`{"v":1,"kind":"ready","generation":"g","info":${info}}`)),
+  );
+  feed(state, path, [{ type: "REPLY", generation: "g", reply: ready }]);
+  const outbound = frame({ ok: true, result: lakeInfo(publishedAt(state.registry, path)) });
+  expect(Result.getOrThrow(decodeUnary(outbound)).result).toEqual(bytes(info));
 });

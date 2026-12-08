@@ -68,11 +68,13 @@ await import(${JSON.stringify(main)});`,
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
     ]);
-    expect({ code, stdout, stderr }).toEqual({
-      code: 1,
-      stdout: "",
-      stderr:
-        '{"code":"cli","details":null,"message":"eval interrupted, but stopping its process group failed: owned job reap failed; completed operations are not rolled back","type":"local"}\n',
+    expect({ code, stdout }).toEqual({ code: 1, stdout: "" });
+    expect(JSON.parse(stderr)).toEqual({
+      code: "cli",
+      details: null,
+      type: "local",
+      message:
+        "eval interrupted, but stopping its process group failed: owned job reap failed; completed operations are not rolled back",
     });
     expect(JSON.parse(request)).toMatchObject({ operation: "lake-resolve", workspace: "probe" });
   } finally {

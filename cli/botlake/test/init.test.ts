@@ -207,7 +207,7 @@ test("init preserves raw manifest values and honors explicit dependency pins and
     "z": 1.00e+40,
     "a": [
       9007199254740993,
-      "\\u003c\\u0026\\u003E",
+      "<&\\u003E",
       {}
     ]
   },`);
@@ -229,10 +229,7 @@ test("init rejects invalid package shapes before writing workspace files", async
     for (const [pkg, message] of [
       ["null", ".botlake/package.json must be an object"],
       ['{"dependencies":null}', "package dependencies must be an object"],
-      [
-        '{"dependencies":{"other":42}}',
-        "json: cannot unmarshal number into Go value of type string",
-      ],
+      ['{"dependencies":{"other":42}}', 'package dependency "other" must be a string'],
       ['{"overrides":null}', "package overrides must be an object"],
     ] as const) {
       await writeFile(join(config, "package.json"), pkg);
@@ -258,7 +255,7 @@ exit 143
       { mode: 0o755 },
     );
     for (const [flag, message] of [
-      ["1", "signal: terminated"],
+      ["1", "signal: SIGTERM"],
       ["0", "exit status 143"],
     ] as const) {
       const workspace = join(root, `project-${flag}`);

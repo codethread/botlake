@@ -4,11 +4,11 @@ import { join } from "node:path";
 import { getSystemErrorMessage } from "node:util";
 
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 
 import { encodeRequest } from "../domain/wire/client.ts";
-import { decodeObject } from "../domain/wire/decode.ts";
-import type { GoJson } from "../domain/wire/encode.ts";
-import { asFailure, printReply, readStrictReply, replyFailure } from "./output.ts";
+import { decoder } from "../domain/wire/envelope.ts";
+import { asFailure, printReply, readReply, replyFailure } from "./output.ts";
 import { callerCwd } from "./workspace.ts";
 
 const connectTimeout = 1_000;
@@ -20,7 +20,7 @@ const base32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 export async function relay(
   operation: string,
   workspace = "",
-  payload: GoJson = null,
+  payload: Exclude<Schema.Json, null> = {},
 ): Promise<void> {
   try {
     printReply(await call(operation, workspace, payload));
@@ -33,7 +33,7 @@ export async function relay(
 export async function call(
   operation: string,
   workspace = "",
-  payload: GoJson = null,
+  payload: Exclude<Schema.Json, null> = {},
   cwd = callerCwd(),
 ): Promise<Uint8Array> {
   const request = encodeRequest({
@@ -47,22 +47,20 @@ export async function call(
   return exchange(socketPath(), request, timeout);
 }
 
-/**
- * The member path `lake-resolve` selects from `cwd`. Go decodes the whole reply, `Member` result
- * included, strictly before looking at `ok`.
- */
+const readMember = decoder(
+  Schema.Struct({
+    path: Schema.String,
+    name: Schema.String,
+    coreVersion: Schema.String,
+    lakeWireVersion: Schema.Int,
+  }),
+);
+
+/** The member path `lake-resolve` selects from `cwd`. */
 export async function resolveLake(workspace: string, cwd: string): Promise<string> {
-  const reply = readStrictReply(await call("lake-resolve", workspace, null, cwd));
-  const member = Result.getOrThrow(
-    decodeObject(reply.result ?? new TextEncoder().encode("null"), {
-      path: "string",
-      name: "string",
-      coreVersion: "string",
-      lakeWireVersion: "integer",
-    }),
-  );
+  const reply = readReply(await call("lake-resolve", workspace, {}, cwd));
   if (!reply.ok) throw replyFailure(reply.error);
-  return member.path;
+  return Result.getOrThrow(readMember(reply.result)).path;
 }
 
 /** The supervisor home: BL_HOME, else ~/.botlake. */

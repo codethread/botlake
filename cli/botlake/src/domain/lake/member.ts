@@ -7,12 +7,12 @@
  * The machine belongs to a member, not to a process: one machine outlives each generation it
  * spawns, so a host that carries several members runs one machine per member.
  */
+import * as Result from "effect/Result";
 import { initialTransition, setup, transition, type SnapshotFrom } from "xstate";
 
-import { goSignalText } from "../go-signal.ts";
 import type { DrainReason } from "../wire/client.ts";
-import { goQuote, sprint } from "../wire/go-value.ts";
 import { type LakeReply, lakeWireVersion } from "../wire/lake.ts";
+import { decodeString, isString, scan } from "../wire/raw-json.ts";
 import { isWorkspaceName } from "./workspace.ts";
 
 /** One budget covers both prepared and ready. */
@@ -202,7 +202,7 @@ const armStop = command(({ context }) => ({
 const unexpectedReply = command(({ context, event }) => ({
   type: "anomaly",
   generation: context.generation,
-  message: `lake sent ${goQuote(as(event, "REPLY").reply.kind)} while ready`,
+  message: `lake sent ${JSON.stringify(as(event, "REPLY").reply.kind)} while ready`,
 }));
 
 // Context updates.
@@ -576,11 +576,9 @@ export function admittance(snapshot: MemberSnapshot, generation: string): Admitt
     : undefined;
 }
 
-/** `%w` of a Go `exec.ExitError`. */
 function describeExit(status: ExitStatus): string {
   if (status.code !== null) return `exit status ${status.code}`;
-  const signal = status.signal ?? "unknown";
-  return `signal: ${goSignalText(signal) ?? signal}`;
+  return `signal: ${status.signal ?? "unknown"}`;
 }
 
 // -- Private helpers --
@@ -598,7 +596,8 @@ function isStale(context: MemberContext, event: MemberEvent): boolean {
 }
 
 function lakeFailure(reply: LakeReply): string {
-  return `lake ${reply.phase} failed: ${sprint(reply.error)}`;
+  const error = reply.error === undefined ? "null" : new TextDecoder().decode(reply.error);
+  return `lake ${reply.phase} failed: ${error}`;
 }
 
 /** Go's checks of the prepared reply, in Go's order. */
@@ -613,7 +612,7 @@ function preparedFailure({ context, event }: Args): string | undefined {
     );
   if (reply.kind !== "prepared" || reply.generation !== context.generation)
     return "lake returned an incompatible prepared handshake";
-  if (!isWorkspaceName(reply.name)) return `invalid workspace name ${goQuote(reply.name)}`;
+  if (!isWorkspaceName(reply.name)) return `invalid workspace name ${JSON.stringify(reply.name)}`;
   if (nameTaken) return `duplicate workspace name: ${reply.name}`;
   return undefined;
 }
@@ -635,8 +634,14 @@ function readyFailure({ context, event }: Args): string | undefined {
 }
 
 function readInfo(info: Uint8Array): Readonly<Record<string, unknown>> {
-  const value: unknown = JSON.parse(new TextDecoder().decode(info));
-  return typeof value === "object" && value !== null ? { ...value } : {};
+  const parsed = Result.getOrThrow(scan(info, "all"));
+  const fields: Record<string, string | undefined> = {};
+  for (const { name, value } of parsed.members ?? []) {
+    if (name === "name" || name === "coreVersion" || name === "path") {
+      fields[name] = isString(info, value) ? decodeString(info, value) : undefined;
+    }
+  }
+  return fields;
 }
 
 /** What a finished stop reports: the drain's failure, otherwise an unclean exit. */
