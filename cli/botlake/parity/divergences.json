@@ -311,11 +311,22 @@
     "area": "Admin parser diagnostics",
     "case": "cli/admin-invalid-flag",
     "field": "/stderr",
-    "reason": "Parser errors print help on stdout and an ERROR or ERRORS section on stderr instead of a Go-style runtime error. Runtime error formatting remains in parity. Covered by `Bun admin explains help and usage errors offline` in tests/blackbox/cli.test.ts.",
+    "reason": "Parser errors print help on stdout and an ERROR or ERRORS section on stderr, including for lake eval and bin, whose usage errors in Go are raw JSON. Runtime error formatting is unchanged, including raw JSON for lake eval and bin runtime errors. Covered by `Bun admin explains help and usage errors offline` in tests/blackbox/cli.test.ts.",
     "component": "admin",
     "compare": "transition",
-    "go": "Go flag error",
+    "go": "Go parser error",
     "bun": "effect/cli diagnostic",
+    "reserved": true
+  },
+  {
+    "area": "Admin version arguments",
+    "case": "cli/admin-version-extra",
+    "field": "/exitCode",
+    "reason": "The Effect global action prints the normal version JSON for --version extra and exits 0; Go rejects the trailing argument. Plain --version remains in parity. Covered by `Bun admin version accepts a trailing argument offline that Go rejects` in tests/blackbox/cli.test.ts.",
+    "component": "admin",
+    "compare": "transition",
+    "go": 1,
+    "bun": 0,
     "reserved": true
   },
   {

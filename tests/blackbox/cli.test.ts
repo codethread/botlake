@@ -392,6 +392,8 @@ test("Bun admin explains help and usage errors offline", async () => {
     [["help", "start"], 'Unknown subcommand "help"'],
     [["lake", "help", "eval"], 'Unknown subcommand "help"'],
     [["lake", "status", "--bogus"], "Unrecognized flag: --bogus"],
+    [["lake", "eval"], "Missing required argument: code"],
+    [["bin", "run"], "Missing required argument: name"],
     [["lake", "start", "-workspace", "test"], "Unrecognized flag: -w"],
     [["lake", "start", "--install=TRUE"], "Invalid value for flag --install"],
     [["bin", "--workspace", "test", "list"], "Unrecognized flag: --workspace"],
@@ -402,25 +404,69 @@ test("Bun admin explains help and usage errors offline", async () => {
     expect(result.stderr).toMatch(/^ERRORS?$/mu);
     expect(result.stderr).toContain(diagnostic);
   }
+  for (const [args, message] of [
+    [["lake", "eval", "--timeout", "0ms", "return 1;"], "invalid --timeout"],
+    [["bin", "run", "--workspace", "offline", "probe"], "Botlake is unreachable"],
+  ] as const) {
+    const result = runOffline(admin, args);
+    expect(result).toMatchObject({ code: 1, stdout: "" });
+    const diagnostic: unknown = expect.stringContaining(message);
+    expect(JSON.parse(result.stderr)).toMatchObject({
+      code: "cli",
+      type: "local",
+      message: diagnostic,
+    });
+  }
   const binHelp = runOffline(admin, ["bin", "run", "probe", "--help"]);
   expect(binHelp).toMatchObject({ code: 0, stderr: "" });
   expect(binHelp.stdout).toContain("botlake bin run");
 }, 60000);
 
+test("lake start and restart report workspace selection failure without an audience warning", async () => {
+  const { admin } = await executables({ supervisor: "bun", admin: "bun" });
+  const error = {
+    code: "cli",
+    details: null,
+    message: "no Git worktree found; run git init or pass --workspace",
+    type: "local",
+  };
+  for (const action of ["start", "restart"]) {
+    expect(
+      runOffline(admin, ["lake", action], { BL_AUDIENCE: "AFK", BL_ERROR_FORMAT: "json" }),
+    ).toEqual({
+      code: 1,
+      stdout: "",
+      stderr: `${JSON.stringify(error)}\n`,
+    });
+  }
+}, 60000);
+
+test("Bun admin version accepts a trailing argument offline that Go rejects", async () => {
+  const { admin, supervisor: go } = await executables({ supervisor: "go", admin: "bun" });
+  const args = ["--version", "extra"];
+  const version = runOffline(admin, ["--version"]);
+  expect(version).toMatchObject({ code: 0, stderr: "" });
+  expect(cliVersion.parse(JSON.parse(version.stdout)).protocol_version).toBe(1);
+  expect(runOffline(admin, args)).toEqual(version);
+  expect(runOffline(go, args)).toMatchObject({ code: 1, stdout: "" });
+}, 60000);
+
 test("botlake and bl provide separate offline completions", async () => {
   const { admin, bl } = await executables({ supervisor: "bun", admin: "bun" });
-  const completion = runOffline(admin, ["--completions", "zsh"]);
-  expect(completion).toMatchObject({ code: 0, stderr: "" });
-  expect(completion.stdout).toContain("compdef _botlake botlake");
-  expect(completion.stdout).not.toContain("compdef _bl bl");
-  for (const [shell, label] of [
-    ["bash", "Bash"],
-    ["fish", "Fish"],
-    ["powershell", "PowerShell"],
+  for (const [shell, evalCompletion] of [
+    ["zsh", "_botlake_lake_eval("],
+    ["bash", "_botlake_lake_eval("],
+    ["fish", "__fish_seen_subcommand_from lake; and __fish_seen_subcommand_from eval"],
+    ["powershell", "['lake eval']"],
   ] as const) {
     const result = runOffline(admin, ["--completions", shell]);
     expect(result).toMatchObject({ code: 0, stderr: "" });
-    expect(result.stdout).toContain(`completion script for ${label}`);
+    expect(result.stdout).toContain(evalCompletion);
+    expect(result.stdout).toContain("--timeout");
+    if (shell === "zsh") {
+      expect(result.stdout).toContain("compdef _botlake botlake");
+      expect(result.stdout).not.toContain("compdef _bl bl");
+    }
   }
   expect(runOffline(admin, ["completions", "zsh"]).code).toBe(1);
   const dynamic = runOffline(bl, ["--completions", "zsh"]);
@@ -432,11 +478,16 @@ test("botlake and bl provide separate offline completions", async () => {
   );
 }, 60000);
 
-function runOffline(binary: string, args: readonly string[]): CliResult {
+function runOffline(
+  binary: string,
+  args: readonly string[],
+  env: Record<string, string> = {},
+): CliResult {
+  // The fixture builds the binaries in a temporary directory outside the worktree.
   const cwd = dirname(binary);
   const result = Bun.spawnSync([binary, ...args], {
     cwd,
-    env: { BL_HOME: join(cwd, "offline"), HOME: cwd },
+    env: { BL_HOME: join(cwd, "offline"), HOME: cwd, ...env },
     stdout: "pipe",
     stderr: "pipe",
   });
