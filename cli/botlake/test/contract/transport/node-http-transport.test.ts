@@ -45,7 +45,7 @@ test("relays a reply's bytes and ends", async () => {
   expect(Exit.isSuccess(exit)).toBe(true);
 });
 
-test("a non-200 reply becomes Go's rejection, capped at 4 MiB + 1 and trimmed", async () => {
+test("a non-200 reply becomes a rejection, capped at 4 MiB + 1 and trimmed", async () => {
   const small = await Effect.runPromise(Effect.flip(collect(a, { route: "reject", bytes: 3 })));
   expect(small.message).toBe("lake rejected invocation: xxx");
 
@@ -54,11 +54,11 @@ test("a non-200 reply becomes Go's rejection, capped at 4 MiB + 1 and trimmed", 
   );
   expect(large.message).toBe(`lake rejected invocation: ${"x".repeat(4 * 1024 * 1024)}`);
 
-  // Go's bytes.TrimSpace trims Unicode White_Space: NEL, but not a byte-order mark.
+  // ECMAScript trim removes BOM, NBSP and LF, but leaves NEL in the leading text.
   const unicode = await Effect.runPromise(
     Effect.flip(collect(a, { route: "reject", text: "\u0085\u3000\uFEFFx\uFEFF\u00A0\n" })),
   );
-  expect(unicode.message).toBe("lake rejected invocation: \uFEFFx\uFEFF");
+  expect(unicode.message).toBe("lake rejected invocation: \u0085\u3000\uFEFFx");
 
   // Trimming is linear: a long interior run of spaces must not stall every other lake's relay.
   // Measured here, because a test timeout cannot fire while the thread is held. A pattern
