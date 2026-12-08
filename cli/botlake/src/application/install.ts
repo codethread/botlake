@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { Cause, Clock, Context, Effect, Exit, Fiber, FiberSet, Layer, Result, Scope } from "effect";
 
 import { CapturedJobs, type CapturedJobsPort, type ObserveUncertainExit } from "../ports/jobs.ts";
-import { Members } from "./members.ts";
+import { Members, SupervisorFailure, publishSupervisorDefect } from "./members.ts";
 
 const timeoutMs = 120_000;
 const nanosPerMs = 1_000_000n;
@@ -25,6 +25,7 @@ export class Installer extends Context.Service<
 const makeInstaller = Effect.gen(function* () {
   const jobs = yield* CapturedJobs;
   const members = yield* Members;
+  const fatal = yield* SupervisorFailure;
   const stopping = () => members.registry().stopping;
   const scope = yield* Scope.fork(yield* Effect.scope);
   const active = yield* Scope.provide(scope)(FiberSet.make<Result.Result<string, string>>());
@@ -45,9 +46,13 @@ const makeInstaller = Effect.gen(function* () {
       );
     }).pipe(
       Effect.onExit((exit) =>
-        Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
-          ? Effect.logWarning("install job failed", exit.cause)
-          : Effect.void,
+        publishSupervisorDefect(fatal, exit).pipe(
+          Effect.andThen(
+            Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)
+              ? Effect.logWarning("install job failed", exit.cause)
+              : Effect.void,
+          ),
+        ),
       ),
     );
     const exit = yield* Effect.acquireUseRelease(

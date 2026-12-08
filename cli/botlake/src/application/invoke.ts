@@ -7,6 +7,7 @@
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import type * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Result from "effect/Result";
@@ -20,17 +21,18 @@ import { type DrainReason, errorFrame, type Request } from "../domain/wire/clien
 import { invokeFrameLimit, lineFramer, type Framed } from "../domain/wire/framer.ts";
 import { buildInvocation, readInvokePayload } from "../domain/wire/invocation.ts";
 import { LakeStreamLost } from "../ports/lake-stream-lost.ts";
-import type { Reply } from "../ports/listener.ts";
+import type { Reply, Writer, CallerGone } from "../ports/listener.ts";
 import { traceIds } from "../ports/tracing.ts";
 import { inspectPath } from "./inspection-limits.ts";
 import { withLogContext } from "./logging.ts";
 import type { MemberOperations } from "./members.ts";
-import { aborted, reportRequestFailure, type Writer, type CallerGone } from "./reply.ts";
+import { reportCallerGone } from "./reply.ts";
 import { type CountedTransport, UpstreamSaturated } from "./upstream-limit.ts";
 
 export interface InvokeDeps {
   readonly members: MemberOperations;
   readonly transport: CountedTransport;
+  readonly reportDefect: (exit: Exit.Exit<unknown, unknown>) => Effect.Effect<void>;
   readonly resolve: (target: string, cwd: string) => Result.Result<Member, string>;
 }
 
@@ -54,7 +56,7 @@ export const invoke = Effect.fn("invoke.open")(function* (
     generation: target.generation,
   });
   // Nobody is waiting for a caller that has already gone; do not admit or post its call.
-  if (reply.readEOF.aborted || reply.disconnected.aborted) return;
+  if (reply.hasReadEOF()) return;
   let drain: DrainReason | undefined;
   const drained = Deferred.makeUnsafe<DrainReason>();
   const admission = deps.members.admit(target, request.requestId, (reason) => {
@@ -82,9 +84,8 @@ export const invoke = Effect.fn("invoke.open")(function* (
     request_id: request.requestId,
     invocation_id: invocationId,
   };
-  const callerGone = aborted(AbortSignal.any([reply.readEOF, reply.disconnected])).pipe(
-    Effect.andThen(Effect.logInfo("caller disconnected; lake exchange aborted")),
-  );
+  const disconnectLog = Effect.logInfo("caller disconnected; lake exchange aborted");
+  const callerGone = reply.readEOF.pipe(Effect.andThen(disconnectLog));
   let state = openRelay({ requestId: request.requestId, invocationId, workspace: target.path });
   const writes = Effect.fnUntraced(function* (frames: readonly Uint8Array[]) {
     for (const frame of frames) yield* write(frame, diagnostics.backpressure);
@@ -158,7 +159,7 @@ export const invoke = Effect.fn("invoke.open")(function* (
       }
       if (error !== undefined) yield { type: "end", error: error.message };
     }
-    const lakeChunks = Effect.result(pull);
+    const lakeChunks = Effect.onExit(Effect.result(pull), deps.reportDefect);
     const drainSignal = Deferred.await(drained).pipe(
       Effect.map((reason) => ({ drain: reason }) as const),
     );
@@ -202,8 +203,9 @@ export const invoke = Effect.fn("invoke.open")(function* (
         yield* write(opener, diagnostics.backpressure);
         // Leave both spans before pulling any more data (even when already buffered).
         continueWith(
-          Effect.raceFirst(tail(remaining), callerGone).pipe(
-            Effect.catchCause(reportRequestFailure),
+          Effect.raceFirst(Effect.onExit(tail(remaining), deps.reportDefect), callerGone).pipe(
+            Effect.catch(() => reportCallerGone),
+            Effect.onInterrupt(() => disconnectLog),
             withLogContext(fields),
             Effect.annotateLogs(ids),
           ),
@@ -213,8 +215,9 @@ export const invoke = Effect.fn("invoke.open")(function* (
       yield* writes(result.frames);
     }
   });
-  yield* Effect.raceFirst(open, callerGone).pipe(
-    Effect.catchCause(reportRequestFailure),
+  yield* Effect.raceFirst(Effect.onExit(open, deps.reportDefect), callerGone).pipe(
+    Effect.catch(() => reportCallerGone),
+    Effect.onInterrupt(() => disconnectLog),
     withLogContext(fields),
   );
 });

@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
-import { listenUnix } from "../../cli/botlake/src/adapters/listener.ts";
+import { listenForClients } from "../../cli/botlake/test/fakes/listener-fixture.ts";
 import { botlakeCall } from "../../packages/core/src/runtime/client.ts";
 import { botlakeServices } from "../../packages/core/src/runtime/custody.ts";
 import { watchPeer } from "../../packages/core/src/runtime/peer-stream.ts";
@@ -30,7 +30,7 @@ test("Unix listener replies to Rust bl and Core clients without waiting for requ
     const events = ["nodes.changed"];
     const ready = { type: "ready" as const, events };
     const failure = Promise.withResolvers<never>();
-    const listener = await listenUnix(
+    const listener = await listenForClients(
       path,
       async (line, reply) => {
         const request = requestSchema.parse(JSON.parse(new TextDecoder().decode(line)));
@@ -42,8 +42,7 @@ test("Unix listener replies to Rust bl and Core clients without waiting for requ
         // A client awaiting an operation must keep its write half open until the reply.
         await Bun.sleep(100);
         const client = request.payload.name ?? request.operation;
-        expect(reply.readEOF.aborted, `${client} sent EOF before the reply`).toBe(false);
-        expect(reply.disconnected.aborted, `${client} disconnected before the reply`).toBe(false);
+        expect(reply.hasReadEOF(), `${client} sent EOF before the reply`).toBe(false);
 
         if (request.operation === "process.list-owned") {
           expect(request.payload).toEqual({ owner: "fixture" });

@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test";
 
-import { Effect, Option, Tracer } from "effect";
+import { Effect, Fiber, Option, Tracer } from "effect";
 
+import { CallerGone } from "../src/ports/listener.ts";
 import { bytes } from "./lake/support.ts";
 import { crashed, frameLine, harness, run, until } from "./supervisor-harness.ts";
 
@@ -28,32 +29,35 @@ test("dispatch and invoke spans end at the flushed opener, independent of item c
         const releaseOpener = Promise.withResolvers<void>();
         const openerWriting = Promise.withResolvers<void>();
         const requestId = `trace-${count}`;
-        const signal = yield* Effect.abortSignal;
-        const done = h.supervisor.handle(
-          bytes(
-            JSON.stringify({
-              protocol_version: 1,
-              request_id: requestId,
-              operation: "invoke",
-              workspace: "/w/alpha",
-              payload: { name: "test", input: {} },
-            }),
-          ),
-          {
-            readEOF: signal,
-            disconnected: signal,
-            async write() {
-              if (frameCount.written++ === 0) {
-                openerWriting.resolve();
-                await releaseOpener.promise;
-              } else if (frameCount.written === 2) {
-                expect(spans.slice(before).map((span) => span.status)).toMatchObject([
-                  { _tag: "Ended" },
-                  { _tag: "Ended" },
-                ]);
-              }
+        const done = yield* Effect.forkChild(
+          h.supervisor.handle(
+            bytes(
+              JSON.stringify({
+                protocol_version: 1,
+                request_id: requestId,
+                operation: "invoke",
+                workspace: "/w/alpha",
+                payload: { name: "test", input: {} },
+              }),
+            ),
+            {
+              readEOF: Effect.never,
+              hasReadEOF: () => false,
+              bufferedBytes: () => 0,
+              write: () =>
+                Effect.promise(async () => {
+                  if (frameCount.written++ === 0) {
+                    openerWriting.resolve();
+                    await releaseOpener.promise;
+                  } else if (frameCount.written === 2) {
+                    expect(spans.slice(before).map((span) => span.status)).toMatchObject([
+                      { _tag: "Ended" },
+                      { _tag: "Ended" },
+                    ]);
+                  }
+                }),
             },
-          },
+          ),
         );
         const lake = yield* h.exchange(index);
         const frame = (kind: string, value?: number) =>
@@ -65,20 +69,16 @@ test("dispatch and invoke spans end at the flushed opener, independent of item c
             frame("bogus"),
         );
         lake.end();
-        yield* Effect.promise(() =>
-          Promise.race([
-            openerWriting.promise,
-            done.then(() => {
-              throw new Error(JSON.stringify(logs));
-            }),
-          ]),
+        yield* Effect.raceFirst(
+          Effect.promise(() => openerWriting.promise),
+          Fiber.join(done).pipe(Effect.andThen(Effect.die(new Error(JSON.stringify(logs))))),
         );
         expect(spans.slice(before).map((span) => span.status)).toMatchObject([
           { _tag: "Started" },
           { _tag: "Started" },
         ]);
         releaseOpener.resolve();
-        yield* Effect.promise(() => done);
+        yield* Fiber.join(done);
         expect(frameCount.written).toBe(count + 1);
         const created = spans.slice(before);
         expectedCount ??= created.length;
@@ -168,26 +168,28 @@ test("a rejected opener write logs the admitted invocation rather than only the 
     Effect.gen(function* () {
       const h = yield* harness;
       const runner = yield* h.start("/w/alpha");
-      const signal = yield* Effect.abortSignal;
-      const done = h.supervisor.handle(
-        bytes(
-          JSON.stringify({
-            protocol_version: 1,
-            request_id: "write-failure",
-            operation: "invoke",
-            workspace: "/w/alpha",
-            payload: {},
-          }),
+      const done = yield* Effect.forkChild(
+        h.supervisor.handle(
+          bytes(
+            JSON.stringify({
+              protocol_version: 1,
+              request_id: "write-failure",
+              operation: "invoke",
+              workspace: "/w/alpha",
+              payload: {},
+            }),
+          ),
+          {
+            readEOF: Effect.never,
+            hasReadEOF: () => false,
+            bufferedBytes: () => 0,
+            write: () => Effect.fail(new CallerGone({ cause: new Error("closed") })),
+          },
         ),
-        {
-          readEOF: signal,
-          disconnected: signal,
-          write: () => Promise.reject(new Error("closed")),
-        },
       );
       const lake = yield* h.exchange(0);
       lake.push(frameLine({ kind: "stream", invocation_id: lake.invocationId }));
-      yield* Effect.promise(() => done);
+      yield* Fiber.join(done);
       expect(logs).toContainEqual(
         expect.objectContaining({
           message: "caller disconnected before the reply was written",

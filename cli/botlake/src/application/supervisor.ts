@@ -38,7 +38,13 @@ import {
 } from "../domain/wire/client.ts";
 import type { FrameValue } from "../domain/wire/frames.ts";
 import { LakeTransport } from "../ports/lake-transport.ts";
-import { ListenerInspection, type HandleRequest, type Reply } from "../ports/listener.ts";
+import {
+  ListenerInspection,
+  type CallerGone,
+  type HandleRequest,
+  type Reply,
+  type Writer,
+} from "../ports/listener.ts";
 import { LogInspection } from "../ports/logging.ts";
 import { SupervisorEnv } from "../ports/supervisor-env.ts";
 import { InspectNative, SupervisorFacts, SupervisorMemory } from "../ports/supervisor-runtime.ts";
@@ -55,10 +61,11 @@ import {
   Members,
   SupervisorFailure,
   membersLayer,
+  publishSupervisorDefect,
   type LifecycleRequest,
   type Settled,
 } from "./members.ts";
-import { aborted, reportRequestFailure, writer, type CallerGone, type Writer } from "./reply.ts";
+import { reportCallerGone } from "./reply.ts";
 import { UpstreamLimit, countedTransport } from "./upstream-limit.ts";
 
 interface SupervisorOperations {
@@ -97,13 +104,13 @@ const makeSupervisor = Effect.gen(function* () {
   const members = yield* Members;
   const installer = yield* Installer;
   const fatal = yield* SupervisorFailure;
+  const reportDefect = (exit: Exit.Exit<unknown, unknown>) => publishSupervisorDefect(fatal, exit);
   const canonicalPath = Effect.fn("supervisor.canonicalPath")((path: string) =>
     Effect.result(Effect.try({ try: () => canonical(path), catch: messageOf })),
   );
   const startedAt = yield* Clock.monotonicTimeNanos;
   const stopRequested = Deferred.makeUnsafe<void>();
   const transport = countedTransport(yield* LakeTransport, yield* UpstreamLimit);
-  const runPromise = Effect.runPromiseWith(yield* Effect.context());
   // A lookup holds a reference even while queued; the last starter releases the key.
   const startLocks = yield* RcMap.make({ lookup: (_path: string) => Semaphore.make(1) });
 
@@ -135,7 +142,7 @@ const makeSupervisor = Effect.gen(function* () {
     reply: Reply,
     continueWith: (tail: InvokeTail) => void,
   ) {
-    const write = writer(reply);
+    const write = reply.write;
     const decoded = decodeRequest(line);
     if (Result.isFailure(decoded)) {
       yield* Effect.logWarning("malformed supervisor request").pipe(
@@ -151,7 +158,7 @@ const makeSupervisor = Effect.gen(function* () {
     yield* (
       request.operation === "invoke"
         ? invoke(
-            { members, transport, resolve: resolveMember },
+            { members, transport, resolve: resolveMember, reportDefect },
             request,
             reply,
             write,
@@ -159,7 +166,7 @@ const makeSupervisor = Effect.gen(function* () {
           )
         : operate(request, reply, write)
     ).pipe(
-      Effect.catchCause(reportRequestFailure),
+      Effect.catch(() => reportCallerGone),
       withLogContext({ request_id: request.requestId }),
     );
   });
@@ -263,7 +270,9 @@ const makeSupervisor = Effect.gen(function* () {
       member: inspectPath(path),
       operation: inspectIdentity(request.operation),
     });
-    const result = yield* Effect.result(custody.request(path, request.operation, request.payload));
+    const result = yield* Effect.result(
+      custody.request(path, request.operation, request.payload).pipe(Effect.uninterruptible),
+    );
     if (Result.isFailure(result))
       yield* Effect.logWarning("custody request failed").pipe(
         Effect.annotateLogs({
@@ -286,9 +295,7 @@ const makeSupervisor = Effect.gen(function* () {
     write: Writer,
   ) {
     const installing = request.operation === "lake-install-start";
-    const signal = installing
-      ? AbortSignal.any([reply.readEOF, reply.disconnected])
-      : reply.disconnected;
+    if (installing && reply.hasReadEOF()) return;
     const start = Effect.gen(function* () {
       const lakeOptions = decodeLakeOptions(request.payload);
       if (Result.isFailure(lakeOptions))
@@ -318,7 +325,7 @@ const makeSupervisor = Effect.gen(function* () {
         if (requestedAt !== undefined) {
           const before = yield* members.locked(Effect.sync(existing));
           if (before !== undefined) return before;
-          if (signal.aborted) return;
+          if (installing && reply.hasReadEOF()) return;
           const installed = yield* installer.install(path, env ?? {}, requestedAt);
           if (Result.isFailure(installed)) return installed;
           diagnostics = installed.success;
@@ -326,7 +333,7 @@ const makeSupervisor = Effect.gen(function* () {
         // Waiting for either permit is cancellable; after admission, keep both through settle.
         return yield* members.locked(
           Effect.gen(function* () {
-            if (signal.aborted) return;
+            if (installing && reply.hasReadEOF()) return;
             const after = existing();
             if (after !== undefined) return after;
             return settledMember(
@@ -341,14 +348,14 @@ const makeSupervisor = Effect.gen(function* () {
         Effect.flatMap((permit) => permit.withPermit(lockedStart)),
         Effect.scoped,
       );
-      if (result === undefined || signal.aborted) return;
+      if (result === undefined || (installing && reply.hasReadEOF())) return;
       yield* write(
         Result.isSuccess(result)
           ? frame({ ok: true, result: result.success, diagnostics })
           : errorFrame(result.failure, diagnostics),
       );
     });
-    yield* Effect.raceFirst(aborted(signal), start);
+    yield* installing ? Effect.raceFirst(reply.readEOF, Effect.onExit(start, reportDefect)) : start;
   });
 
   const stopLake = Effect.fn("supervisor.stopLake")(function* (request: Request, restart: boolean) {
@@ -365,7 +372,7 @@ const makeSupervisor = Effect.gen(function* () {
         if (!restart && settled?.outcome.ok === true)
           return Result.succeed(memberResult(found.success));
         return settledMember(found.success.path, settled, "lake is already draining");
-      }),
+      }).pipe(Effect.uninterruptible),
     );
   });
 
@@ -384,16 +391,22 @@ const makeSupervisor = Effect.gen(function* () {
       : Result.succeed(memberResult(found));
   };
 
-  const handle: HandleRequest = (line, reply) =>
-    runPromise(
-      Effect.gen(function* () {
-        let tail: InvokeTail | undefined;
-        yield* dispatch(line, reply, (next) => {
-          tail = next;
-        });
-        if (tail !== undefined) yield* tail;
-      }).pipe(Effect.scoped, Effect.catchCause(reportRequestFailure)),
-    );
+  // Do not keep an outer span alive while an invocation streams its tail.
+  const handle: HandleRequest = Effect.fnUntraced(
+    function* (line, reply) {
+      let tail: InvokeTail | undefined;
+      yield* dispatch(line, reply, (next) => {
+        tail = next;
+      });
+      if (tail !== undefined) yield* tail;
+    },
+    Effect.scoped,
+    (effect) =>
+      effect.pipe(
+        Effect.catch(() => reportCallerGone),
+        Effect.onExit((exit: Exit.Exit<void>) => reportDefect(exit)),
+      ),
+  );
 
   return {
     handle,

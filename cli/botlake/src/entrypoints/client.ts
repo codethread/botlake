@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
-import { Socket } from "node:net";
 import { getSystemErrorMessage } from "node:util";
 
-import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
+import { makeNet } from "@effect/platform-bun/BunSocket";
+import { Effect, Result, Schema } from "effect";
+import * as Socket from "effect/socket/Socket";
 
 import { encodeRequest } from "../domain/wire/client.ts";
 import { decoder } from "../domain/wire/envelope.ts";
@@ -14,6 +14,69 @@ const connectTimeout = 1_000;
 const requestTimeout = 30_000;
 const installTimeout = 120_000;
 const base32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+class AdminSocketError extends Error {
+  readonly _tag = "AdminSocketError";
+}
+
+const exchange = Effect.fn("admin.exchange")(function* (
+  path: string,
+  request: Uint8Array,
+  timeout: number,
+) {
+  const socket = yield* makeNet({ path, allowHalfOpen: true, openTimeout: connectTimeout });
+  const pull = yield* Socket.readerBytes(socket).pipe(
+    Effect.mapError(({ reason }) =>
+      unreachable(
+        path,
+        reason instanceof Socket.SocketOpenError && reason.kind === "Timeout"
+          ? new Error("i/o timeout")
+          : "cause" in reason
+            ? reason.cause
+            : reason,
+      ),
+    ),
+  );
+  // Keep the writer in the same scope as the reader. Closing it earlier would send a FIN.
+  const writer = yield* socket.writer;
+  let written = false;
+  return yield* Effect.gen(function* () {
+    yield* writer.write(request);
+    written = true;
+    const chunks: Uint8Array[] = [];
+    for (;;) {
+      const next = yield* Effect.result(pull);
+      if (Result.isSuccess(next)) {
+        for (const chunk of next.success) chunks.push(chunk);
+      } else if (
+        next.failure.reason instanceof Socket.SocketCloseError &&
+        next.failure.reason.code === 1000
+      ) {
+        return Buffer.concat(chunks);
+      } else {
+        return yield* next.failure;
+      }
+    }
+  }).pipe(
+    Effect.timeoutOrElse({
+      duration: timeout,
+      orElse: () => {
+        const local = process.platform === "linux" ? "@" : "";
+        return writer
+          .write(new Socket.CloseEvent())
+          .pipe(
+            Effect.andThen(
+              Effect.fail(
+                new AdminSocketError(
+                  `${written ? "read" : "write"} unix ${local}->${path}: i/o timeout`,
+                ),
+              ),
+            ),
+          );
+      },
+    }),
+  );
+}, Effect.scoped);
 
 /** Sends one admin request to the supervisor and prints its unary reply. */
 export async function relay(
@@ -43,7 +106,7 @@ export async function call(
     payload,
   });
   const timeout = requestTimeout + (operation === "lake-install-start" ? installTimeout : 0);
-  return exchange(socketPath(), request, timeout);
+  return Effect.runPromise(exchange(socketPath(), request, timeout));
 }
 
 const readMember = decoder(
@@ -62,50 +125,7 @@ export async function resolveLake(workspace: string, cwd: string): Promise<strin
   return Result.getOrThrow(readMember(reply.result)).path;
 }
 
-async function exchange(path: string, request: Uint8Array, timeout: number): Promise<Uint8Array> {
-  const socket = new Socket({ allowHalfOpen: true });
-  const chunks: Buffer[] = [];
-  let connected = false as boolean;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await new Promise<Uint8Array>((resolve, reject) => {
-      timer = setTimeout(() => {
-        reject(new Error("i/o timeout"));
-      }, connectTimeout);
-      socket.on("error", reject);
-      socket.once("close", () => {
-        reject(new Error("socket closed before end of response"));
-      });
-      socket.on("data", (chunk: Buffer) => {
-        chunks.push(chunk);
-      });
-      socket.once("end", () => {
-        resolve(Buffer.concat(chunks));
-      });
-      socket.once("connect", () => {
-        connected = true;
-        clearTimeout(timer);
-        let written = false;
-        timer = setTimeout(() => {
-          const local = process.platform === "linux" ? "@" : "";
-          reject(new Error(`${written ? "read" : "write"} unix ${local}->${path}: i/o timeout`));
-        }, timeout);
-        // The newline delimits the request. EOF on our write side would cancel the server's work.
-        socket.write(request, () => {
-          written = true;
-        });
-      });
-      socket.connect(path);
-    });
-  } catch (error) {
-    throw connected ? asFailure(error) : unreachable(path, error);
-  } finally {
-    clearTimeout(timer);
-    socket.destroy();
-  }
-}
-
-function unreachable(path: string, cause: unknown): Error {
+function unreachable(path: string, cause: unknown): AdminSocketError {
   const errno = cause instanceof Error && "errno" in cause ? cause.errno : undefined;
   const reason =
     typeof errno === "number" && errno < 0
@@ -113,7 +133,10 @@ function unreachable(path: string, cause: unknown): Error {
       : cause instanceof Error
         ? cause.message
         : String(cause);
-  return new Error(`Botlake is unreachable; run botlake start: dial unix ${path}: ${reason}`, {
-    cause,
-  });
+  return new AdminSocketError(
+    `Botlake is unreachable; run botlake start: dial unix ${path}: ${reason}`,
+    {
+      cause,
+    },
+  );
 }

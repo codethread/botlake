@@ -6,6 +6,7 @@
 import { expect } from "bun:test";
 import { basename } from "node:path";
 
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -155,12 +156,10 @@ export const makeHarness = <A>(overrides?: Layer.Layer<A>) =>
     const supervisor = Context.get(context, Supervisor);
     const listen = Context.get(context, Listener);
     bound = yield* Effect.acquireRelease(
-      Effect.promise(() =>
-        listen("/fake/botlake.sock", supervisor.handle, (error) => {
-          throw error;
-        }),
-      ),
-      (listener) => Effect.promise(() => listener.close()),
+      listen("/fake/botlake.sock", supervisor.handle, (cause) => {
+        throw Cause.squash(cause);
+      }).pipe(Effect.orDie),
+      (listener) => listener.close,
     );
     const listener = yield* memory.bound;
     let requests = 0;

@@ -142,7 +142,7 @@ The translator is a pure function from lake frames and drain state to client fra
 
 The `Listener` port is narrow: serve a handler, and for each connection give the request line, an effect that completes at read end-of-file, a backpressured write and the buffered byte count. Interrupting the handler is how a connection ends early.
 
-Its adapter is chosen by contract. `effect/socket` over the platform socket server is used if every property below holds with the library used as documented. If one needs a workaround, the adapter stays on `node:net` with `allowHalfOpen` and the defect is written up for upstream. The admin client is an `effect/socket` client.
+The server adapter stays on `node:net` with `allowHalfOpen`: the platform socket server waits for queued writes when interrupting a handler, which can block shutdown indefinitely, and its writer can report short writes successful before an asynchronous failure. The admin client uses `effect/socket` over the Bun socket adapter and retains the writer until the response ends so it does not send a FIN after the request. At the deadline the client aborts with a close event because scope release is a graceful close.
 
 Each connection gets an absolute 10 s deadline and a 4 MiB cap for its request line, then no deadline. Writes honour backpressure. The supervisor tracks accepted connections and ends stragglers explicitly at shutdown, because closing the listener leaves them open.
 
@@ -282,6 +282,7 @@ The CLI version stays in `cli/internal/app/VERSION` while Go exists. One build I
 | Bounded line framer | `Ndjson` parses each line and ends a line at a bare CR. |
 | stderr log sink | Bounded FIFO, drop accounting, writes off the JavaScript thread, one write per line on a pipe. Formatting is Effect's structured logger. |
 | Native custody, owned jobs and lake spawn | The child needs existing descriptors, and custody must be the only reaper. Effect's `ChildProcess` offers neither. |
+| `node:net` listener | Platform socket server shutdown can wait indefinitely for a stalled reader; the library reports short writes before their callbacks. |
 | `node:http` transport | `fetch` queues silently beyond 256 requests. The reply body is still an Effect `Stream`. |
 | Supervisor exit policy | Second-signal fence, fatal reporting budget and lost-lock handling have no library equivalent. |
 | Member machine, relay translator, registry | Pure functions; a library would add nothing. |

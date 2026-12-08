@@ -1,8 +1,6 @@
 import { expect, test } from "bun:test";
 
-import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
+import { Cause, Deferred, Effect, Fiber, Layer } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 
 import { CapturedJobs, Jobs } from "../src/ports/jobs.ts";
@@ -47,6 +45,29 @@ function setup({ output = "", holdCancel = false } = {}) {
     job: until(() => fake.jobs[0]),
   };
 }
+
+test("read EOF during install never hides a job cleanup defect", () =>
+  run(() =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<boolean>();
+      const defect = new Error("install cleanup defect");
+      const h = yield* makeHarness(
+        Layer.succeed(CapturedJobs, {
+          run: () =>
+            Deferred.succeed(started, true).pipe(
+              Effect.andThen(Effect.never),
+              Effect.ensuring(Effect.die(defect)),
+            ),
+        }),
+      );
+      const request = h.call(install());
+      yield* Deferred.await(started);
+      request.endInput();
+      expect(yield* request.finished).toEqual([]);
+      const failure = yield* h.supervisor.fatal.pipe(Effect.timeout("100 millis"));
+      expect(Cause.squash(failure)).toBe(defect);
+    }),
+  ));
 
 test("install uses the canonical workspace and only the caller environment, returning raw diagnostics", () =>
   run(() =>

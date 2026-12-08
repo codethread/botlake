@@ -1,15 +1,12 @@
 import type { ReadableStreamReadResult } from "node:stream/web";
 
+import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 
-import {
-  Listener,
-  requestHandlers,
-  ClientDisconnected,
-  type HandleRequest,
-  type BoundListener,
-} from "../../src/ports/listener.ts";
+import { CallerGone, Listener, type Listen, type BoundListener } from "../../src/ports/listener.ts";
 
 interface Client {
   endInput(): void;
@@ -21,84 +18,95 @@ interface Client {
 export function memoryListener() {
   const bound = Promise.withResolvers<ReturnType<typeof bind>>();
   return {
-    layer: Layer.succeed(Listener, async (_path, handle, onFailure) => {
-      const listener = bind(handle, onFailure);
-      bound.resolve(listener);
-      return listener;
-    }),
+    layer: Layer.succeed(Listener, (_path, handle, onFailure) =>
+      Effect.gen(function* () {
+        const listener = bind(handle, onFailure, Effect.runCallbackWith(yield* Effect.context()));
+        bound.resolve(listener);
+        return listener;
+      }),
+    ),
     bound: Effect.promise(() => bound.promise),
   };
 }
 
 /** Application test seam: inject a framed line, not simulated kernel packets or timers. */
 function bind(
-  handle: HandleRequest,
-  onFailure: (error: unknown) => void,
+  handle: Parameters<Listen>[1],
+  onFailure: Parameters<Listen>[2],
+  run: typeof Effect.runCallback,
 ): BoundListener & {
   request(line: Uint8Array, terminator?: "LF" | "EOF"): Client;
 } {
   const clients = new Map<Client, () => number>();
   let closed = false;
-  const handlers = requestHandlers(handle, onFailure);
+  let handlers = 0;
   return {
     request(line, terminator = "LF") {
       if (closed) throw new Error("Listener closed");
       const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
       const writer = writable.getWriter();
       const reader = readable.getReader();
-      const eof = new AbortController();
-      if (terminator === "EOF") eof.abort();
-      const disconnected = new AbortController();
-      let writing: Uint8Array | undefined;
+      const eof = Deferred.makeUnsafe<void>();
+      const endInput = () => {
+        Deferred.doneUnsafe(eof, Effect.void);
+      };
+      if (terminator === "EOF") endInput();
+      let writing = 0;
       const client: Client = {
-        endInput: () => {
-          eof.abort();
-        },
+        endInput,
         read: () => reader.read(),
         async disconnect() {
-          disconnected.abort(new ClientDisconnected());
           clients.delete(client);
-          await reader.cancel(disconnected.signal.reason);
+          interrupt();
+          await reader.cancel();
         },
       };
-      clients.set(client, () => writing?.byteLength ?? 0);
-      async function dispatch() {
-        try {
-          await handlers.run(line, {
-            readEOF: eof.signal,
-            disconnected: disconnected.signal,
-            async write(bytes, backpressure) {
-              disconnected.signal.throwIfAborted();
-              if (writing !== undefined) throw new Error("Concurrent reply writes");
-              writing = bytes;
-              try {
+      clients.set(client, () => writing);
+      handlers++;
+      const interrupt = run(
+        handle(line, {
+          readEOF: Deferred.await(eof),
+          hasReadEOF: () => Deferred.isDoneUnsafe(eof),
+          bufferedBytes: () => writing,
+          write: (bytes, backpressure) =>
+            Effect.tryPromise({
+              try: () => {
+                if (writing > 0) throw new Error("Concurrent reply writes");
+                writing = bytes.byteLength;
                 backpressure?.(true);
-                await writer.write(new Uint8Array(bytes));
-              } finally {
-                writing = undefined;
-                backpressure?.(false);
-              }
-            },
-          });
-        } finally {
-          if (!disconnected.signal.aborted) {
-            await writer.close();
-            disconnected.abort(new ClientDisconnected());
-            clients.delete(client);
-          }
-        }
-      }
-      void dispatch();
+                return writer.write(new Uint8Array(bytes));
+              },
+              catch: (cause) => new CallerGone({ cause }),
+            }).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  writing = 0;
+                  backpressure?.(false);
+                }),
+              ),
+            ),
+        }),
+        {
+          onExit(exit) {
+            handlers--;
+            if (clients.delete(client)) {
+              if (Exit.isSuccess(exit)) void writer.close();
+              else void writer.abort(exit.cause);
+            }
+            if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) onFailure(exit.cause);
+          },
+        },
+      );
       return client;
     },
     inspect() {
       let bufferedBytes = 0;
       for (const buffered of clients.values()) bufferedBytes += buffered();
-      return { connections: clients.size, handlers: handlers.active, bufferedBytes };
+      return { connections: clients.size, handlers, bufferedBytes };
     },
-    async close() {
+    close: Effect.promise(async () => {
       closed = true;
       await Promise.all(Array.from(clients.keys(), (client) => client.disconnect()));
-    },
+    }),
   };
 }

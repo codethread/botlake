@@ -1,4 +1,12 @@
-import { appendFileSync, closeSync, openSync, renameSync, writeFileSync, writeSync } from "node:fs";
+import {
+  appendFileSync,
+  closeSync,
+  openSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+  writeSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import { Cause, Deferred, Effect, Layer } from "effect";
@@ -18,6 +26,7 @@ const record = (event: string) => {
   appendFileSync(trace, `${event}\n`);
 };
 const mode = process.argv[2];
+if (mode === "check-umask") process.umask(0o022);
 const livePid = Number(process.argv[3]);
 const fatal = Deferred.makeUnsafe<Cause.Cause<unknown>>();
 const stop = Deferred.makeUnsafe<void>();
@@ -27,23 +36,24 @@ const releaseShutdown = Deferred.makeUnsafe<void>();
 const heldSecondSignal = mode === "release-during-flush";
 
 const supervisor = Layer.succeed(Supervisor, {
-  async handle(line) {
-    switch (decoder.decode(line)) {
-      case "fatal":
-        Deferred.doneUnsafe(fatal, Effect.succeed(Cause.die(new Error("registry defect"))));
-        break;
-      case "listener-fatal":
-        throw new Error("listener handler failed");
-      case "stop":
-        Deferred.doneUnsafe(stop, Effect.void);
-        break;
-      case "admission-probe":
-        record("request admitted");
-        break;
-      default:
-        throw new Error("unknown probe action");
-    }
-  },
+  handle: (line) =>
+    Effect.sync(() => {
+      switch (decoder.decode(line)) {
+        case "fatal":
+          Deferred.doneUnsafe(fatal, Effect.succeed(Cause.die(new Error("registry defect"))));
+          break;
+        case "listener-fatal":
+          throw new Error("listener handler failed");
+        case "stop":
+          Deferred.doneUnsafe(stop, Effect.void);
+          break;
+        case "admission-probe":
+          record("request admitted");
+          break;
+        default:
+          throw new Error("unknown probe action");
+      }
+    }),
   stopRequested: Deferred.await(stop),
   fatal: Deferred.await(fatal),
   refuseStarts() {
@@ -107,23 +117,32 @@ const lease = Layer.succeed(Lease, {
     ),
 });
 
-const listenerLayer = Layer.succeed(Listener, async (path, handle, onFailure) => {
-  const listener = await listenUnix(path, handle, onFailure);
-  if (mode === "bind-failure") onFailure(new Error("listener failed during bind"));
-  if (mode === "pre-ready-lock-loss") {
-    const lock = join(home, "botlake.lock");
-    renameSync(lock, `${lock}.old`);
-    writeFileSync(lock, "replacement");
-  }
-  return {
-    inspect: () => listener.inspect(),
-    async close() {
-      record("listener close");
-      if (mode === "hold-close") await Bun.sleep(15000);
-      await listener.close();
-    },
-  };
-});
+const listenerLayer = Layer.succeed(Listener, (path, handle, onFailure) =>
+  Effect.gen(function* () {
+    const listener = yield* listenUnix(path, handle, onFailure);
+    if (mode === "check-umask") {
+      if ((statSync(path).mode & 0o777) !== 0o600)
+        throw new Error("socket was not private at bind");
+      const restored = process.umask(0o022);
+      if (restored !== 0o022) throw new Error("umask was not restored at bind");
+      record("private socket, restored umask");
+    }
+    if (mode === "bind-failure") onFailure(Cause.die(new Error("listener failed during bind")));
+    if (mode === "pre-ready-lock-loss") {
+      const lock = join(home, "botlake.lock");
+      renameSync(lock, `${lock}.old`);
+      writeFileSync(lock, "replacement");
+    }
+    return {
+      inspect: () => listener.inspect(),
+      close: Effect.gen(function* () {
+        record("listener close");
+        if (mode === "hold-close") yield* Effect.sleep("15 seconds");
+        yield* listener.close;
+      }),
+    };
+  }),
+);
 
 const traceFlush = mode === "trace-flush";
 const logging =

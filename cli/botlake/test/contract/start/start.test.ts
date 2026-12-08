@@ -1,12 +1,16 @@
 import { expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const tmp = tmpdir();
-const fixture = join(import.meta.dir, "probe.ts");
+const compiledProbe = process.env["BOTLAKE_START_PROBE"];
+const fixture =
+  compiledProbe === undefined
+    ? [process.execPath, join(import.meta.dir, "probe.ts")]
+    : [compiledProbe];
 
 async function probe(
   mode: string,
@@ -27,7 +31,7 @@ async function probe(
     stdout: "ignore",
     stderr: "ignore",
   });
-  const child = Bun.spawn([process.execPath, fixture, mode, String(live.pid)], {
+  const child = Bun.spawn([...fixture, mode, String(live.pid)], {
     env,
     stdout: "pipe",
     stderr: "pipe",
@@ -49,6 +53,7 @@ async function probe(
         stdout += read.value;
       }
       expect(stdout).toBe('{"ready":true}\n');
+      expect(statSync(socket).mode & 0o777).toBe(0o600);
       await trigger({
         home,
         request: (action) =>
@@ -208,6 +213,19 @@ test("an uninterruptible fatal census and a stalled logger share one hard exit b
   expect(result.code).toBe(1);
   expect(result.socketLeft).toBe(true);
   expect(result.trace).toEqual(["refuse starts", "wedged report"]);
+});
+
+test("the socket is private and the inherited umask is restored before ready", async () => {
+  const result = await probe("check-umask", ({ signal }) => {
+    signal("SIGTERM");
+  });
+  expect(result.code).toBe(0);
+  expect(result.trace).toEqual([
+    "private socket, restored umask",
+    "shutdown",
+    "listener close",
+    "lock close",
+  ]);
 });
 
 test("the first termination signal shuts down in order without reporting intentional lock release", async () => {

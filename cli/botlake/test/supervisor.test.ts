@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
@@ -21,6 +22,28 @@ import {
 } from "./supervisor-harness.ts";
 
 describe("requests", () => {
+  test("a dispatch defect completes the supervisor fatal effect", () =>
+    run(() =>
+      Effect.gen(function* () {
+        const h = yield* harness;
+        const defect = new Error("dispatch defect");
+        const request = bytes(
+          JSON.stringify({ protocol_version: 1, operation: "status", request_id: "fatal" }),
+        );
+        yield* Effect.exit(
+          h.supervisor.handle(request, {
+            readEOF: Effect.never,
+            hasReadEOF: () => false,
+            bufferedBytes: () => 0,
+            write: () => Effect.die(defect),
+          }),
+        );
+        expect(Cause.squash(yield* h.supervisor.fatal.pipe(Effect.timeout("100 millis")))).toBe(
+          defect,
+        );
+      }),
+    ));
+
   test("bad envelopes and unknown operations get Go's error frame", () =>
     run(() =>
       Effect.gen(function* () {

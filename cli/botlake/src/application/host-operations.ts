@@ -45,6 +45,6 @@ export const restartHost = Effect.fn("hostOperations.restartHost")(function* (
       return startErrors.length > 0
         ? Result.fail(startErrors.join("\n"))
         : Result.succeed({ ready: true });
-    }),
+    }).pipe(Effect.uninterruptible),
   );
 });

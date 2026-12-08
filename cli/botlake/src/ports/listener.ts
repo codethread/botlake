@@ -1,18 +1,27 @@
+import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Data from "effect/Data";
+import type * as Effect from "effect/Effect";
 
-/** The transport never interprets the request or frames. EOF policy belongs to the operation. */
+export class CallerGone extends Data.TaggedError("CallerGone")<{ readonly cause: unknown }> {}
+
+export type Writer = (
+  bytes: Uint8Array,
+  backpressure?: (blocked: boolean) => void,
+) => Effect.Effect<void, CallerGone>;
+
+/** Read EOF is a half-close, not a write failure. Its meaning belongs to the operation. */
 export interface Reply {
-  /** Peer finished sending; the reply can still be written. */
-  readonly readEOF: AbortSignal;
-  /** Transport closed, a write failed, or the listener shut down. */
-  readonly disconnected: AbortSignal;
-  /** One writer: await each write before producing the next frame. Rejects on disconnect.
-   * `backpressure` observes when the write starts or stops waiting on the reader. */
-  write(bytes: Uint8Array, backpressure?: (blocked: boolean) => void): Promise<void>;
+  readonly readEOF: Effect.Effect<void>;
+  readonly hasReadEOF: () => boolean;
+  /** Reply bytes waiting in user space; excludes the kernel send buffer. */
+  readonly bufferedBytes: () => number;
+  /** Await each write before producing the next frame. A failed write abandons the reply. */
+  readonly write: Writer;
 }
 
-/** Owns the reply until it returns. Do not detach writes or abandon custody work on disconnect. */
-export type HandleRequest = (line: Uint8Array, reply: Reply) => Promise<void>;
+/** Returning flushes the reply; interruption ends the connection without waiting for a flush. */
+export type HandleRequest = (line: Uint8Array, reply: Reply) => Effect.Effect<void>;
 
 export interface ListenerStats {
   readonly connections: number;
@@ -21,45 +30,19 @@ export interface ListenerStats {
   readonly bufferedBytes: number;
 }
 
-/** The caller owns the bound socket. No stale-path removal: that belongs to the lease owner. */
+/** The caller owns the bound socket. Stale-path removal belongs to the lease owner. */
 export interface BoundListener {
   inspect(): ListenerStats;
-  /** Stop accepting and destroy all sockets. Does not wait for application work to finish. */
-  close(): Promise<void>;
+  /** Stops accepting, interrupts handlers and closes their sockets, without joining custody work. */
+  readonly close: Effect.Effect<void>;
 }
 
 export type Listen = (
   path: string,
   handle: HandleRequest,
   /** Unexpected server/handler failure, not a peer disconnect. */
-  onFailure: (error: unknown) => void,
-) => Promise<BoundListener>;
-
-export class ClientDisconnected extends Error {
-  constructor(cause?: unknown) {
-    super("Client disconnected", { cause });
-  }
-}
-
-/** Track application work separately: closing its socket need not stop a custody operation. */
-export function requestHandlers(handle: HandleRequest, onFailure: (error: unknown) => void) {
-  let active = 0;
-  return {
-    get active() {
-      return active;
-    },
-    async run(this: void, line: Uint8Array, reply: Reply) {
-      active++;
-      try {
-        await handle(line, reply);
-      } catch (error) {
-        if (!(error instanceof ClientDisconnected)) onFailure(error);
-      } finally {
-        active--;
-      }
-    },
-  };
-}
+  onFailure: (cause: Cause.Cause<unknown>) => void,
+) => Effect.Effect<BoundListener, Error>;
 
 export const Listener = Context.Service<Listen>("botlake/Listener");
 

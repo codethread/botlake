@@ -184,6 +184,16 @@ export const SupervisorFailure = Context.Service<Deferred.Deferred<Cause.Cause<u
   "botlake/SupervisorFailure",
 );
 
+/** Publish defects before an EOF or shutdown race can discard a loser's exit. */
+export const publishSupervisorDefect = Effect.fnUntraced(function* (
+  fatal: typeof SupervisorFailure.Service,
+  exit: Exit.Exit<unknown, unknown>,
+) {
+  if (Exit.isFailure(exit) && Cause.hasDies(exit.cause)) {
+    yield* Deferred.succeed(fatal, exit.cause);
+  }
+});
+
 const makeMembers = Effect.gen(function* () {
   const host = yield* LakeHost;
   const custody = yield* WorkspaceCustodies;

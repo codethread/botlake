@@ -2,7 +2,7 @@
 import { fstatSync, mkdirSync, rmSync, statSync, writeSync } from "node:fs";
 import { join } from "node:path";
 
-import * as Cause from "effect/Cause";
+import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -12,7 +12,7 @@ import * as Scope from "effect/Scope";
 
 import { nativeCustodyLayer } from "../adapters/custody.ts";
 import { installJobsLayer } from "../adapters/install-jobs.ts";
-import { IoError, io } from "../adapters/io.ts";
+import { io } from "../adapters/io.ts";
 import { nativeJobsLayer } from "../adapters/jobs.ts";
 import { nativeLeaseLayer } from "../adapters/lease.ts";
 import { unixListenerLayer } from "../adapters/listener.ts";
@@ -205,25 +205,18 @@ export function runSupervisor(
     const supervisor = Context.get(context, Supervisor);
     const listenerFailed = Deferred.makeUnsafe<Cause.Cause<unknown>>();
     listener = yield* Effect.acquireRelease(
-      Effect.tryPromise({
-        try: () =>
-          listen(
-            socket,
-            (line, reply) =>
-              phase === "serving" ? supervisor.handle(line, reply) : Promise.resolve(),
-            (error) => {
-              Deferred.doneUnsafe(listenerFailed, Effect.succeed(Cause.die(error)));
-            },
-          ),
-        catch: (cause) => new IoError(cause),
-      }),
+      listen(
+        socket,
+        (line, reply) => (phase === "serving" ? supervisor.handle(line, reply) : Effect.void),
+        (cause) => {
+          Deferred.doneUnsafe(listenerFailed, Effect.succeed(cause));
+        },
+      ),
       (bound) =>
         Effect.suspend(() => {
           if (phase === "abandoning") return Effect.never;
-          return Effect.promise(async () => {
-            checkLock();
-            await bound.close();
-          });
+          checkLock();
+          return bound.close;
         }).pipe(
           Effect.andThen(
             unlessAbandoning(() => {

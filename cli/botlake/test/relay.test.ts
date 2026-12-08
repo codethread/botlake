@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { once } from "node:events";
 import { mkdtemp, realpath, rm, symlink } from "node:fs/promises";
-import { createServer } from "node:net";
+import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +18,7 @@ interface Options {
   readonly tty?: boolean;
   readonly operation?: string;
   readonly keepOpen?: boolean;
+  readonly stallRead?: boolean;
   readonly shortDeadlines?: boolean;
   readonly args?: readonly string[];
   readonly env?: Readonly<Record<string, string>>;
@@ -26,26 +27,22 @@ interface Options {
 }
 
 async function run(home: string, options: Options) {
-  const program = `
-    import { relay } from ${JSON.stringify(client)};
-    import { printFailure } from ${JSON.stringify(presenter)};
-    if (${String(options.shortDeadlines === true)}) {
-      const schedule = globalThis.setTimeout;
-      globalThis.setTimeout = (fn, timeout, ...args) => {
-        process.stderr.write("deadline " + timeout + "\\n");
-        return schedule(fn, timeout > 1000 ? 40 : timeout, ...args);
-      };
-    }
-    try {
-      await ${options.operation === undefined ? 'relay("status")' : `relay(${JSON.stringify(options.operation)}, "target", { env: { Z: "<&>", A: "first" } })`};
-    } catch (error) {
-      printFailure(error);
-      process.exitCode = 1;
-    }
-  `;
+  const compiled = process.env["BOTLAKE_ADMIN_PROBE"];
+  const probe =
+    compiled === undefined
+      ? [
+          process.execPath,
+          fileURLToPath(new URL("./contract/listener/admin-probe.ts", import.meta.url)),
+        ]
+      : [compiled];
   const args =
     options.args === undefined
-      ? [process.execPath, "-e", program]
+      ? [
+          ...probe,
+          options.operation ?? "",
+          options.stallRead === true ? "stall" : "read",
+          options.shortDeadlines === true ? "short" : "real",
+        ]
       : [process.execPath, main, ...options.args];
   const spawnOptions = {
     cwd: home,
@@ -95,7 +92,13 @@ async function exchange(reply: string | null, options: Options = {}) {
   let halfClosed = false;
   try {
     if (options.logicalCwd === true) await symlink(".", join(home, "logical"));
+    let stalled: Socket | undefined;
     await using server = createServer({ allowHalfOpen: true }, (socket) => {
+      if (options.stallRead === true) {
+        stalled = socket;
+        socket.pause();
+        return;
+      }
       socket.on("end", () => {
         halfClosed = !sent;
         if (options.keepOpen === true) socket.destroy();
@@ -119,8 +122,12 @@ async function exchange(reply: string | null, options: Options = {}) {
       server.listen(join(home, "botlake.sock"));
       await once(server, "listening");
     }
-    const output = await run(home, options);
-    return { output, request, halfClosed, home };
+    try {
+      const output = await run(home, options);
+      return { output, request, halfClosed, home };
+    } finally {
+      stalled?.destroy();
+    }
   } finally {
     await rm(home, { recursive: true, force: true });
   }
@@ -250,6 +257,51 @@ test("reports malformed and unsupported replies and gives the Go-compatible dial
   });
 });
 
+test("a pending dial is cancelled at one second without starting the request deadline", async () => {
+  const home = await mkdtemp(join(tmpdir(), "admin-dial-"));
+  try {
+    // Keep an unconnected real Socket pending so the test is independent of kernel backlog policy.
+    const program = `
+      import { mock } from "bun:test";
+      const net = await import("node:net");
+      const { Socket } = net;
+      const socket = new Socket();
+      const schedule = globalThis.setTimeout;
+      globalThis.setTimeout = (fn, timeout, ...args) => {
+        console.log("deadline " + timeout);
+        return schedule(fn, timeout, ...args);
+      };
+      mock.module("node:net", () => ({ ...net, createConnection: () => socket }));
+      const { relay } = await import(${JSON.stringify(client)});
+      const { printFailure } = await import(${JSON.stringify(presenter)});
+      const start = performance.now();
+      try { await relay("status"); }
+      catch (error) { printFailure(error); process.exitCode = 1; }
+      console.log("destroyed " + socket.destroyed);
+      console.log("elapsed " + Math.round(performance.now() - start));
+    `;
+    const child = Bun.spawn([process.execPath, "-e", program], {
+      env: { BL_HOME: home },
+      stdout: "pipe",
+      stderr: "pipe",
+      signal: AbortSignal.timeout(3_000),
+    });
+    const [code, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    expect(code).toBe(1);
+    expect(stderr).toContain("i/o timeout");
+    const [timer, cleanup, elapsed] = stdout.trim().split("\n");
+    expect(timer).toBe("deadline 1000");
+    expect(cleanup).toBe("destroyed true");
+    expect(Number(elapsed?.slice("elapsed ".length))).toBeGreaterThanOrEqual(950);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
 test("uses an absolute post-connect deadline, extended only for install, and waits for response EOF", async () => {
   for (const [operation, deadline] of [
     ["lake-start", 30_000],
@@ -269,6 +321,15 @@ test("uses an absolute post-connect deadline, extended only for install, and wai
       stderr: `deadline 1000\ndeadline ${deadline}\nerror [cli]: read unix ${process.platform === "linux" ? "@" : ""}->${join(home, "botlake.sock")}: i/o timeout\n`,
     });
   }
+});
+
+test("a post-connect write deadline exits even when the peer never reads", async () => {
+  const { home, output } = await exchange("", { stallRead: true, shortDeadlines: true });
+  expect(output).toEqual({
+    code: 1,
+    stdout: "",
+    stderr: `deadline 1000\ndeadline 30000\nerror [cli]: write unix ${process.platform === "linux" ? "@" : ""}->${join(home, "botlake.sock")}: i/o timeout\n`,
+  });
 });
 
 test("CLI dispatch sends install options, full caller env and logical cwd, and relays inspect", async () => {

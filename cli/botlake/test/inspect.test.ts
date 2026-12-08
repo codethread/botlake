@@ -46,11 +46,13 @@ test("inspect reports quiet streams and reader backpressure, and drops disconnec
       exchange.push(frameLine({ kind: "stream", invocation_id: exchange.invocationId }));
       yield* until(() => (h.listener.inspect().bufferedBytes > 0 ? true : undefined));
       yield* TestClock.adjust("1234 millis");
+      const bufferedBytes = h.listener.inspect().bufferedBytes;
       const blocked = yield* h.call({ operation: "inspect" }).finished;
+      expect(bufferedBytes).toBeGreaterThan(0);
       expect(blocked[0]).toMatchObject({
         ok: true,
         result: {
-          listener: { connections: 2 },
+          listener: { connections: 2, bufferedBytes },
           upstream: { open: 1, limit: 1024, refused: 0 },
           invocations: {
             inFlight: 1,
