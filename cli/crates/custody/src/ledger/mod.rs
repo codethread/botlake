@@ -1,5 +1,5 @@
 //! The custody ledger: reservations, records, tombstones and the cancel/reap
-//! fence of Go's `process.Custody`, on top of the platform trait.
+//! fence, on top of the platform trait.
 //!
 //! # Execution contract
 //!
@@ -42,12 +42,12 @@ pub use record::{
 };
 pub use spec::LaunchSpec;
 
-use crate::go;
 use crate::platform::{Exit, ExitNotice, Platform, SpawnSpec};
 use futures_channel::{mpsc, oneshot};
 use futures_util::future::{Fuse, FusedFuture, FutureExt, Shared as SharedFuture};
 use futures_util::task::{Spawn, SpawnExt};
 use futures_util::{StreamExt, select_biased};
+use serde::Serialize;
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
@@ -119,7 +119,7 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-/// Result bytes are Go's `json.Marshal` output for the operation's result.
+/// Result bytes encode the operation’s result as JSON.
 pub enum Reply {
     Ready(Result<Vec<u8>, Error>),
     Later(Pending<Vec<u8>>),
@@ -560,7 +560,7 @@ where
             "process.get" => spec::handle(payload)
                 .map_err(request)
                 .and_then(|handle| self.record(&handle))
-                .map(|record| go::json(&record)),
+                .map(|record| encode_result(&record)),
             "process.list-owned" => spec::owner(payload)
                 .map_err(request)
                 .map(|owner| self.list_owned(&owner)),
@@ -573,7 +573,7 @@ where
             "process.acknowledge" => spec::owned_handle(payload)
                 .map_err(request)
                 .and_then(|(owner, handle)| self.acknowledge(&owner, &handle))
-                .map(|()| go::json(&serde_json::json!({ "acknowledged": true }))),
+                .map(|()| encode_result(&serde_json::json!({ "acknowledged": true }))),
             _ => Err(request("unknown process operation".into())),
         })
     }
@@ -597,11 +597,7 @@ where
             Err(e) => {
                 return Err(Error::new(
                     ErrorKind::Request,
-                    format!(
-                        "launch spec cwd is unavailable: stat {}: {}",
-                        spec.cwd,
-                        go::error_text(&e)
-                    ),
+                    format!("launch spec cwd is unavailable: {:?}: {e}", spec.cwd),
                 ));
             }
         }
@@ -618,26 +614,24 @@ where
         }
         let reservation = (owner, key);
         if let Some(handle) = ledger.reservations.get(&reservation) {
-            let (owner, key) = (go::quote(&reservation.0), go::quote(&reservation.1));
+            let (owner, key) = &reservation;
             return match ledger.rows.get(handle) {
                 None => Err(Error::new(
                     ErrorKind::Acknowledged,
                     format!(
-                        "custody key {key} for owner {owner} was already acknowledged and cannot be relaunched"
+                        "custody key {key:?} for owner {owner:?} was already acknowledged and cannot be relaunched"
                     ),
                 )),
                 Some(row) if row.spec != spec => Err(Error::new(
                     ErrorKind::Conflict,
                     format!(
-                        "custody key {key} for owner {owner} was already reserved with a different launch spec"
+                        "custody key {key:?} for owner {owner:?} was already reserved with a different launch spec"
                     ),
                 )),
-                Some(row) => Ok(go::json(&row.record)),
+                Some(row) => Ok(encode_result(&row.record)),
             };
         }
-        let io = |context: &str, e: io::Error| {
-            Error::new(ErrorKind::Io, format!("{context}: {}", go::error_text(&e)))
-        };
+        let io = |context: &str, e: io::Error| Error::new(ErrorKind::Io, format!("{context}: {e}"));
         let handle = new_handle().map_err(|e| io("allocate custody handle", e))?;
         let dir = self.root.join(&handle);
         DirBuilder::new()
@@ -722,7 +716,7 @@ where
             },
         );
         ledger.reservations.insert(reservation, handle);
-        Ok(go::json(&reply))
+        Ok(encode_result(&reply))
     }
 
     fn record(&self, handle: &str) -> Result<Record, Error> {
@@ -740,7 +734,7 @@ where
             .filter(|record| record.owner == owner)
             .collect();
         records.sort_by(|a, b| a.handle.cmp(&b.handle));
-        go::json(&records)
+        encode_result(&records)
     }
 
     fn cancel(self: &Arc<Self>, owner: String, handle: String) -> Reply {
@@ -752,7 +746,7 @@ where
         if row.record.phase == Phase::Terminal {
             return Reply::Ready(match row.cleanup_error() {
                 Some(error) => Err(cleanup_failed(&handle, error)),
-                None => Ok(go::json(&row.record)),
+                None => Ok(encode_result(&row.record)),
             });
         }
         let done = row.done.wait();
@@ -764,13 +758,10 @@ where
                 if within(&*shared.clock, SETTLE, done).await.is_none() {
                     return Err(Error::new(
                         ErrorKind::Cleanup,
-                        format!(
-                            "custody process for handle {} did not finish reaping",
-                            go::quote(&handle)
-                        ),
+                        format!("custody process for handle {handle:?} did not finish reaping"),
                     ));
                 }
-                shared.record(&handle).map(|record| go::json(&record))
+                shared.record(&handle).map(|record| encode_result(&record))
             }));
         }
         let joined = row.cancel.is_some() && !row.retry_cleanup();
@@ -790,8 +781,7 @@ where
                     return Err(Error::new(
                         ErrorKind::Cleanup,
                         format!(
-                            "cancel custody process group for handle {} did not finish",
-                            go::quote(&handle)
+                            "cancel custody process group for handle {handle:?} did not finish"
                         ),
                     ));
                 };
@@ -806,12 +796,11 @@ where
                 return Err(Error::new(
                     ErrorKind::Cleanup,
                     format!(
-                        "custody process for handle {} did not publish terminal evidence",
-                        go::quote(&handle)
+                        "custody process for handle {handle:?} did not publish terminal evidence"
                     ),
                 ));
             }
-            shared.record(&handle).map(|record| go::json(&record))
+            shared.record(&handle).map(|record| encode_result(&record))
         }))
     }
 
@@ -1027,7 +1016,7 @@ where
             Err(e) if e.kind() != io::ErrorKind::NotFound => {
                 return Err(Error::new(
                     ErrorKind::Io,
-                    format!("remove custody output directory: {}", go::error_text(&e)),
+                    format!("remove custody output directory: {e}"),
                 ));
             }
             _ => {}
@@ -1070,8 +1059,7 @@ where
             for (handle, cleaned) in trees {
                 if let Some(error) = cleaned.await.unwrap_or_else(|| Some(ABANDONED.into())) {
                     failures.push(format!(
-                        "custody handle {} process-tree cleanup failed: {error}",
-                        go::quote(&handle)
+                        "custody handle {handle:?} process-tree cleanup failed: {error}"
                     ));
                 }
             }
@@ -1080,12 +1068,10 @@ where
                 let remaining = deadline.saturating_duration_since(shared.clock.now());
                 match within(&*shared.clock, remaining, done).await.flatten() {
                     None => failures.push(format!(
-                        "custody handle {} did not terminalize before shutdown deadline",
-                        go::quote(&handle)
+                        "custody handle {handle:?} did not terminalize before shutdown deadline"
                     )),
                     Some(anomalies) if !anomalies.is_empty() => failures.push(format!(
-                        "custody handle {} wait failed: {}",
-                        go::quote(&handle),
+                        "custody handle {handle:?} wait failed: {}",
                         anomalies.join("; ")
                     )),
                     Some(_) => {}
@@ -1117,7 +1103,7 @@ async fn escalate<P: Platform>(
             Err(e) => {
                 return Err(io::Error::new(
                     e.kind(),
-                    format!("signal process group with {name}: {}", go::error_text(&e)),
+                    format!("signal process group with {name}: {e}"),
                 ));
             }
             Ok(()) => {}
@@ -1157,18 +1143,19 @@ fn is_lost(error: &io::Error) -> bool {
 fn unknown(handle: &str) -> Error {
     Error::new(
         ErrorKind::UnknownHandle,
-        format!("unknown custody handle {}", go::quote(handle)),
+        format!("unknown custody handle {handle:?}"),
     )
 }
 
 fn cleanup_failed(handle: &str, error: &str) -> Error {
     Error::new(
         ErrorKind::Cleanup,
-        format!(
-            "cancel custody process group for handle {}: {error}",
-            go::quote(handle)
-        ),
+        format!("cancel custody process group for handle {handle:?}: {error}"),
     )
+}
+
+fn encode_result(value: &impl Serialize) -> Vec<u8> {
+    serde_json::to_vec(value).expect("custody result always serializes")
 }
 
 fn utf8(path: PathBuf) -> String {

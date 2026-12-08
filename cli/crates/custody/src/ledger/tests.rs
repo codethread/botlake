@@ -105,10 +105,7 @@ impl Platform for Fake {
         let mut world = self.world();
         assert!(!world.panic_on_spawn, "fake spawn panicked");
         if let Some(errno) = world.spawn_error {
-            return Err(io::Error::new(
-                io::Error::from_raw_os_error(errno).kind(),
-                "fork/exec /missing: no such file or directory",
-            ));
+            return Err(io::Error::from_raw_os_error(errno));
         }
         world.children.push(FakeChild {
             notify: Some(notify),
@@ -430,7 +427,10 @@ fn launch_reserves_the_owner_and_key_pair() {
     let error = h.launch_spec("cwd", missing_cwd).unwrap_err();
     assert_eq!(
         error.message,
-        "launch spec cwd is unavailable: stat /no/such/dir: no such file or directory"
+        format!(
+            "launch spec cwd is unavailable: \"/no/such/dir\": {}",
+            io::Error::from_raw_os_error(libc::ENOENT)
+        )
     );
     assert_eq!(
         kind(h.launch_spec("bad", json!({ "argv": [] }))),
@@ -444,7 +444,7 @@ fn launch_reserves_the_owner_and_key_pair() {
     assert_eq!(failed["phase"], "terminal");
     assert_eq!(
         failed["launch_failure"]["message"],
-        "fork/exec /missing: no such file or directory"
+        io::Error::from_raw_os_error(libc::ENOENT).to_string()
     );
     let active = h.custody.active_processes();
     assert_eq!(active.len(), 2, "the launch failure is terminal");
@@ -601,11 +601,10 @@ fn escalation_classifies_forced_and_uncertain_stops() {
     h.fake.child(2, |c| c.signal_error = Some(libc::EPERM));
     let mut pending = h.cancel_later(&denied);
     let error = resolved(&mut pending).unwrap().unwrap_err();
-    assert!(
-        error
-            .message
-            .ends_with("signal process group with SIGTERM: operation not permitted")
-    );
+    assert!(error.message.ends_with(&format!(
+        "signal process group with SIGTERM: {}",
+        io::Error::from_raw_os_error(libc::EPERM)
+    )));
     assert_eq!(h.get(&denied).unwrap()["phase"], "running");
     h.fake.exit(2, 0, None);
     h.settle();
@@ -621,7 +620,7 @@ fn escalation_classifies_forced_and_uncertain_stops() {
     assert_eq!(
         repeat.unwrap_err().kind,
         ErrorKind::Cleanup,
-        "Go repeats the cleanup failure"
+        "a repeated cancel reports the cleanup failure"
     );
 }
 
@@ -669,14 +668,14 @@ fn shutdown_joins_cancels_and_aggregates_failures() {
     h.advance(SETTLE);
     let error = shutdown.now_or_never().unwrap().unwrap_err();
     let lines: Vec<_> = error.message.lines().collect();
-    let denied = go::quote(&denied);
+    let permission_denied = io::Error::from_raw_os_error(libc::EPERM);
     assert_eq!(
         lines,
         [
             format!(
-                "custody handle {denied} process-tree cleanup failed: signal process group with SIGTERM: operation not permitted"
+                "custody handle {denied:?} process-tree cleanup failed: signal process group with SIGTERM: {permission_denied}"
             ),
-            format!("custody handle {denied} did not terminalize before shutdown deadline"),
+            format!("custody handle {denied:?} did not terminalize before shutdown deadline"),
         ]
     );
     assert_eq!(
@@ -724,7 +723,7 @@ fn acknowledge_forgets_only_terminal_records_and_keeps_the_tombstone() {
     };
     assert_eq!(
         cancel.unwrap_err().message,
-        format!("unknown custody handle {}", go::quote(&handle))
+        format!("unknown custody handle {handle:?}")
     );
     let relaunch = h.launch_spec("k", h.spec("/bin/true")).unwrap_err();
     assert_eq!(relaunch.kind, ErrorKind::Acknowledged);

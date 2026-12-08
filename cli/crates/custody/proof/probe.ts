@@ -33,7 +33,7 @@ const workerUrl = URL.createObjectURL(
 
 interface Plan {
   readonly argv: string[];
-  /** Custody's exact wire facts: a signalled child is code -1 with Go's signal text. */
+  /** Custody's exact wire facts: a signalled child is code -1 with its stable wire signal value. */
   readonly exit: { code: number; signal: string | null };
 }
 

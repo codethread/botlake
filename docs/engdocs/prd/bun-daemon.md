@@ -319,6 +319,7 @@ The Go supervisor is not an oracle: nothing compares bytes or error prose agains
 | Shared custody observer exit | Waiters are per child; a panic exits the supervisor | A failed shared observer is visible on each custody and new launches are refused; existing waits retain their anchors | The shared backend fault must not masquerade as healthy per-workspace custody |
 | Lost custody wait status | Escalation continues and the stop reflects the group scan | The handle is fenced from signals and the stop is uncertain | Nothing proves which process a later signal would reach |
 | Panic in custody | The supervisor exits | That workspace's custody refuses launches and reports the fault | The failure stays in the smallest safe scope |
+| Custody command lookup | Lexically cleans `PATH` entries and tests non-directory entries | Resolves entries as written and accepts executable regular files only | Lookup matches what the OS can execute |
 | Child environment entries | A NUL byte fails the start with `exec`'s message; a name containing `=` is passed through | Either is a launch failure from the spawn layer | Neither entry has one faithful meaning |
 | Missing admin home (`BL_HOME` and `HOME` empty) | Panics | Reports a local CLI error and exits 1, without connecting | Invalid caller configuration is not a supervisor failure |
 | Inspection | None | `inspect` operation and command | Diagnosis |
@@ -364,7 +365,6 @@ The first implementation ported Go byte for byte and was verified that way: ever
 | Named spans, trace IDs in logs, optional export | No spans | 4 |
 | Listener by contract on `effect/socket` or `node:net`; `effect/socket` admin client; replies and reply bodies as `Stream` | Event-emitter adapters with abort signals and a bounded reply queue | 5 |
 | Paths through `FileSystem` and `Path`, off the JavaScript thread | Synchronous Go-style path resolution and lookup | 5 |
-| Custody messages without Go spellings | `cli/crates/custody/src/go.rs` | 5 |
 
 Each row is one task; rows with the same order can proceed together. A task that finds evidence against this document changes the document in the same commits.
 

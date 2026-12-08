@@ -1,9 +1,5 @@
-//! `process.*` payloads: one JSON object with only the known members, as Go's
-//! daemon decodes them, then Go's `process.ParseLaunchSpec` rules over the
-//! `launch_spec` object. Member names match exactly and may not repeat (a
-//! recorded divergence); nested `launch_spec` and `env` maps keep the last
-//! duplicate, as a Go map does.
-use crate::go;
+//! `process.*` payloads: top-level member names match exactly and may not
+//! repeat. Nested `launch_spec` and `env` maps keep the last duplicate.
 use serde::Deserialize;
 use serde::de::{self, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
@@ -57,7 +53,7 @@ fn text(value: Value) -> String {
     }
 }
 
-/// Struct fields are strings except the optional `map[string]any` at
+/// Struct fields are strings except the optional JSON object at
 /// `map_field`. Unset fields come back as `Null`. Like the supervisor's wire
 /// decoder, member names match exactly and a repeated member is refused.
 fn fields<const N: usize>(
@@ -65,12 +61,6 @@ fn fields<const N: usize>(
     names: [&'static str; N],
     map_field: Option<usize>,
 ) -> Result<[Value; N], String> {
-    if raw
-        .iter()
-        .all(|b| matches!(b, b' ' | b'\t' | b'\n' | b'\r'))
-    {
-        return Err("EOF".into());
-    }
     let mut decoder = serde_json::Deserializer::from_slice(raw);
     let top = Top::deserialize(&mut decoder).map_err(|e| e.to_string())?;
     if decoder.end().is_err() {
@@ -121,10 +111,7 @@ fn parse_launch_spec(value: Value) -> Result<LaunchSpec, String> {
         .keys()
         .find(|key| !matches!(key.as_str(), "argv" | "cwd" | "env" | "stdin"))
     {
-        return Err(format!(
-            "launch_spec contains unknown field {}",
-            go::quote(key)
-        ));
+        return Err(format!("launch_spec contains unknown field {key:?}"));
     }
     let argv = match value.remove("argv") {
         Some(Value::Array(items)) if !items.is_empty() => items,
@@ -169,10 +156,7 @@ fn env(entries: Map<String, Value>) -> Result<BTreeMap<String, String>, String> 
             }
             match value {
                 Value::String(text) => Ok((key, text)),
-                _ => Err(format!(
-                    "launch_spec env[{}] must be a string",
-                    go::quote(&key)
-                )),
+                _ => Err(format!("launch_spec env[{key:?}] must be a string")),
             }
         })
         .collect()
@@ -243,7 +227,7 @@ mod tests {
     fn decodes_payload_members_strictly() {
         assert_eq!(handle(b"null").unwrap(), "");
         assert_eq!(handle(br#"{"handle":null}"#).unwrap(), "");
-        assert_eq!(handle(b" \n").unwrap_err(), "EOF");
+        assert!(handle(b" \n").is_err());
         assert_eq!(
             handle(br#"{"handle":"h"} {}"#).unwrap_err(),
             "expected one JSON value"

@@ -1,5 +1,5 @@
-use crate::go;
 use std::collections::BTreeMap;
+use std::env;
 use std::ffi::{CString, OsStr, OsString};
 use std::fs::{self, File, OpenOptions, Permissions};
 use std::io::{self, Write};
@@ -7,7 +7,7 @@ use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::ptr;
 
 pub struct SpawnSpec {
@@ -109,15 +109,7 @@ pub fn spawn(spec: &SpawnSpec, fds: &[(BorrowedFd<'_>, RawFd)]) -> io::Result<li
             env.as_ptr(),
         )
     })
-    .map_err(|e| {
-        // Go's os.StartProcess text, retained in custody launch failures.
-        let text = format!(
-            "fork/exec {}: {}",
-            program.to_string_lossy(),
-            go::error_text(&e)
-        );
-        io::Error::new(e.kind(), text)
-    })?;
+    .map_err(|e| io::Error::new(e.kind(), format!("posix_spawn {program:?}: {e}")))?;
     Ok(pid)
 }
 
@@ -125,7 +117,7 @@ fn prepare_stdin(input: &[u8]) -> io::Result<File> {
     if input.is_empty() {
         return File::open("/dev/null");
     }
-    // Unlike Go's pipe, this is seekable. The child sees a read-only fd at
+    // Staged stdin is seekable. The child sees a read-only fd at
     // offset zero and EOF after the bytes, without holding a feeder thread or
     // requiring the child to consume input before spawn returns.
     let dir = tempfile::Builder::new()
@@ -153,31 +145,14 @@ fn resolve(command: &OsStr, path: Option<&OsStr>) -> io::Result<CString> {
     if !matches!(name, b"" | b"." | b"..")
         && let Some(path) = path.filter(|path| !path.is_empty())
     {
-        for dir in path.as_bytes().split(|&byte| byte == b':') {
-            // Go's filepath.Join lexically cleans paths before testing them.
-            let mut candidate = PathBuf::new();
-            for part in Path::new(OsStr::from_bytes(dir)).components() {
-                match part {
-                    Component::CurDir => {}
-                    Component::ParentDir => match candidate.components().next_back() {
-                        Some(Component::Normal(_)) => {
-                            candidate.pop();
-                        }
-                        Some(Component::RootDir) => {}
-                        _ => candidate.push(".."),
-                    },
-                    _ => candidate.push(part),
-                }
-            }
-            candidate.push(command);
+        for dir in env::split_paths(path) {
+            let candidate = dir.join(command);
             let file = CString::new(candidate.as_os_str().as_bytes())?;
             if executable(&candidate, &file) {
-                // Go's default ErrDot policy: the first match is decisive,
-                // even if a later absolute directory contains the command.
-                if !candidate.is_absolute() {
+                // A relative match is decisive, even with a later absolute hit.
+                if !dir.is_absolute() {
                     return Err(invalid(format!(
-                        "exec: {}: cannot run executable found relative to current directory",
-                        go::quote(&command.to_string_lossy())
+                        "exec: {command:?}: cannot run executable found relative to current directory"
                     )));
                 }
                 return Ok(file);
@@ -186,30 +161,14 @@ fn resolve(command: &OsStr, path: Option<&OsStr>) -> io::Result<CString> {
     }
     Err(io::Error::new(
         io::ErrorKind::NotFound,
-        format!(
-            "exec: {}: executable file not found in $PATH",
-            go::quote(&command.to_string_lossy())
-        ),
+        format!("exec: {command:?}: executable file not found in $PATH"),
     ))
 }
 
 fn executable(path: &Path, file: &CString) -> bool {
-    let Ok(meta) = fs::metadata(path) else {
-        return false;
-    };
-    if meta.is_dir() {
-        return false;
-    }
-    if unsafe { libc::faccessat(libc::AT_FDCWD, file.as_ptr(), libc::X_OK, libc::AT_EACCESS) } == 0
-    {
-        return true;
-    }
-    // Go falls back to checking mode bits if effective access is unavailable
-    // or blocked by container seccomp.
-    matches!(
-        io::Error::last_os_error().raw_os_error(),
-        Some(libc::ENOSYS | libc::EPERM)
-    ) && meta.permissions().mode() & 0o111 != 0
+    fs::metadata(path).is_ok_and(|meta| meta.is_file())
+        && unsafe { libc::faccessat(libc::AT_FDCWD, file.as_ptr(), libc::X_OK, libc::AT_EACCESS) }
+            == 0
 }
 
 fn c_pointers(strings: &[CString]) -> Vec<*mut libc::c_char> {
@@ -283,5 +242,32 @@ impl Attributes {
 impl Drop for Attributes {
     fn drop(&mut self) {
         unsafe { libc::posix_spawnattr_destroy(&mut self.0) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lookup_selects_first_executable_regular_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let command = OsStr::new("tool");
+        let entries = ["fifo", "no-execute", "first", "later"].map(|name| dir.path().join(name));
+        for entry in &entries {
+            fs::create_dir(entry).unwrap();
+        }
+        let fifo = CString::new(entries[0].join(command).as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o700) }, 0);
+        for (entry, mode) in entries[1..].iter().zip([0o600, 0o700, 0o700]) {
+            let file = entry.join(command);
+            fs::write(&file, b"#!/bin/sh\nexit 0\n").unwrap();
+            fs::set_permissions(file, Permissions::from_mode(mode)).unwrap();
+        }
+        let path = env::join_paths(&entries).unwrap();
+        assert_eq!(
+            resolve(command, Some(&path)).unwrap().as_bytes(),
+            entries[2].join(command).as_os_str().as_bytes()
+        );
     }
 }

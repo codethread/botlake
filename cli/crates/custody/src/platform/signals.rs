@@ -1,5 +1,5 @@
-// Go syscall/zerrors_{darwin,linux}_{arm64,amd64}.go signal tables. Go's
-// text is wire data (not libc's localized strsignal and not Bun's labels).
+// Stable process.* exit signal values, captured from the original supervisor.
+// Use these values, not localized OS descriptions or signal constants.
 #[cfg(target_os = "macos")]
 const SIGNALS: &[&str] = &[
     "hangup",
@@ -82,7 +82,7 @@ mod tests {
     use serde_json::Value;
 
     #[test]
-    fn matches_go_oracle() {
+    fn matches_recorded_signal_values() {
         let cases: Vec<Value> = serde_json::from_str(include_str!(
             "../../../../botlake/test/vectors/custody/go.json"
         ))

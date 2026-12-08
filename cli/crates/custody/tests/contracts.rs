@@ -404,7 +404,7 @@ fn child_reports_clean_descriptors_dispositions_and_mask() {
     assert_eq!(fixture.read("fd3"), spec.stdin);
 
     // A bare name must not consult the host PATH or accept a PATH entry
-    // relative to the parent cwd (Go's ErrDot), even before a valid entry.
+    // relative to the parent cwd, even before a valid entry.
     let mut path_spec = fixture.spec(&["exit", "0"]);
     path_spec.argv = ["sh", "-c", "exit 0"].into_iter().map(Into::into).collect();
     let null = quiet();
@@ -420,15 +420,10 @@ fn child_reports_clean_descriptors_dispositions_and_mask() {
     );
     let relative = FixtureChild::spawn(&platform, &path_spec, &fds, Box::new(|_| {}));
     std::env::set_current_dir(cwd).unwrap();
-    // Go's `exec.ErrNotFound` text: callers relay it to users as Go did.
-    assert!(matches!(
-        missing,
-        Err(e) if e.kind() == io::ErrorKind::NotFound
-            && e.to_string() == "exec: \"sh\": executable file not found in $PATH"
-    ));
+    assert!(matches!(missing, Err(e) if e.kind() == io::ErrorKind::NotFound));
     assert!(
-        relative.is_err(),
-        "accepted relative PATH hit before absolute entry"
+        matches!(relative, Err(e) if e.kind() == io::ErrorKind::InvalidInput),
+        "a relative PATH hit must be refused before a later absolute entry"
     );
 }
 

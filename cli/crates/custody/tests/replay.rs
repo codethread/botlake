@@ -69,14 +69,21 @@ impl Replay {
         }
     }
 
-    /// One wire frame as Go's daemon writes it, with placeholders.
-    fn wire(&mut self, operation: &str, payload: Value) -> String {
-        let frame = self.raw(operation, payload);
-        self.normalise(frame)
+    fn wire(&mut self, operation: &str, payload: Value) -> Value {
+        let mut frame = self.raw(operation, payload);
+        match frame.get_mut("result") {
+            Some(Value::Array(records)) => {
+                for record in records {
+                    self.normalise_record(record);
+                }
+            }
+            Some(result) => self.normalise_record(result),
+            None => {}
+        }
+        frame
     }
 
-    /// A frame the Go trace does not record, so it takes no placeholder.
-    fn raw(&mut self, operation: &str, payload: Value) -> String {
+    fn raw(&self, operation: &str, payload: Value) -> Value {
         let reply = self
             .custody
             .request(operation, payload.to_string().as_bytes(), &self.env);
@@ -84,47 +91,52 @@ impl Replay {
             Reply::Ready(result) => result,
             Reply::Later(pending) => block_on(pending),
         };
-        let frame = match result {
-            Ok(bytes) => format!(
-                r#"{{"ok":true,"result":{}}}"#,
-                String::from_utf8(bytes).unwrap()
-            ),
-            Err(error) => format!(
-                r#"{{"ok":false,"error":{{"code":"botlake","message":{},"type":"error"}}}}"#,
-                Value::String(error.message)
-            ),
-        };
-        frame + "\n"
-    }
-
-    fn normalise(&mut self, frame: String) -> String {
-        let mut frame = frame
-            .replace(
-                &self.store,
-                "@parity:root/botlake/processes/@parity:workspace-hash-1",
-            )
-            .replace(&self.root, "@parity:root");
-        while let Some(at) = frame.find("process-") {
-            let handle = frame[at..at + 40].to_owned();
-            assert!(
-                handle[8..].bytes().all(|b| b.is_ascii_hexdigit()),
-                "{frame}"
-            );
-            if !self.handles.contains(&handle) {
-                self.handles.push(handle.clone());
+        match result {
+            Ok(bytes) => {
+                let result: Value = serde_json::from_slice(&bytes).unwrap();
+                json!({ "ok": true, "result": result })
             }
-            let n = self.handles.iter().position(|h| *h == handle).unwrap() + 1;
-            frame = frame.replace(&handle, &format!("@parity:handle-{n}"));
+            Err(error) => json!({
+                "ok": false,
+                "error": { "code": "botlake", "type": "error", "message": error.message }
+            }),
         }
-        frame
     }
 
-    fn handle(&self, frame: &str) -> String {
-        let n: usize = frame
-            .split("@parity:handle-")
-            .nth(1)
-            .and_then(|rest| rest.split('"').next())
-            .and_then(|n| n.parse().ok())
+    fn normalise_record(&mut self, record: &mut Value) {
+        let Some(handle) = record.get("handle").and_then(Value::as_str) else {
+            return;
+        };
+        let hex = handle.strip_prefix("process-").unwrap();
+        assert_eq!(hex.len(), 32);
+        assert!(hex.bytes().all(|b| b.is_ascii_hexdigit()));
+        let index = self
+            .handles
+            .iter()
+            .position(|h| h == handle)
+            .unwrap_or_else(|| {
+                self.handles.push(handle.to_owned());
+                self.handles.len() - 1
+            });
+        let placeholder = format!("@parity:handle-{}", index + 1);
+        let prefix = format!("{}/{handle}/", self.store);
+        for member in ["stdout_ref", "stderr_ref"] {
+            let path = record["output"][member].as_str().unwrap();
+            let file = path.strip_prefix(&prefix).unwrap();
+            record["output"][member] = json!(format!(
+                "@parity:root/botlake/processes/@parity:workspace-hash-1/{placeholder}/{file}"
+            ));
+        }
+        record["handle"] = json!(placeholder);
+    }
+
+    fn handle(&self, frame: &Value) -> String {
+        let n: usize = frame["result"]["handle"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("@parity:handle-")
+            .unwrap()
+            .parse()
             .unwrap();
         self.handles[n - 1].clone()
     }
@@ -137,7 +149,7 @@ impl Replay {
         spec
     }
 
-    fn launch(&mut self, key: &str, argv: &[&str], env: Option<Value>) -> String {
+    fn launch(&mut self, key: &str, argv: &[&str], env: Option<Value>) -> Value {
         let spec = self.spec(argv, env);
         self.wire(
             "process.launch",
@@ -145,33 +157,26 @@ impl Replay {
         )
     }
 
-    fn get(&mut self, handle: &str) -> String {
+    fn get(&mut self, handle: &str) -> Value {
         self.wire("process.get", json!({ "handle": handle }))
     }
 
-    fn cancel(&mut self, handle: &str, owner: &str) -> String {
+    fn cancel(&mut self, handle: &str, owner: &str) -> Value {
         self.wire(
             "process.cancel",
             json!({ "owner": owner, "handle": handle }),
         )
     }
 
-    fn until_phase(&mut self, handle: &str, phase: &str) -> String {
+    fn until_phase(&mut self, handle: &str, phase: &str) -> Value {
         eventually(|| {
             let frame = self.get(handle);
-            frame
-                .contains(&format!(r#""phase":"{phase}""#))
-                .then_some(frame)
+            (frame["result"]["phase"] == phase).then_some(frame)
         })
     }
 
     /// Launch and wait for `running` and the stdout readiness marker.
-    fn running(
-        &mut self,
-        key: &str,
-        argv: &[&str],
-        env: Option<Value>,
-    ) -> (String, String, String) {
+    fn running(&mut self, key: &str, argv: &[&str], env: Option<Value>) -> (Value, Value, String) {
         let launch = self.launch(key, argv, env);
         let handle = self.handle(&launch);
         let before = self.until_phase(&handle, "running");
@@ -202,7 +207,16 @@ impl Replay {
     fn expect(&self, case: &str, observed: &[(&str, Value)]) {
         let expected = self.observation(case);
         for (field, value) in observed {
-            assert_eq!(value, &expected[field], "{case}/{field}");
+            let recorded = &expected[field];
+            if let Some(text) = recorded
+                .as_str()
+                .filter(|text| text.starts_with(r#"{"ok":"#))
+            {
+                let expected = without_prose(serde_json::from_str(text).unwrap());
+                assert_eq!(without_prose(value.clone()), expected, "{case}/{field}");
+            } else {
+                assert_eq!(value, recorded, "{case}/{field}");
+            }
         }
     }
 }
@@ -223,8 +237,15 @@ fn presence(pid: i32) -> Value {
     json!(if alive { "present" } else { "ESRCH" })
 }
 
-fn frame(text: String) -> Value {
-    Value::String(text)
+// The message members, including their string types, are still part of the shape.
+// Ignore only their prose, not other strings such as signal names or cancellation reasons.
+fn without_prose(mut frame: Value) -> Value {
+    for path in ["/error/message", "/result/launch_failure/message"] {
+        if let Some(Value::String(text)) = frame.pointer_mut(path) {
+            text.clear();
+        }
+    }
+    frame
 }
 
 fn sh(script: &str, arg: &Path) -> Vec<String> {
@@ -234,7 +255,7 @@ fn sh(script: &str, arg: &Path) -> Vec<String> {
 }
 
 #[test]
-fn replays_the_go_custody_traces() {
+fn replays_recorded_custody_traces() {
     let mut r = Replay::new();
 
     let (launch, before, handle) = r.running("graceful", PARKED, None);
@@ -243,10 +264,10 @@ fn replays_the_go_custody_traces() {
     r.expect(
         "graceful-stop",
         &[
-            ("launch", frame(launch)),
-            ("before", frame(before)),
-            ("cancel", frame(cancel)),
-            ("repeatCancel", frame(repeat)),
+            ("launch", launch),
+            ("before", before),
+            ("cancel", cancel),
+            ("repeatCancel", repeat),
             ("output", r.output(&handle)),
         ],
     );
@@ -256,9 +277,9 @@ fn replays_the_go_custody_traces() {
     r.expect(
         "forced-stop",
         &[
-            ("launch", frame(launch)),
-            ("before", frame(before)),
-            ("cancel", frame(cancel)),
+            ("launch", launch),
+            ("before", before),
+            ("cancel", cancel),
             ("output", r.output(&handle)),
         ],
     );
@@ -280,10 +301,10 @@ fn replays_the_go_custody_traces() {
     r.expect(
         "grandchild-outliving-leader",
         &[
-            ("launch", frame(launch)),
-            ("before", frame(before)),
+            ("launch", launch),
+            ("before", before),
             ("grandchild", grandchild),
-            ("cancel", frame(cancel)),
+            ("cancel", cancel),
             ("output", r.output(&handle)),
         ],
     );
@@ -300,8 +321,8 @@ fn replays_the_go_custody_traces() {
         r.expect(
             &format!("launch-{key}"),
             &[
-                ("launch", frame(launch)),
-                ("retained", frame(retained)),
+                ("launch", launch),
+                ("retained", retained),
                 ("output", r.output(&handle)),
             ],
         );
@@ -315,12 +336,12 @@ fn replays_the_go_custody_traces() {
     r.expect(
         "repeated-launch",
         &[
-            ("launch", frame(launch)),
-            ("before", frame(before)),
-            ("sameSpec", frame(same)),
-            ("differentSpec", frame(different)),
-            ("retained", frame(retained)),
-            ("cancel", frame(cancel)),
+            ("launch", launch),
+            ("before", before),
+            ("sameSpec", same),
+            ("differentSpec", different),
+            ("retained", retained),
+            ("cancel", cancel),
         ],
     );
 
@@ -329,16 +350,16 @@ fn replays_the_go_custody_traces() {
     let (launch, before, handle) =
         r.running(key, PARKED, Some(json!({ "BOTLAKE_CUSTODY_PARITY_A": "" })));
     let retry = r.launch(key, PARKED, Some(json!({ "BOTLAKE_CUSTODY_PARITY_B": "" })));
-    assert!(retry.contains("different launch spec"), "{retry}");
+    assert_eq!(retry["ok"], false, "{retry}");
     let retained = r.get(&handle);
     let cancel = r.cancel(&handle, OWNER);
     r.expect(
         key,
         &[
-            ("launch", frame(launch)),
-            ("before", frame(before)),
-            ("retained", frame(retained)),
-            ("cancel", frame(cancel)),
+            ("launch", launch),
+            ("before", before),
+            ("retained", retained),
+            ("cancel", cancel),
         ],
     );
 
@@ -350,12 +371,12 @@ fn replays_the_go_custody_traces() {
     r.expect(
         "cancel-wrong-owner",
         &[
-            ("launch", frame(launch)),
-            ("before", frame(before)),
-            ("cancel", frame(cancel)),
-            ("listOther", frame(list_other)),
-            ("retained", frame(retained)),
-            ("cancelAsOwner", frame(cancel_as_owner)),
+            ("launch", launch),
+            ("before", before),
+            ("cancel", cancel),
+            ("listOther", list_other),
+            ("retained", retained),
+            ("cancelAsOwner", cancel_as_owner),
         ],
     );
 
@@ -387,18 +408,18 @@ fn replays_the_go_custody_traces() {
     r.expect(
         "acknowledge-then-relaunch",
         &[
-            ("launch", frame(launch)),
-            ("premature", frame(premature)),
-            ("terminal", frame(terminal)),
+            ("launch", launch),
+            ("premature", premature),
+            ("terminal", terminal),
             ("output", output),
-            ("acknowledge", frame(acknowledged)),
+            ("acknowledge", acknowledged),
             ("outputAfterAck", after_ack),
-            ("getAfterAck", frame(get_after_ack)),
-            ("relaunch", frame(relaunch)),
+            ("getAfterAck", get_after_ack),
+            ("relaunch", relaunch),
         ],
     );
 
-    // The child reads exactly the bytes given. Whether it may seek is the Go probe's concern.
+    // The child reads exactly the bytes given; seekability is not a wire fact.
     for (key, stdin) in [
         ("nonempty-stdin", "seekable\nwith UTF-8: β and NUL: \0\n"),
         ("explicit-empty-stdin", ""),
@@ -416,8 +437,8 @@ fn replays_the_go_custody_traces() {
         r.expect(
             key,
             &[
-                ("launch", frame(launch)),
-                ("terminal", frame(terminal)),
+                ("launch", launch),
+                ("terminal", terminal),
                 ("stderr", output["stderr"].clone()),
             ],
         );
@@ -446,8 +467,8 @@ fn replays_the_go_custody_traces() {
     r.expect(
         "overlaid-path",
         &[
-            ("launch", frame(launch)),
-            ("terminal", frame(terminal)),
+            ("launch", launch),
+            ("terminal", terminal),
             ("stderr", output["stderr"].clone()),
         ],
     );
@@ -466,10 +487,8 @@ fn replays_the_go_custody_traces() {
         "process.launch",
         json!({ "owner": OWNER, "key": key, "launch_spec": spec }),
     );
-    assert!(
-        refused.contains("invalid spawn environment key"),
-        "{refused}"
-    );
+    assert_eq!(refused["result"]["phase"], "terminal");
+    assert!(refused["result"]["launch_failure"]["message"].is_string());
 
     let key = "env-value-with-nul";
     let launch = r.launch(
@@ -478,11 +497,7 @@ fn replays_the_go_custody_traces() {
         Some(json!({ "BOTLAKE_CUSTODY_PROBE": "with\0nul" })),
     );
     let handle = r.handle(&launch);
-    let mut expected: Value =
-        serde_json::from_str(r.observation(key)["launch"].as_str().unwrap()).unwrap();
-    expected["result"]["launch_failure"]["message"] = json!("data provided contains a nul byte");
-    assert_eq!(serde_json::from_str::<Value>(&launch).unwrap(), expected);
-    r.expect(key, &[("output", r.output(&handle))]);
+    r.expect(key, &[("launch", launch), ("output", r.output(&handle))]);
 
     let pid_file = Path::new(&r.root).join("shutdown.pid");
     let argv = sh(STOPS_ON_TERM, &pid_file);
@@ -499,13 +514,13 @@ fn replays_the_go_custody_traces() {
     r.expect(
         "shutdown",
         &[
-            ("launch", frame(launch)),
-            ("before", frame(before)),
+            ("launch", launch),
+            ("before", before),
             ("child", child),
             ("output", r.output(&handle)),
         ],
     );
-    let stopped: Value = serde_json::from_str(r.get(&handle).trim_end()).unwrap();
+    let stopped = r.get(&handle);
     assert_eq!(
         stopped["result"]["cancellation"],
         json!({
@@ -514,8 +529,5 @@ fn replays_the_go_custody_traces() {
             "observed_exit": { "code": 37, "signal": null }
         })
     );
-    assert!(
-        r.launch("late", PARKED, None)
-            .contains("custody service is closed")
-    );
+    assert_eq!(r.launch("late", PARKED, None)["ok"], false);
 }

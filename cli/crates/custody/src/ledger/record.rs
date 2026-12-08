@@ -36,7 +36,7 @@ pub struct ExitResult {
 }
 
 impl ExitResult {
-    /// Go's shape for a wait that produced no status.
+    /// Wire representation of a wait that produced no status.
     pub(crate) fn unknown() -> Self {
         Self {
             code: -1,
