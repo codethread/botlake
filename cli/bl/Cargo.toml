@@ -3,10 +3,6 @@ name = "bl"
 version = "0.0.0"
 edition = "2024"
 publish = false
-license.workspace = true
-
-[lints]
-workspace = true
 
 [dependencies]
 anyhow = "1"
