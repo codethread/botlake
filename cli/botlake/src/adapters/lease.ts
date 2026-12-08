@@ -10,7 +10,7 @@ import { Lease, type LeasePort } from "../ports/lease.ts";
 import { io } from "./io.ts";
 import { loadNative } from "./native.ts";
 
-export const nativeLease: LeasePort = {
+const nativeLease: LeasePort = {
   tryAcquire: (path) =>
     Effect.acquireRelease(
       io(() => loadNative().tryLock(path)),

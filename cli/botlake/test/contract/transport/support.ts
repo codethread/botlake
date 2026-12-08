@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export interface LakeEvent {
+interface LakeEvent {
   readonly event: string;
   readonly id: string | null;
   readonly at: number;

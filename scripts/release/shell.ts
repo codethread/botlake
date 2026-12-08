@@ -17,7 +17,7 @@ export function report(verdict: Verdict): never {
 
 export const bun = process.execPath;
 /** Extracted commits, reused across runs on this machine. */
-export const trees = join(tmpdir(), "botlake-release");
+const trees = join(tmpdir(), "botlake-release");
 
 /** Extract a commit once per machine; packing needs no install, verification and builds do. */
 export async function materialize(repo: string, commit: string): Promise<string> {

@@ -71,11 +71,6 @@ export function isString(bytes: Uint8Array, span: Span): boolean {
   return bytes[span.start] === QUOTE;
 }
 
-/** True when the span holds an object. */
-export function isObject(bytes: Uint8Array, span: Span): boolean {
-  return bytes[span.start] === LEFT_BRACE;
-}
-
 /** Decodes a string span whose syntax and UTF-8 were already validated by the scanner. */
 export function decodeString(bytes: Uint8Array, span: Span): string {
   const text = utf8.decode(slice(bytes, span));

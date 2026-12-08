@@ -19,7 +19,7 @@ export interface FakeCustodyRequest {
   fail(message: string): void;
 }
 
-export interface FakeCustodyWorkspace {
+interface FakeCustodyWorkspace {
   readonly requests: readonly FakeCustodyRequest[];
   readonly shutdownCalls: number;
   active: readonly ActiveProcess[];

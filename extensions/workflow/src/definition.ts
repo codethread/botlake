@@ -45,7 +45,7 @@ export const resolvedGateSchema = z.compile(
     .object({ title: text, gate: resolvedGateInputSchema, on: gateEventsSchema })
     .catchall(jsonSchema),
 );
-export type ResolvedGate = z.infer<typeof resolvedGateSchema>;
+type ResolvedGate = z.infer<typeof resolvedGateSchema>;
 export type ResolvedVisit = ResolvedTask | ResolvedGate;
 
 /** Payload delivered by an authored gate event and retained in its result. */
@@ -56,12 +56,12 @@ export interface GateEventData {
   status: GateStatus;
 }
 
-export interface TaskContext<Context = Record<string, unknown>> {
+interface TaskContext<Context = Record<string, unknown>> {
   /** Context when this task visit enters the published frontier. */
   context: Context;
 }
 
-export interface TaskEntry extends TaskContext {
+interface TaskEntry extends TaskContext {
   /** Published graph work node. */
   bead: string;
   /** Frozen instructions, commands and inert task metadata. */
@@ -177,7 +177,7 @@ export function renderVisit(metadata: Metadata, context: Record<string, unknown>
   });
 }
 
-export function actorFor(
+function actorFor(
   definition: Definition,
   state: { input: unknown } | { snapshot: Snapshot<unknown> },
 ): WorkflowActor {

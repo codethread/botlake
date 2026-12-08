@@ -7,7 +7,7 @@ export function supervisorEnvLayer(initial: NodeJS.ProcessEnv) {
 }
 
 /** Keep each spawn's environment stable, including across a concurrent env-add or env-remove. */
-export function supervisorEnv(initial: NodeJS.ProcessEnv): SupervisorEnvPort {
+function supervisorEnv(initial: NodeJS.ProcessEnv): SupervisorEnvPort {
   let current = Object.fromEntries(
     Object.entries(initial).filter((entry): entry is [string, string] => entry[1] !== undefined),
   );

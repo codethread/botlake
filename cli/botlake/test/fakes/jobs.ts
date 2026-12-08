@@ -4,7 +4,7 @@ import { nativeJobs } from "../../src/adapters/jobs.ts";
 import { Jobs, type JobExit, type JobSpec } from "../../src/ports/jobs.ts";
 
 /** One job the fake started. The test plays the child and its process group through it. */
-export interface FakeJob {
+interface FakeJob {
   /** Copied when the job started, as the addon copies it. */
   readonly spec: JobSpec;
   readonly cancelled: boolean;

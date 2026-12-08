@@ -10,7 +10,7 @@ import {
 import type { LakeReply } from "../../src/domain/wire/lake.ts";
 
 export const path = "/lakes/alpha";
-export const name = "alpha";
+const name = "alpha";
 export const coreVersion = "1.2.3";
 
 const encoder = new TextEncoder();

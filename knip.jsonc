@@ -1,10 +1,10 @@
 {
   "$schema": "./node_modules/knip/schema-jsonc.json",
+  "treatConfigHintsAsErrors": true,
   "workspaces": {
     ".": {
       "entry": [
         "scripts/*.ts",
-        "scripts/oxlint-supervisor.mjs",
         "scripts/mail-graph/!({fixture,peers}).ts",
         "scripts/profiling/ts-hotpaths.ts",
         "cli/crates/custody/proof/{run,probe}.ts",
@@ -38,6 +38,8 @@
         "src/entrypoints/main.ts!",
         "test/{install-capture-probe,native-probe,standalone-lake-host.contract}.ts",
         "test/contract/custody/{run,probe,worker}.ts",
+        // Compiled directly for the listener contract; listener.test.ts imports only the cases.
+        "test/contract/listener/probe.ts",
         "test/contract/start/probe.ts",
         "test/contract/transport/{lakes,saturation-probe}.ts",
         "test/fixtures/lake-host/{fake-runner,lake}.ts",

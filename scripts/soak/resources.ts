@@ -64,9 +64,9 @@ const tolerance = {
   invocationQueuedBytes: { hour: 256 * KiB, day: 128 * KiB },
 } satisfies Record<string, { hour: number; day: number }>;
 
-export type MetricName = keyof typeof tolerance;
+type MetricName = keyof typeof tolerance;
 const isMetric = (name: string): name is MetricName => name in tolerance;
-export const metricNames = Object.keys(tolerance).filter((name) => isMetric(name));
+const metricNames = Object.keys(tolerance).filter((name) => isMetric(name));
 
 export const policy = {
   intervalMs: 15_000,
@@ -82,8 +82,6 @@ export const policy = {
   },
   tolerance,
 } as const;
-
-export type Policy = typeof policy;
 
 /** One JSON-serializable observation of the supervisor. */
 export interface Sample extends Record<MetricName, number> {

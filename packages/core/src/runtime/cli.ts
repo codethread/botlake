@@ -32,7 +32,7 @@ const commandDefinition: z.ZodType<Command> = z.lazy(() =>
 // Initialize the recursive definition before eager compilation resolves its lazy getter.
 const commandSchema = z.compile(commandDefinition);
 
-export interface Argument {
+interface Argument {
   name: string;
   key?: string;
   /** Exact single-dash alias, without clustering; may contain multiple letters. */

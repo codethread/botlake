@@ -25,7 +25,6 @@
     "@botlake/extension-work": "workspace:*",
     "@botlake/extension-work-agents": "workspace:*",
     "@botlake/extension-workflow": "workspace:*",
-    "@botlake/native-session": "workspace:*",
     "xstate": "5.33.3",
     "zod": "^4.6.7"
   }

@@ -8,7 +8,7 @@ export const lakeReplyLineLimit = 1024 * 1024;
 export const invokeFrameLimit = 16 * 1024 * 1024;
 
 /** A line reached the framer's limit before its newline. The stream cannot continue. */
-export class LineTooLong extends Data.TaggedError("LineTooLong")<{ readonly limit: number }> {
+class LineTooLong extends Data.TaggedError("LineTooLong")<{ readonly limit: number }> {
   override get message(): string {
     return `line exceeds ${this.limit} bytes`;
   }
