@@ -1,6 +1,7 @@
 // From the repo root (also runnable in a non-root Linux arm64 --init container):
 // qlock exec --lock /tmp/agent-cpu.lock -w 900 -- bun cli/botlake/test/contract/custody/run.ts
 // Requires pinned Bun and Rust, cc and mkfifo; allow at least 512 PIDs and 1024 fds.
+// Use a short TMPDIR (e.g. /tmp) if the diagnostics socket would exceed sun_path.
 import assert from "node:assert/strict";
 import { closeSync, constants, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
@@ -18,7 +19,7 @@ assert.ok(
 const root = resolve(import.meta.dirname, "../../../../..");
 const pinned = /^bun = "([^"]+)"/mu.exec(readFileSync(join(root, "mise.toml"), "utf8"))?.[1];
 assert.equal(Bun.version, pinned, "run with the repository's pinned Bun");
-const scratch = await realpath(await mkdtemp(join(tmpdir(), "custody-contract-")));
+const scratch = await realpath(await mkdtemp(join(tmpdir(), "custody-")));
 try {
   const fixture = join(scratch, "custody-child");
   checked([
@@ -80,7 +81,14 @@ async function verify(
     ...extraEnv,
   };
   for (const reader of ["closed", "stalled"] as const)
-    await verifyDiagnostics(command, env, join(home, reader), fixture, reader);
+    // Place the real supervisor socket directly under scratch, not under the suite home.
+    await verifyDiagnostics(
+      command,
+      env,
+      join(scratch, `${mode[0]}-${reader[0]}`),
+      fixture,
+      reader,
+    );
   await withGate(join(home, "suite"), async (dir) => {
     assert.equal(await run("suite", dir, 60_000), "custody suite passed");
   });
