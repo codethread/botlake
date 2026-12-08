@@ -148,7 +148,7 @@ function readFrom(fd: number): Uint8Array {
 
 /** Go's `*exec.ExitError` text for an unsuccessful leader. */
 function exitFailure({ code, signal }: JobExit): Error | undefined {
-  if (signal !== undefined && signal !== null) return new Error(`signal: ${signal}`);
+  if (signal !== undefined) return new Error(`signal: ${signal}`);
   return code === 0 ? undefined : new Error(`exit status ${code}`);
 }
 
