@@ -8,7 +8,7 @@ Requires mise. Trust the repository's `mise.toml` if prompted, then run `mise ru
 
 The root workspace and `bun.lock` include the private [dogfood manifest](../../.botlake/package.json). Its `workspace:*` dependencies use Core and extensions directly from this checkout. Install from the repository root to refresh the shared lockfile.
 
-`skillbox sync` restores the bundles selected in `skillbox/config.json`, verifying contents against `skillbox/lock.json`; commit both files together. Botlake-owned sources live in `skillbox/botlake/`. Edit those sources, not the ignored `.agents/skills/` installation or its `.claude/skills` link. Sync rejects source hash drift rather than updating the lock.
+`bun run -- skillbox sync --frozen` restores the bundles selected in `skillbox/config.json` without rewriting `skillbox/lock.json`. It refuses a missing or stale lock. To refresh the lock after intentional changes, run `bun run -- skillbox sync` explicitly, review the diff, and commit shared config and lock changes together. Edit Botlake-owned sources in `skillbox/botlake/`, not the ignored `.agents/skills/` installation or its `.claude/skills` link.
 
 If no supervisor is running, start it in a separate terminal with the host's existing `botlake start` command. Then `mise run setup` starts this checkout's lake using the local binary in `out/`. The UI server itself starts separately from the UI checkout.
 
