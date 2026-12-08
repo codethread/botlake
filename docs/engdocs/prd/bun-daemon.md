@@ -172,7 +172,7 @@ If the addon fails to load, the command says which file it tried and why, and ex
 
 ### Admin commands
 
-One `botlake` executable. Help text, flag handling, exit codes and output match Go. Results are rendered from the original bytes, so large numbers survive. `bin run` replaces the process with `process.execve`. `lake eval` keeps the result on descriptor 3 and the overall deadline. The client keeps Go's one second connect limit and thirty second deadline, extended for an install.
+One `botlake` executable. The Effect command tree owns help, flag parsing, usage errors and shell completions; these are not Go parity targets. Valid calls still match Go for `--version`, runtime output and exit status, except for the [intended divergences](#intended-divergences). Results are rendered from the original bytes, so large numbers survive. `bin run` replaces the process with `process.execve`. `lake eval` keeps the result on descriptor 3 and the overall deadline. The client keeps Go's one second connect limit and thirty second deadline, extended for an install.
 
 ### Failure and inspection
 
@@ -230,6 +230,8 @@ The CLI version stays in `cli/internal/app/VERSION` while Go exists. One build I
 ## Intended divergences
 
 [`divergences.json`](../../../cli/botlake/parity/divergences.json) is the authoritative list and the parity tool's allowlist. It names specific fields and cases, never whole responses. A `reserved` entry documents a difference proved by a named test rather than by a parity transcript; it cannot excuse an observed difference.
+
+Blackbox tests verify Bun's admin help, flag syntax, usage errors and completions. The parity tool omits those interface cases but still compares runtime output, including `bin run`'s child arguments and exit status. Where parsing differs, it invokes each admin with the syntax that passes the same arguments to the child.
 
 | Area | Go | Bun | Why |
 | --- | --- | --- | --- |
@@ -317,10 +319,10 @@ Decisions left to the owner:
 Removing Go, in the release that retires it:
 
 - Pass the full parity pass first: the parity tool and the blackbox suite in every pairing, on the candidate.
-- Move the files Bun still reads from the Go tree before deleting it: `cli/internal/app/VERSION` to `cli/VERSION`, and `cli/internal/app/completions.zsh`. Update everything that reads them, including `scripts/verify-release.ts` and the Bun entrypoints.
+- Move `cli/internal/app/VERSION` to `cli/VERSION` before deleting the Go tree. Update its readers, including `scripts/verify-release.ts` and the Bun entrypoints. Only Go reads `cli/internal/app/completions.zsh`.
 - Retire or adapt tooling that runs Go: the parity tool calls `botlake-go --version` even for Bun/Bun, `scripts/admin-benchmark.ts` starts a Go supervisor, and `scripts/build-cli.ts` builds `botlake-go`.
 - Then delete `cli/cmd`, `cli/internal`, `cli/go.mod`, `cli/go.sum`, `check:go`, the Go toolchain pin and the fixture's Go selection.
-- Change `Formula/botlake.rb` as the [release procedure](../cli-release.md) describes.
+- Change `Formula/botlake.rb` as the [release procedure](../cli-release.md) describes. Replace its `botlake completions zsh` assertion with checks for `bl --completions zsh` and `botlake --completions zsh`.
 
 Residual risks:
 

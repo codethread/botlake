@@ -140,6 +140,6 @@ Selection ignores archived attributes even with `includeArchived: true`. Attribu
 
 ## JavaScript evaluation
 
-`botlake lake eval` exposes `q` and `api.call(OP, INPUT, { identity? })` to a caller-side async function body. A per-call identity overrides the caller's `BL_ACTOR`; omitting it forwards that caller identity. See `botlake help lake eval` for source forms, bindings, output and security semantics.
+`botlake lake eval` exposes `q` and `api.call(OP, INPUT, { identity? })` to a caller-side async function body. A per-call identity overrides the caller's `BL_ACTOR`; omitting it forwards that caller identity. See `botlake lake eval --help` for source forms, bindings, output and security semantics.
 
 The overall deadline includes synchronous loops and all operation calls. Timeout enforcement terminates the evaluator process; completed operations are not rolled back.

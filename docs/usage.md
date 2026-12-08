@@ -120,17 +120,19 @@ botlake env remove MY_SETTING
 
 ## Zsh completion
 
-Generate the script after installing or upgrading the CLI:
+Generate both scripts after installing or upgrading the CLIs:
 
 ```sh
 mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
-botlake completions zsh > "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/botlake.zsh"
+botlake --completions zsh > "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/botlake.zsh"
+bl --completions zsh > "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/bl.zsh"
 ```
 
-Source it from `~/.zshrc` after `compinit`:
+Source both from `~/.zshrc` after `compinit`:
 
 ```zsh
 source "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/botlake.zsh"
+source "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/bl.zsh"
 ```
 
-Only zsh is supported. Base completion works offline; dynamic `bl` completion needs `jq` and a running lake.
+Generation works offline. Dynamic `bl` completion needs `jq` and a running lake. For `botlake`, `--completions` also accepts `bash`, `fish` and `powershell`.
