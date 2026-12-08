@@ -78,9 +78,7 @@ export const makeFakeLakeHost = Effect.gen(function* () {
               Effect.asVoid,
             ),
           nextReply: Queue.take(replies).pipe(
-            Effect.catch((error) =>
-              Cause.isDone(error) ? Effect.succeed(null) : Effect.fail(error),
-            ),
+            Effect.catchIf(Cause.isDone, () => Effect.succeed(null)),
           ),
           exited: Deferred.await(exited),
           reaped: () => reaped,

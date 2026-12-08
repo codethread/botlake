@@ -67,9 +67,7 @@ export function lakeReplies(fd: number, replies: Queue.Queue<LakeReply, Error | 
       return phase;
     },
     terminal: Deferred.await(terminal),
-    next: Queue.take(replies).pipe(
-      Effect.catch((error) => (Cause.isDone(error) ? Effect.succeed(null) : Effect.fail(error))),
-    ),
+    next: Queue.take(replies).pipe(Effect.catchIf(Cause.isDone, () => Effect.succeed(null))),
     close() {
       socket.destroy();
       Queue.endUnsafe(replies);

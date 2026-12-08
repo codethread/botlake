@@ -14,6 +14,7 @@
     "format:check": "oxfmt --check . .botlake",
     "lint": "oxlint --deny-warnings . .botlake",
     "lint:fix": "oxlint --fix --deny-warnings . .botlake",
+    "lint:effect": "effect-tsgo oxlint -c .oxlintrc.effect.json --deny-warnings . .botlake",
     "typecheck": "tsc --noEmit && tsc -p plugins/paseo/tsconfig.json && tsc -p cli/botlake/tsconfig.json",
     "check:effect": "effect-tsgo diagnostics --project cli/botlake/tsconfig.json --severity error",
     "check": "bun run changelog:check && bun run typecheck && bun run lint && bun run check:effect && bun run format:check",
