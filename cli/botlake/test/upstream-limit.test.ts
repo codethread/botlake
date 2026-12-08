@@ -18,7 +18,7 @@ test("refuses beyond the limit before the transport sees the invocation", async 
   await Effect.runPromise(
     Effect.gen(function* () {
       const first = yield* Scope.make();
-      yield* Scope.provide(counted.post("a.sock", body), first);
+      yield* Scope.provide(counted.post("a.sock", body).pipe(Effect.asVoid), first);
       yield* Effect.scoped(counted.post("a.sock", body).pipe(Effect.andThen(Effect.never))).pipe(
         Effect.forkChild,
       );
@@ -34,7 +34,7 @@ test("refuses beyond the limit before the transport sees the invocation", async 
       yield* Scope.close(first, Exit.void);
       expect(lake.exchanges[0]?.closed).toBe(true);
       expect(counted.gauge().open).toBe(1);
-      yield* Effect.scoped(counted.post("b.sock", body));
+      yield* Effect.scoped(counted.post("b.sock", body).pipe(Effect.asVoid));
       expect(lake.exchanges.at(-1)?.socket).toBe("b.sock");
     }),
   );
