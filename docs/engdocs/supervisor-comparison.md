@@ -1,6 +1,6 @@
 # Compare the Go and Bun supervisors
 
-Both supervisors speak protocol version 1 and can be queried with `bl`. Use each supervisor’s own admin CLI to manage it. The Bun admin also works against the Go supervisor for shared commands such as `status`, but the Bun supervisor rejects the Go admin’s explicit `"payload": null` on commands such as `status` and `stop`. Give each its own `BL_HOME` and its own copy of the lake: one database cannot be live under two supervisors. Never point either at `~/.botlake` or at a lake the host supervisor is serving.
+Both supervisors speak protocol version 1 and can be queried with `bl`. Either admin can run shared commands against either supervisor. Give each supervisor its own `BL_HOME` and its own copy of the lake: one database cannot be live under two supervisors. Never point either at `~/.botlake` or at a lake the host supervisor is serving.
 
 ## Build both
 
@@ -79,7 +79,7 @@ Samples hold at most 64 entries. Members, invocations and custody processes repo
 
 ## Automated comparisons
 
-Run `bun run test:compat` to verify the Bun supervisor against released `bl` and Core, not against Go. It uses disposable lakes to check invocation, streams and drain, lifecycle and recovery, custody, and lake-to-supervisor requests. See [development verification](development.md#verify) for prerequisites.
+Run `bun run test:compat` to verify the Bun supervisor against released `bl`, Core and the Go admin. It uses disposable lakes to check invocation, streams and drain, lifecycle and recovery, custody, and lake-to-supervisor requests. See [development verification](development.md#verify) for prerequisites.
 
 For manual investigation with the blackbox tests, select a supervisor and admin independently: `BOTLAKE_SUPERVISOR=go BOTLAKE_ADMIN=bun bun run test`. Both default to Bun. The selectors are for diagnosis, not a required mixed-pairing pass.
 

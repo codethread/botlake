@@ -16,7 +16,7 @@ export interface Request {
   readonly workspace: string;
   /** `""` when absent. */
   readonly cwd: string;
-  /** The payload as received, when supplied. */
+  /** The payload as received, excluding absent or null non-invoke payloads. */
   readonly payload: Uint8Array | undefined;
 }
 
@@ -41,12 +41,11 @@ export function decodeRequest(line: Uint8Array): Result.Result<Request, DecodeEr
           message: `protocol_version=${protocolVersion} and request_id are required`,
         }),
       );
-    if (payload !== undefined && isNull(payload, { start: 0, end: payload.length }))
-      return Result.fail(
-        new DecodeError({
-          message: operation === "invoke" ? invokePayloadObjectError : "payload must not be null",
-        }),
-      );
+    if (payload !== undefined && isNull(payload, { start: 0, end: payload.length })) {
+      if (operation === "invoke")
+        return Result.fail(new DecodeError({ message: invokePayloadObjectError }));
+      return Result.succeed({ requestId, operation, workspace, cwd, payload: undefined });
+    }
     return Result.succeed({ requestId, operation, workspace, cwd, payload });
   });
 }
@@ -66,11 +65,17 @@ export function encodeRequest(
   );
 }
 
-/** `lake-start`, `lake-install-start`, `lake-restart` and `lake-stop`. */
-export const decodeLakeOptions = decoder(
+const readLakeOptions = decoder(
   Schema.Struct({ env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) }),
   { env: "parsed-object" },
 );
+
+/** Omitted lifecycle options select no environment override. */
+export function decodeLakeOptions(
+  payload: Uint8Array | undefined,
+): ReturnType<typeof readLakeOptions> {
+  return payload === undefined ? Result.succeed({}) : readLakeOptions(payload);
+}
 
 export interface EnvChange {
   readonly name: string;

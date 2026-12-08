@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,7 +9,10 @@ import { buildSupervisor } from "./build-cli.ts";
 
 // CLI and npm releases are independent. npm-v0.7.5 was current when v0.3.4 shipped.
 const blTag = "v0.3.4";
+const goAdminTag = "v0.3.5";
 const cases = [
+  // Both admins can manage either supervisor on wire v1.
+  "go-admin-compat",
   // Invocations, drain, start/stop/restart, and typed errors.
   "standalone-lake",
   // Crash recovery and route publication.
@@ -24,8 +27,9 @@ const stage = await mkdtemp(join(tmpdir(), "botlake-compat-"));
 try {
   const candidate = (await capture(["git", "rev-parse", "HEAD"])).trim();
   const released = (await capture(["git", "rev-parse", `${blTag}^{commit}`])).trim();
+  const goRelease = (await capture(["git", "rev-parse", `${goAdminTag}^{commit}`])).trim();
   console.log(
-    `Candidate ${candidate}; released bl ${blTag} (${released}), Core ${releasedCoreVersion}`,
+    `Candidate ${candidate}; released Go admin ${goAdminTag} (${goRelease}), bl ${blTag} (${released}), Core ${releasedCoreVersion}`,
   );
 
   const archive = join(stage, "release.tar");
@@ -51,10 +55,24 @@ try {
   ]);
   const bl = join(stage, "bl");
   await copyFile(join(target, "debug/bl"), bl);
-  const { cli_version: version } = z
-    .object({ cli_version: z.string(), protocol_version: z.literal(1) })
-    .parse(JSON.parse(await capture([bl, "--version"])));
-  if (`v${version}` !== blTag) throw new Error(`Expected released bl ${blTag}, got ${version}`);
+  await verifyTag(bl, blTag);
+
+  const goSource = join(stage, "go-release");
+  const goAdmin = join(stage, "botlake-go");
+  await mkdir(goSource);
+  await run(["git", "archive", "--output", archive, goRelease, "cli"]);
+  await run(["tar", "-xf", archive, "-C", goSource]);
+  await run([
+    "go",
+    "-C",
+    join(goSource, "cli"),
+    "build",
+    "-trimpath",
+    "-o",
+    goAdmin,
+    "./cmd/botlake",
+  ]);
+  await verifyTag(goAdmin, goAdminTag);
 
   await buildSupervisor(stage, candidate);
   await run(
@@ -70,6 +88,13 @@ try {
   );
 } finally {
   await rm(stage, { recursive: true, force: true });
+}
+
+async function verifyTag(binary: string, tag: string): Promise<void> {
+  const { cli_version: version } = z
+    .object({ cli_version: z.string(), protocol_version: z.literal(1) })
+    .parse(JSON.parse(await capture([binary, "--version"])));
+  if (`v${version}` !== tag) throw new Error(`Expected ${binary} ${tag}, got ${version}`);
 }
 
 async function run(args: string[], env = process.env): Promise<void> {

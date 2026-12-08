@@ -55,7 +55,7 @@ bun scripts/runtime-extension-smoke.ts # Typed composition, lifecycle and restar
 
 Blackbox fixtures build `botlake-go` with `-trimpath`, `bl` and the addon with `--locked` in Cargo's dev profile, and compile `botlake`, once per test run. `BOTLAKE_SUPERVISOR` selects the executable that runs `start`, and `BOTLAKE_ADMIN` selects the one that runs every other `botlake` command, including through `PATH`. Each is `bun` (default) or `go`. The fixtures pack and install packages outside the checkout, then exercise real Go, Rust and Bun processes against disposable databases. Run a single test file with `bun test tests/blackbox/NAME.test.ts`. Schema export also accepts `job`, `agents` or `flags`; each schema is owned by its package. See [Workflow verification](../../extensions/workflow/README.md#persistence), [runtime limits and native smoke verification](LIMITS.md) and [pool measurements](pool-benchmark.json).
 
-`bun run test:compat` reruns the wire-facing blackbox cases with `bl` built from `v0.3.4` and published Core `0.7.5`. It builds the supervisor and admin from the checkout, regardless of the Go selectors, and runs separately from `bun run check`. The checkout needs the `v0.3.4` tag and registry access for the pinned dependencies.
+`bun run test:compat` reruns the wire-facing blackbox cases with `bl` built from `v0.3.4` and published Core `0.7.5`. It also exercises the Go admin built from `v0.3.5` alongside the Bun admin from the checkout. The suite selects its own pairings and runs separately from `bun run check`. The checkout needs both tags and registry access for the pinned dependencies.
 
 ### Supervisor checks outside the suites
 

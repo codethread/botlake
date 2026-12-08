@@ -118,9 +118,11 @@ Messages the supervisor writes itself, such as `unknown workspace` and `workspac
 
 Decoding has one path. A hand-written scanner validates that the bytes are exactly one JSON value and locates the top-level members without decoding numbers. Each member becomes a decoded scalar or a span of the original bytes, and an Effect `Schema.Struct` checks the result with excess members refused. Member names match exactly, a repeated member is refused and invalid UTF-8 is refused: an ambiguous message fails loudly. A member may be `null` only where a released peer sends `null`.
 
+- The released Go `botlake` admin sends `"payload": null` when a request has no options. For every operation except `invoke`, the supervisor reads that payload as absent. Omitted lifecycle options carry no environment override. `invoke` still refuses an explicit null payload with `invoke payload must be an object`.
+
 Frames the supervisor builds are `JSON.stringify` of schema-encoded values. A frame that carries a forwarded value is spliced around the original bytes.
 
-The compatibility suite is the proof: the blackbox cases that exercise the wire, run with `bl` built from `v0.3.4` and lakes on Core `0.7.5`, the npm release current at that tag, against the supervisor under test.
+The compatibility suite runs the wire-facing blackbox cases against the supervisor under test, with `bl` built from `v0.3.4` and lakes on Core `0.7.5`, the npm release current at that tag. It also checks the Go admin built from `v0.3.5` against the Bun supervisor.
 
 ### Relay
 
@@ -331,7 +333,6 @@ The Go supervisor is not the compatibility oracle: the compatibility suite does 
 | Inspection | None | `inspect` operation and command | Diagnosis |
 | Eval group stop failure | Reports the interrupt or deadline | Reports that stopping the evaluator's process group failed, with the reason | The group's state is unknown |
 | Bin plan member names | Matched case-insensitively | Matched exactly; a differently cased member leaves the plan malformed | An ambiguous plan fails loudly |
-| Explicit `null` request payload | The Go admin sends it for no-argument requests such as `status` and `stop` | Refused; the Bun admin uses `{}` | Released `bl` and Core do not need the Go admin encoding; old-admin compatibility remains an owner decision |
 | Member names in strictly decoded JSON (request envelope, typed payloads, lake replies, invocation frames) | Matched case-insensitively; a repeated member keeps the last value | Matched exactly; a repeated member is refused | No consumer relies on either; an ambiguous message fails loudly |
 | Malformed UTF-8 inside a JSON string | Replaced with U+FFFD | Refused as malformed JSON | Raw values are forwarded, so they must be valid as received |
 | Legacy host | Dead code remains | Not ported | Unreachable since the standalone cutover |
@@ -350,7 +351,7 @@ The Go supervisor is not the compatibility oracle: the compatibility suite does 
 | Unit | Domain and application over in-memory Layers with a test clock; protocol vectors; Rust crates, including recorded custody traces | `bun run test:botlake`, `cargo test --manifest-path cli/Cargo.toml --workspace --locked` |
 | Contract | Each adapter against real sockets and processes: listener, transport, start, lake host, custody bridge, wait ownership under churn, the 310 s quiet stream, a stalled filesystem, a failing trace exporter | [Supervisor checks outside the suites](../development.md#supervisor-checks-outside-the-suites) |
 | Blackbox | The existing suite against the Bun supervisor and admin | `bun run test` |
-| Compatibility | Wire-facing blackbox cases with `bl` v0.3.4 and published Core 0.7.5 | `bun run test:compat` |
+| Compatibility | Wire-facing blackbox cases with Go admin v0.3.5, `bl` v0.3.4 and published Core 0.7.5 | `bun run test:compat` |
 | Soak | Continuous events and a quiet wait, a custody process whose handle and output survive other lakes restarting, a failed recovery, a responsive sibling | `scripts/supervisor-soak.ts` |
 
 Unit tests are kept, unlike the usual cycle of deleting them, because a long-lived supervisor needs a fast regression check. Contract tests stay few. Most of them are outside `bun test`, so run them by name.

@@ -105,9 +105,14 @@ async function within<T>(pending: Promise<T>, ms: number, message: string): Prom
 export async function system(pairing?: Pairing): Promise<System> {
   const compatBin = process.env[compatBinEnv];
   if (compatBin === undefined) return systemWithExecutables(await executables(pairing));
-  const botlake = join(compatBin, "botlake");
+  const compatAdmin = (selected: "go" | "bun" | undefined) =>
+    join(compatBin, selected === "go" ? "botlake-go" : "botlake");
   return createSystem(
-    { supervisor: botlake, admin: botlake, bl: join(compatBin, "bl") },
+    {
+      supervisor: compatAdmin(pairing?.supervisor),
+      admin: compatAdmin(pairing?.admin),
+      bl: join(compatBin, "bl"),
+    },
     {
       packages: releasedPackages,
     },

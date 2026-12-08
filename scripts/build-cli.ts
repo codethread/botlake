@@ -51,7 +51,7 @@ export async function buildCli(destination: string, profile: "dev" | "release" =
 export async function buildSupervisor(destination: string, buildId: string): Promise<void> {
   const output = resolve(destination);
   await mkdir(output, { recursive: true });
-  const { addon } = await cargoBuild(["-p", "botlake-node", "--quiet"]);
+  const { addon } = await cargoBuild(["-p", "botlake-node", "--release", "--quiet"]);
   if (addon === undefined) throw new Error("Cargo did not report the botlake_node cdylib");
   await buildBunSupervisor(output, addon, buildId);
 }

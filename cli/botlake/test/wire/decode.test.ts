@@ -27,8 +27,22 @@ describe("request envelope", () => {
       cwd: "",
       payload: undefined,
     });
-    for (const member of ["workspace", "cwd", "operation", "payload"])
+    for (const member of ["workspace", "cwd", "operation"])
       expect(Result.isFailure(decodeRequest(bytes(`{${envelope},"${member}":null}`)))).toBe(true);
+  });
+
+  test.each(["status", "lake-stop"])("%s reads a null payload as absent", (operation) => {
+    const request = `{${envelope},"operation":"${operation}"`;
+    expect(Result.getOrThrow(decodeRequest(bytes(`${request},"payload": null }`)))).toEqual(
+      Result.getOrThrow(decodeRequest(bytes(`${request}}`))),
+    );
+  });
+
+  test("invoke refuses a null payload with its authored diagnostic", () => {
+    const request = decodeRequest(bytes(`{${envelope},"operation":"invoke","payload":null}`));
+    expect(Result.getFailure(request)).toMatchObject({
+      value: { message: "invoke payload must be an object" },
+    });
   });
 });
 
@@ -50,7 +64,13 @@ describe("typed admin payloads", () => {
       "null",
     ])
       expect(Result.isFailure(decodeLakeOptions(bytes(value)))).toBe(true);
-    expect(Result.isFailure(decodeLakeOptions(void 0))).toBe(true);
+  });
+
+  test("omitted lifecycle options specify no environment override", () => {
+    const { payload } = Result.getOrThrow(
+      decodeRequest(bytes(`{${envelope},"operation":"lake-stop"}`)),
+    );
+    expect(Result.getOrThrow(decodeLakeOptions(payload)).env).toBeUndefined();
   });
 
   test("env changes distinguish an absent value from an empty one", () => {
