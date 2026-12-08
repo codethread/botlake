@@ -1,7 +1,5 @@
-//! Replays `scripts/parity/custody.ts` against the ledger on real processes
-//! and compares every frame with the Go trace in
-//! `cli/botlake/test/vectors/custody/go.json`, after the same placeholder
-//! normalisation the parity tool applies.
+//! Exercises recorded custody cases on real processes, using the trace under
+//! `cli/botlake/test/vectors/custody/` for shared behavior.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
 use botlake_custody::ledger::{Custody, Env, Reply, SystemClock};
@@ -225,16 +223,6 @@ fn frame(text: String) -> Value {
     Value::String(text)
 }
 
-/// The Bun side of a recorded divergence, after checking the record's Go side.
-fn divergence(case: &str, field: &str) -> Value {
-    let divergences: Vec<Value> =
-        serde_json::from_str(include_str!("../../../botlake/parity/divergences.json")).unwrap();
-    divergences
-        .into_iter()
-        .find(|d| d["case"] == format!("custody/{case}") && d["field"] == field)
-        .unwrap_or_else(|| panic!("no divergence recorded for {case}{field}"))
-}
-
 fn sh(script: &str, arg: &Path) -> Vec<String> {
     ["/bin/sh", "-c", script, "sh", arg.to_str().unwrap()]
         .map(String::from)
@@ -332,15 +320,12 @@ fn replays_the_go_custody_traces() {
         ],
     );
 
-    // Recorded divergence: Go accepts this retry because it conflates a
-    // missing variable with an empty one.
+    // A missing environment variable differs from a present but empty one.
     let key = "missing-versus-empty-env";
     let (launch, before, handle) =
         r.running(key, PARKED, Some(json!({ "BOTLAKE_CUSTODY_PARITY_A": "" })));
     let retry = r.launch(key, PARKED, Some(json!({ "BOTLAKE_CUSTODY_PARITY_B": "" })));
     assert!(retry.contains("different launch spec"), "{retry}");
-    let accepted = divergence(key, "/sameLaunchAccepted");
-    assert_eq!(accepted["bun"], false);
     let retained = r.get(&handle);
     let cancel = r.cancel(&handle, OWNER);
     r.expect(
@@ -348,7 +333,6 @@ fn replays_the_go_custody_traces() {
         &[
             ("launch", frame(launch)),
             ("before", frame(before)),
-            ("sameLaunchAccepted", accepted["go"].clone()),
             ("retained", frame(retained)),
             ("cancel", frame(cancel)),
         ],
@@ -435,7 +419,7 @@ fn replays_the_go_custody_traces() {
         );
     }
 
-    // Recorded divergence: Go resolves the command in its own PATH, custody in the launch's.
+    // Custody resolves the command in the launch's PATH.
     let command = "botlake-custody-parity-path-probe";
     let supervisor_bin = Path::new(&r.root).join("bin");
     let overlay = r.workspace.join("path-overlay");
@@ -454,14 +438,12 @@ fn replays_the_go_custody_traces() {
     let handle = r.handle(&launch);
     let terminal = r.until_phase(&handle, "terminal");
     let output = r.output(&handle);
-    let uses_child_path = divergence("overlaid-path", "/usesChildPath");
-    assert_eq!(uses_child_path["bun"], json!(output["stdout"] == "child\n"));
+    assert_eq!(output["stdout"], "child\n");
     r.expect(
         "overlaid-path",
         &[
             ("launch", frame(launch)),
             ("terminal", frame(terminal)),
-            ("usesChildPath", uses_child_path["go"].clone()),
             ("stderr", output["stderr"].clone()),
         ],
     );
@@ -470,7 +452,7 @@ fn replays_the_go_custody_traces() {
         None => r.env.remove(std::ffi::OsStr::new("PATH")),
     };
 
-    // Go launched this one and recorded no frame, so its handle takes no placeholder.
+    // An environment name containing '=' is not a valid launch.
     let key = "env-name-with-equals";
     let spec = r.spec(
         &["/bin/true"],
@@ -484,9 +466,6 @@ fn replays_the_go_custody_traces() {
         refused.contains("invalid spawn environment key"),
         "{refused}"
     );
-    let launched = divergence(key, "/launched");
-    assert_eq!(launched["bun"], false);
-    r.expect(key, &[("launched", launched["go"].clone())]);
 
     let key = "env-value-with-nul";
     let launch = r.launch(
@@ -495,14 +474,16 @@ fn replays_the_go_custody_traces() {
         Some(json!({ "BOTLAKE_CUSTODY_PROBE": "with\0nul" })),
     );
     let handle = r.handle(&launch);
-    let message = divergence(key, "/launch");
-    let bun = message["bun"].as_str().unwrap();
-    assert!(launch.contains(bun), "{launch}");
-    let launch = launch.replace(bun, message["go"].as_str().unwrap());
-    r.expect(
-        key,
-        &[("launch", frame(launch)), ("output", r.output(&handle))],
+    let reply: Value = serde_json::from_str(&launch).unwrap();
+    assert_eq!(reply["ok"], true);
+    let result = &reply["result"];
+    assert_eq!(result["phase"], "terminal");
+    assert_eq!(
+        result["launch_failure"]["message"],
+        "data provided contains a nul byte"
     );
+    assert!(result.get("exit").is_none());
+    r.expect(key, &[("output", r.output(&handle))]);
 
     let pid_file = Path::new(&r.root).join("shutdown.pid");
     let argv = sh(STOPS_ON_TERM, &pid_file);

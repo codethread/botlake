@@ -1,6 +1,5 @@
 /**
- * Captures the raw bytes the Go supervisor and admin client write that the parity tool does not
- * record byte for byte, as oracles for the Bun wire codecs:
+ * Captures the raw bytes the Go supervisor and admin client write for the codec vectors:
  *
  * - `lifecycle/codec.json`: the `BOTLAKE_LAUNCH` value and the `activate` and `drain` control
  *   lines, recorded by a stand-in lake runner across start, restart and stop.

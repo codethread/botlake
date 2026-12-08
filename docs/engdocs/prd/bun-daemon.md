@@ -120,7 +120,7 @@ Decoding has one path. A hand-written scanner validates that the bytes are exact
 
 Frames the supervisor builds are `JSON.stringify` of schema-encoded values. A frame that carries a forwarded value is spliced around the original bytes.
 
-The compatibility suite is the proof: the blackbox cases that exercise the wire, run with `bl` built from the last release tag and a lake on the Core of that tag, against the supervisor under test.
+The compatibility suite is the proof: the blackbox cases that exercise the wire, run with `bl` built from `v0.3.4` and lakes on Core `0.7.5`, the npm release current at that tag, against the supervisor under test.
 
 ### Relay
 
@@ -342,14 +342,14 @@ The Go supervisor is not an oracle: nothing compares bytes or error prose agains
 | Unit | Domain and application over in-memory Layers with a test clock; protocol vectors; Rust crates, including recorded custody traces | `bun run test:botlake`, `cargo test --manifest-path cli/Cargo.toml --workspace --locked` |
 | Contract | Each adapter against real sockets and processes: listener, transport, start, lake host, custody bridge, wait ownership under churn, the 310 s quiet stream, a stalled filesystem, a failing trace exporter | [Supervisor checks outside the suites](../development.md#supervisor-checks-outside-the-suites) |
 | Blackbox | The existing suite against the Bun supervisor and admin | `bun run test` |
-| Compatibility | The wire-facing blackbox cases with `bl` and Core from the last release tag | Added by the rework |
+| Compatibility | Wire-facing blackbox cases with `bl` v0.3.4 and published Core 0.7.5 | `bun run test:compat` |
 | Soak | Continuous events and a quiet wait, a custody process whose handle and output survive other lakes restarting, a failed recovery, a responsive sibling | `scripts/supervisor-soak.ts` |
 
 Unit tests are kept, unlike the usual cycle of deleting them, because a long-lived supervisor needs a fast regression check. Contract tests stay few. Most of them are outside `bun test`, so run them by name.
 
 The vectors under `cli/botlake/test/vectors/` are protocol cases: a request and the frames it must produce, compared as JSON values with number tokens intact, plus ordering and limits. Many were first captured from Go; a case that pinned only Go's bytes or prose has no place there. The custody traces are the ledger's regression oracle.
 
-The Go supervisor still builds, and the blackbox fixture can still select it, so the two can be run side by side by hand. No check depends on it. [Compare the Go and Bun supervisors](../supervisor-comparison.md) shows how; the same database cannot be live under two supervisors, so each gets its own home and database copy.
+The Go supervisor still builds, and the blackbox fixture can still select it, so the two can be run side by side by hand. No compatibility check compares against it. [Compare the Go and Bun supervisors](../supervisor-comparison.md) shows how; the same database cannot be live under two supervisors, so each gets its own home and database copy.
 
 A soak passes on conditions fixed before it starts: no lost event or handle, no unsolicited disconnect, and no continued growth in memory, descriptors, threads, native records or queue depth after warm-up. Terminal records kept until acknowledgement are not leaks. The [soak driver](../../../scripts/supervisor-soak.ts) records its numerical policy before startup, compares like phases (steady and paused reader) and counts the owner's ledger records, not private key reservations. The workload uses one custody key throughout. The soak that counts for a release runs for 24 hours on the candidate built from a clean archive.
 
@@ -359,7 +359,6 @@ The first implementation ported Go byte for byte and was verified that way: ever
 
 | This document says | The code still has | Order |
 | --- | --- | --- |
-| A compatibility suite with released `bl` and Core is the wire oracle | A parity tool that replays Go transcripts byte for byte (`scripts/supervisor-parity.ts`), its allowlist `cli/botlake/parity/divergences.json`, Go pairings of the blackbox suite | 1 |
 | Scanner, then `Schema`; frames from `JSON.stringify` | A hand-written field decoder and a Go-compatible encoder, Go value printing and signal spellings | 2 |
 | Ports are services with Layers; `Config`; `RcMap` | An options bag of ports; direct `process.env` reads; a hand-written lock map | 3 |
 | Named spans, trace IDs in logs, optional export | No spans | 4 |

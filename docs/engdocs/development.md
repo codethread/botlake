@@ -41,8 +41,7 @@ bun run check:rust
 cargo test --manifest-path cli/Cargo.toml --workspace --locked
 bun run test:botlake # Supervisor unit tests
 bun run test
-bun run test:go-pairings
-BOTLAKE_SUPERVISOR=bun BOTLAKE_ADMIN=bun bun scripts/supervisor-parity.ts
+bun run test:compat # Released wire peers, against the candidate supervisor
 bun scripts/schema.ts workspace
 bun scripts/benchmark.ts 24
 bun scripts/cli-smoke.ts # Fresh lake + snapshot clone of a disposable seeded lake
@@ -54,7 +53,9 @@ bun scripts/work-agent-smoke.ts
 bun scripts/runtime-extension-smoke.ts # Typed composition, lifecycle and restart over disposable SQLite
 ```
 
-Blackbox fixtures build `botlake-go` with `-trimpath`, `bl` and the addon with `--locked` in Cargo's dev profile, and compile `botlake`, once per test run. `BOTLAKE_SUPERVISOR` selects the executable that runs `start`, and `BOTLAKE_ADMIN` selects the one that runs every other `botlake` command, including through `PATH`. Each is `bun` (default) or `go`. `bun run test:go-pairings` runs the three blackbox combinations that include Go. The parity tool replays transcripts captured from Go against the selected pairing and fails on any difference that [`divergences.json`](../../cli/botlake/parity/divergences.json) does not allow. The fixtures pack and install packages outside the checkout, then exercise real Go, Rust and Bun processes against disposable databases. Run a single test file with `bun test tests/blackbox/NAME.test.ts`. Schema export also accepts `job`, `agents` or `flags`; each schema is owned by its package. See [Workflow verification](../../extensions/workflow/README.md#persistence), [runtime limits and native smoke verification](LIMITS.md) and [pool measurements](pool-benchmark.json).
+Blackbox fixtures build `botlake-go` with `-trimpath`, `bl` and the addon with `--locked` in Cargo's dev profile, and compile `botlake`, once per test run. `BOTLAKE_SUPERVISOR` selects the executable that runs `start`, and `BOTLAKE_ADMIN` selects the one that runs every other `botlake` command, including through `PATH`. Each is `bun` (default) or `go`. The fixtures pack and install packages outside the checkout, then exercise real Go, Rust and Bun processes against disposable databases. Run a single test file with `bun test tests/blackbox/NAME.test.ts`. Schema export also accepts `job`, `agents` or `flags`; each schema is owned by its package. See [Workflow verification](../../extensions/workflow/README.md#persistence), [runtime limits and native smoke verification](LIMITS.md) and [pool measurements](pool-benchmark.json).
+
+`bun run test:compat` reruns the wire-facing blackbox cases with `bl` built from `v0.3.4` and published Core `0.7.5`. It builds the supervisor and admin from the checkout, regardless of the Go selectors, and runs separately from `bun run check`. The checkout needs the `v0.3.4` tag and registry access for the pinned dependencies.
 
 ### Supervisor checks outside the suites
 

@@ -372,7 +372,7 @@ ${binSelection}`),
   ]),
 );
 
-/** Replaces the built-in --version: scripts and the parity tool read this JSON line. */
+/** Replaces the built-in --version: release and build scripts read this JSON line. */
 const version = GlobalFlag.Action({
   flag: Flag.Boolean("version").pipe(
     Flag.withAlias("v"),

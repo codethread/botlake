@@ -13,10 +13,7 @@ The compiled Bun `botlake` and Rust `bl` binaries share the version in [`cli/int
    cargo test --manifest-path cli/Cargo.toml --workspace --locked
    bun run test:botlake
    bun run test
-   bun run test:go-pairings
-   BOTLAKE_SUPERVISOR=bun BOTLAKE_ADMIN=bun bun scripts/supervisor-parity.ts
-   BOTLAKE_SUPERVISOR=bun BOTLAKE_ADMIN=go bun scripts/supervisor-parity.ts
-   BOTLAKE_SUPERVISOR=go BOTLAKE_ADMIN=bun bun scripts/supervisor-parity.ts
+   bun run test:compat
    ```
 
    Also run the [supervisor checks outside the suites](development.md#supervisor-checks-outside-the-suites). Blackbox tests use packed dependencies and disposable SQLite databases. Before tagging, extract `git archive HEAD` into a clean directory outside any checkout. With the pinned native toolchains on `PATH`, build from that archive **without** installing the root workspace:

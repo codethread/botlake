@@ -26,7 +26,6 @@
     "build:cli": "bun scripts/build-cli.ts",
     "test": "bun test tests/blackbox --parallel --randomize",
     "test:compat": "bun scripts/test-compat.ts",
-    "test:go-pairings": "sh scripts/test-go-pairings.sh",
     "test:botlake": "cd cli/botlake && bun test",
     "check:go": "cd cli && go vet ./...",
     "check:rust": "cd cli && cargo fmt --all --check && cargo clippy --workspace --locked --all-targets -- -D warnings"

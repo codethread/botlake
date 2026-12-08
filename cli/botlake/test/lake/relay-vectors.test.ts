@@ -1,12 +1,6 @@
-/**
- * Replays the Go supervisor's captured relay vectors through the translator. Lake inputs are
- * rebuilt from the synthetic runner in `scripts/parity/lifecycle-runner.ts` that produced them and
- * read through the real framer. Frames match Go byte for byte, except forwarded values the
- * divergence list compares as JSON tokens.
- */
+/** Replays recorded relay cases through the translator and the real framer. */
 import { describe, expect, test } from "bun:test";
 
-import divergences from "../../parity/divergences.json";
 import { notAdmitted, openRelay, relay, type RelayInput } from "../../src/domain/lake/relay.ts";
 import { invokeFrameLimit, lineFramer } from "../../src/domain/wire/framer.ts";
 import { frames, observation } from "./go-vectors.ts";
@@ -77,9 +71,14 @@ function translate(
   return out;
 }
 
-// -- Comparison under the divergence list --
+// These frames preserve the lake's original number tokens and may change escaping and whitespace.
+const tokenComparedFrames = new Map([
+  ["unary-result", 0],
+  ["lake-error-before-opener", 0],
+  ["lake-error-after-opener", 2],
+]);
 
-/** The parity tool's lexical tokens, with strings unescaped and whitespace dropped. */
+/** Lexical tokens, with strings unescaped and whitespace dropped. */
 function tokens(json: string): string[] {
   return [
     ...json.matchAll(
@@ -88,19 +87,11 @@ function tokens(json: string): string[] {
   ].map(([token]) => (token.startsWith('"') ? JSON.stringify(JSON.parse(token)) : token));
 }
 
-function tokenCompared(name: string, index: number): boolean {
-  return divergences.some(
-    (rule) =>
-      rule.case === `lifecycle/${name}` &&
-      rule.field === `/frames/${index}` &&
-      rule.compare === "json-tokens",
-  );
-}
-
 function expectFrames(name: string, actual: readonly string[], expected: readonly string[]) {
   expect(actual).toHaveLength(expected.length);
   expected.forEach((go, index) => {
-    if (tokenCompared(name, index)) expect(tokens(actual[index] ?? "")).toEqual(tokens(go));
+    if (tokenComparedFrames.get(name) === index)
+      expect(tokens(actual[index] ?? "")).toEqual(tokens(go));
     else expect(actual[index]).toBe(go);
   });
 }

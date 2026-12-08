@@ -13,8 +13,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import goCLI from "./vectors/cli/go.json";
-
 const entry = fileURLToPath(new URL("../src/entrypoints/main.ts", import.meta.url));
 
 async function temporary(fn: (root: string) => Promise<void>): Promise<void> {
@@ -57,7 +55,57 @@ async function filesAt(workspace: string): Promise<Record<string, string> | null
   }
 }
 
-test("init matches Go's creation, repeat, preservation, guidance and installer transcripts", async () => {
+test("init validates names, skips installation with a root lock and preserves existing configuration", async () => {
+  await temporary(async (root) => {
+    const workspace = join(root, "project");
+    await mkdir(workspace);
+    await writeFile(join(workspace, "bun.lock"), "root lock\n");
+    const args = ["--workspace", workspace];
+    const invalid = await runInit(root, [...args, "--name", "123-invalid"]);
+    expect(invalid.exitCode).toBe(1);
+    expect(invalid.stderr).toContain("invalid workspace name");
+    expect(await filesAt(workspace)).toBeNull();
+
+    const config = join(workspace, ".botlake");
+    await mkdir(config);
+    await writeFile(join(workspace, "bunfig.toml"), "# root install policy\n");
+    await writeFile(join(config, "bunfig.toml"), "# local install policy\n");
+    await writeFile(join(config, ".gitignore"), "keep.me\n/node_modules/");
+    await writeFile(
+      join(config, "package.json"),
+      '{"name":"preserve-me","dependencies":{"@botlake/core":"1.2.3","other":"3.4.5"},"scripts":{"example":"preserve me"}}\n',
+    );
+    const created = await runInit(root, [...args, "--name", "published"]);
+    expect(created.exitCode).toBe(0);
+    expect(JSON.parse(created.stdout)).toEqual({ created: true, name: "published", workspace });
+    expect(created.stderr).toContain("Root bun.lock and bunfig.toml found. Skipping installation");
+    const files = await filesAt(workspace);
+    expect(files?.["bunfig.toml"]).toBe("# local install policy\n");
+    expect(files?.[".gitignore"]).toBe("keep.me\n/node_modules/\n/world.db*\n");
+    expect(files?.["lake.ts"]).toContain(
+      'createLake({ name: "published", extensions: [batteries()] })',
+    );
+    expect(await Bun.file(join(config, "package.json")).json()).toEqual({
+      name: "preserve-me",
+      dependencies: {
+        "@botlake/core": "1.2.3",
+        "@botlake/extension-batteries": "0.2.0",
+        other: "3.4.5",
+      },
+      scripts: { example: "preserve me" },
+    });
+
+    const repeat = await runInit(root, [], { BL_WORKSPACE: workspace });
+    expect(repeat.exitCode).toBe(0);
+    expect(JSON.parse(repeat.stdout)).toEqual({ created: false, name: "project", workspace });
+    const rename = await runInit(root, [...args, "--name", "new-name"]);
+    expect(rename.exitCode).toBe(1);
+    expect(rename.stderr).toContain("workspace already exists");
+    expect(await filesAt(workspace)).toEqual(files);
+  });
+});
+
+test("init runs a frozen install in the new configuration and exposes failure diagnostics", async () => {
   await temporary(async (root) => {
     const fakeBin = join(root, "bin");
     await mkdir(fakeBin);
@@ -68,76 +116,35 @@ printf 'install cwd=%s argv:' "$PWD"
 printf ' <%s>' "$@"
 printf '\\n'
 printf 'install diagnostic\\n' >&2
-exit "$PARITY_INSTALL_STATUS"
+exit "$INSTALL_STATUS"
 `,
       { mode: 0o755 },
     );
-
-    async function check(
-      name: string,
-      folder: string,
-      args: string[],
-      env: Record<string, string> = {},
-    ) {
-      const workspace = join(root, folder);
-      const expected = goCLI.find((item) => item.case === `init-${name}`)?.observation;
-      if (expected?.files === undefined) throw new Error(`missing Go observation for init-${name}`);
-      const output = await runInit(root, args, {
-        PATH: `${fakeBin}:/usr/bin:/bin`,
-        PARITY_INSTALL_STATUS: "0",
-        ...env,
-      });
-      expect({
-        ...output,
-        stdout: output.stdout.replaceAll(root, "@parity:root"),
-        stderr: output.stderr.replaceAll(root, "@parity:root"),
-        files: await filesAt(workspace),
-      }).toEqual({ ...expected, files: expected.files });
-    }
-
-    const fresh = join(root, "fresh-project");
-    await mkdir(fresh);
-    await writeFile(join(fresh, "bun.lock"), "root lock\n");
-    await check("reject-invalid-name", "fresh-project", [
-      "--workspace",
-      fresh,
-      "--name",
-      "123-invalid",
-    ]);
-    await check("create-with-root-lock", "fresh-project", [
-      "--workspace",
-      fresh,
-      "--name",
-      "published",
-    ]);
-    await check("repeat", "fresh-project", [], { BL_WORKSPACE: fresh });
-    await check("refuse-rename", "fresh-project", ["--workspace", fresh, "--name", "new-name"]);
-
-    const existing = join(root, "existing-project");
-    const config = join(existing, ".botlake");
-    await mkdir(config, { recursive: true });
-    await writeFile(join(existing, "bun.lock"), "root lock\n");
-    await writeFile(join(existing, "bunfig.toml"), "# root install policy\n");
-    await writeFile(join(config, "bunfig.toml"), "# local install policy\n");
-    await writeFile(join(config, ".gitignore"), "keep.me\n/node_modules/");
-    await writeFile(
-      join(config, "package.json"),
-      '{"name":"preserve-me","dependencies":{"@botlake/core":"1.2.3","other":"3.4.5"},"scripts":{"example":"preserve me"}}\n',
-    );
-    await check("preserve-existing-files-and-fields", "existing-project", [
-      "--workspace",
-      existing,
-    ]);
-
-    for (const [folder, status] of [
-      ["install-success", "0"],
-      ["install-failure", "9"],
-    ] as const) {
-      const workspace = join(root, folder);
+    for (const status of ["0", "9"]) {
+      const workspace = join(root, `project-${status}`);
       await mkdir(workspace);
       if (status === "9")
         await writeFile(join(workspace, "bunfig.toml"), "# root install policy\n");
-      await check(folder, folder, ["--workspace", workspace], { PARITY_INSTALL_STATUS: status });
+      const result = await runInit(root, ["--workspace", workspace], {
+        PATH: `${fakeBin}:/usr/bin:/bin`,
+        INSTALL_STATUS: status,
+      });
+      expect(result.signalCode).toBeNull();
+      expect(result.stderr).toContain(
+        `install cwd=${workspace}/.botlake argv: <install> <--frozen-lockfile>`,
+      );
+      expect(result.stderr).toContain("install diagnostic");
+      expect(await filesAt(workspace)).toHaveProperty(["lake.ts"]);
+      if (status === "0") {
+        expect(result.exitCode).toBe(0);
+        expect(JSON.parse(result.stdout)).toEqual({ created: true, name: "project-0", workspace });
+        expect(result.stderr).toContain("No root bun.lock and no root bunfig.toml found.");
+      } else {
+        expect(result.exitCode).toBe(1);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toContain("No root bun.lock found; root bunfig.toml found.");
+        expect(result.stderr).toContain("failed: exit status 9; fix the install error");
+      }
     }
   });
 });

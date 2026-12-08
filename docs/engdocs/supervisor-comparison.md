@@ -49,7 +49,7 @@ Always pass `--workspace` with the copy's path. A name or Git discovery can sele
 
 To try a mixed pairing, run the other admin against the same home, for example `BL_HOME="$cmp/go-home" "$out/botlake" status`. `status` has Go's shape on both, apart from PIDs, paths and build fields. The Bun supervisor adds `custodyFaults` only when a workspace's custody has faulted.
 
-The Bun supervisor logs JSON lines on stderr and keeps the three most recent crash logs in `$BL_HOME/lake-crashes/`. Go deletes a crashed lake's log. The [intended divergences](../../cli/botlake/parity/divergences.json) list every other expected difference.
+The Bun supervisor logs JSON lines on stderr and keeps the three most recent crash logs in `$BL_HOME/lake-crashes/`. Go deletes a crashed lake's log. The [supervisor design](prd/bun-daemon.md#differences-from-the-go-supervisor) lists the intended differences.
 
 Stop both with `botlake stop` against each home, then remove `$cmp`.
 
@@ -71,17 +71,8 @@ Samples hold at most 64 entries. Members, invocations and custody processes repo
 
 ## Automated comparisons
 
-Run these from the repository root under the CPU lock: `qlock exec --lock /tmp/agent-cpu.lock -w 900 -- COMMAND`.
+Run `bun run test:compat` to verify the Bun supervisor against released `bl` and Core, not against Go. It uses disposable lakes to check invocation, streams and drain, lifecycle and recovery, custody, and lake-to-supervisor requests. See [development verification](development.md#verify) for prerequisites.
 
-The parity tool replays scripted wire, lifecycle, CLI and custody sessions captured from Go (`cli/botlake/test/vectors/CATEGORY/go.json`). Each category gets a fresh fixture with its own home and database. It reports every difference that [`divergences.json`](../../cli/botlake/parity/divergences.json) does not allow.
-
-```sh
-BOTLAKE_SUPERVISOR=bun BOTLAKE_ADMIN=bun bun scripts/supervisor-parity.ts        # all categories
-BOTLAKE_SUPERVISOR=bun BOTLAKE_ADMIN=go bun scripts/supervisor-parity.ts wire    # one category
-```
-
-`--capture` regenerates the Go evidence and needs both selectors set to `go`. The script header explains how traces are normalised.
-
-The blackbox suite selects the supervisor and admin independently. `bun run test` runs Bun/Bun, and `bun run test:go-pairings` runs Go/Go, Go/Bun and Bun/Go. To run a single pairing, set the selectors yourself, for example `BOTLAKE_SUPERVISOR=go BOTLAKE_ADMIN=bun bun run test`.
+For manual investigation with the blackbox tests, select a supervisor and admin independently: `BOTLAKE_SUPERVISOR=go BOTLAKE_ADMIN=bun bun run test`. Both default to Bun.
 
 `bun scripts/admin-benchmark.ts > /tmp/admin-benchmark.json` times `botlake status` from both executables against one Go supervisor and checks that both print the same bytes.
