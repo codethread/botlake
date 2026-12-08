@@ -431,13 +431,13 @@ test("lake start and restart report workspace selection failure without an audie
     type: "local",
   };
   for (const action of ["start", "restart"]) {
-    expect(
-      runOffline(admin, ["lake", action], { BL_AUDIENCE: "AFK", BL_ERROR_FORMAT: "json" }),
-    ).toEqual({
-      code: 1,
-      stdout: "",
-      stderr: `${JSON.stringify(error)}\n`,
+    const result = runOffline(admin, ["lake", action], {
+      BL_AUDIENCE: "AFK",
+      BL_ERROR_FORMAT: "json",
     });
+    expect(result).toMatchObject({ code: 1, stdout: "" });
+    expect(result.stderr).toMatch(/^[^\r\n]+\n$/u);
+    expect(JSON.parse(result.stderr)).toEqual(error);
   }
 }, 60000);
 

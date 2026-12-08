@@ -4,6 +4,8 @@ import * as Schema from "effect/Schema";
 
 import { DecodeError, decoder, Raw } from "./envelope.ts";
 import { concat, jsonLine, spliceFrame, type FrameValue } from "./frames.ts";
+import { invokePayloadObjectError } from "./invocation.ts";
+import { isNull } from "./raw-json.ts";
 
 export const protocolVersion = 1;
 
@@ -26,28 +28,27 @@ const requestFields = {
   cwd: Schema.optionalKey(Schema.String),
 };
 const readRequest = decoder(Schema.Struct({ ...requestFields, payload: Schema.optionalKey(Raw) }), {
-  payload: "non-null-span",
+  payload: "raw",
 });
 const writeRequest = Schema.encodeSync(Schema.Struct({ ...requestFields, payload: Schema.Json }));
 
 export function decodeRequest(line: Uint8Array): Result.Result<Request, DecodeError> {
-  return Result.flatMap(readRequest(line), (request) =>
-    request.protocol_version !== protocolVersion ||
-    request.request_id === undefined ||
-    request.request_id === ""
-      ? Result.fail(
-          new DecodeError({
-            message: `protocol_version=${protocolVersion} and request_id are required`,
-          }),
-        )
-      : Result.succeed({
-          requestId: request.request_id,
-          operation: request.operation ?? "",
-          workspace: request.workspace ?? "",
-          cwd: request.cwd ?? "",
-          payload: request.payload,
+  return Result.flatMap(readRequest(line), (request) => {
+    const { request_id: requestId, operation = "", workspace = "", cwd = "", payload } = request;
+    if (request.protocol_version !== protocolVersion || requestId === undefined || requestId === "")
+      return Result.fail(
+        new DecodeError({
+          message: `protocol_version=${protocolVersion} and request_id are required`,
         }),
-  );
+      );
+    if (payload !== undefined && isNull(payload, { start: 0, end: payload.length }))
+      return Result.fail(
+        new DecodeError({
+          message: operation === "invoke" ? invokePayloadObjectError : "payload must not be null",
+        }),
+      );
+    return Result.succeed({ requestId, operation, workspace, cwd, payload });
+  });
 }
 
 export function encodeRequest(

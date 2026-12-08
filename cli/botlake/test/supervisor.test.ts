@@ -52,9 +52,11 @@ describe("requests", () => {
             result: { path: "/w/alpha", name: "alpha", coreVersion, lakeWireVersion: 1 },
           },
         ]);
-        expect(
-          yield* h.call({ operation: "invoke", workspace: "alpha", payload: [] }).finished,
-        ).toEqual([botlakeError("invoke payload must be an object")]);
+        for (const payload of [null, []]) {
+          expect(
+            yield* h.call({ operation: "invoke", workspace: "alpha", payload }).finished,
+          ).toEqual([botlakeError("invoke payload must be an object")]);
+        }
         expect(h.custodyEvents).toEqual(["open /w/alpha"]);
       }),
     ));

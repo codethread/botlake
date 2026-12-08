@@ -12,7 +12,7 @@ export const Raw = Schema.instanceOf(Uint8Array);
 const utf8 = new TextDecoder();
 const integerToken = /^-?(?:0|[1-9][0-9]*)$/u;
 
-type Projection = "raw" | "non-null-span" | "object-span" | "parsed-object";
+type Projection = "raw" | "object-span" | "parsed-object";
 
 /**
  * Only the envelope is decoded. Members selected as spans never pass through JSON.parse, even
@@ -44,8 +44,7 @@ export function decoder<S extends Schema.ConstraintDecoder<unknown>>(
 
 function memberValue(bytes: Uint8Array, span: Span, projection: Projection | undefined): unknown {
   const first = bytes[span.start];
-  if (projection === "raw" || (projection === "non-null-span" && first !== 0x6e))
-    return slice(bytes, span);
+  if (projection === "raw") return slice(bytes, span);
   if (first === 0x22) return decodeString(bytes, span);
   if (first === 0x6e) return null;
   if (first === 0x74) return true;

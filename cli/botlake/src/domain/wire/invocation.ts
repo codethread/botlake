@@ -9,6 +9,8 @@ import { DecodeError } from "./envelope.ts";
 import { concat } from "./frames.ts";
 import { decodeString, isString, type Member, scan } from "./raw-json.ts";
 
+export const invokePayloadObjectError = "invoke payload must be an object";
+
 /** Members the supervisor writes. Every caller spelling of them is removed. */
 const injected = new Set(["workspace", "request_id", "generation", "invocation_id"]);
 
@@ -29,7 +31,7 @@ export function readInvokePayload(
     return Result.fail(new DecodeError({ message: scanned.failure.message }));
   const { members } = scanned.success;
   if (members === undefined)
-    return Result.fail(new DecodeError({ message: "invoke payload must be an object" }));
+    return Result.fail(new DecodeError({ message: invokePayloadObjectError }));
   const last = members.findLast((member) => member.name === "workspace");
   return Result.succeed({
     bytes,

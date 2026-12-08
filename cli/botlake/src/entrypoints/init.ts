@@ -130,7 +130,7 @@ function bunGuidance(lock: boolean, rootBunfig: boolean): string {
 }
 
 function readObject(raw: Uint8Array, label: string): [string, Uint8Array][] {
-  const result = scan(raw);
+  const result = scan(raw, "all");
   if (Result.isFailure(result)) throw new Error(result.failure.message);
   const { members } = result.success;
   if (members === undefined) throw new Error(`${label} must be an object`);
