@@ -43,7 +43,7 @@ function accept(socket: Socket, run: HandleRequest, requestDeadlineMs: number): 
     async write(bytes, backpressure) {
       disconnected.signal.throwIfAborted();
       if (failWrite !== undefined) throw new Error("Concurrent reply writes");
-      let backpressured = false;
+      let backpressured = false as boolean;
       try {
         // A true return only means below the high-water mark: even a short write can fail.
         const flushed = new Promise<void>((resolve, reject) => {

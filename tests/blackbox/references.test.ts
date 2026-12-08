@@ -162,7 +162,7 @@ test("packaged references keep source facts read-only and gate Work through disc
         .attributes,
     ).toEqual({});
 
-    stream = Bun.spawn(
+    const subscription = Bun.spawn(
       [
         host.blBin,
         "--workspace",
@@ -176,9 +176,8 @@ test("packaged references keep source facts read-only and gate Work through disc
       ],
       { env: host.env, stdout: "pipe", stderr: "pipe" },
     );
-    if (stream.stdout === undefined || stream.stdout === null || typeof stream.stdout === "number")
-      throw new Error("Expected Work stream stdout");
-    const events = jsonLines(stream.stdout)[Symbol.asyncIterator]();
+    stream = subscription;
+    const events = jsonLines(subscription.stdout)[Symbol.asyncIterator]();
     expect((await events.next()).value).toMatchObject({ type: "ready", events: ["work.changed"] });
     await host.bl(owner, "work", { command: "close", id: remote.id });
     await untilObserved(host, consumer, imported.id, "current", "closed", events);

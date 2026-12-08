@@ -65,7 +65,7 @@ export async function resolveLake(workspace: string, cwd: string): Promise<strin
 async function exchange(path: string, request: Uint8Array, timeout: number): Promise<Uint8Array> {
   const socket = new Socket({ allowHalfOpen: true });
   const chunks: Buffer[] = [];
-  let connected = false;
+  let connected = false as boolean;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await new Promise<Uint8Array>((resolve, reject) => {

@@ -12,6 +12,10 @@
     "perf": "error"
   },
   "rules": {
+    "typescript/no-unnecessary-condition": [
+      "error",
+      { "allowConstantLoopConditions": "only-allowed-literals" }
+    ],
     "eqeqeq": ["error", "always"],
     "typescript/consistent-type-imports": "error",
     "typescript/no-explicit-any": "error",

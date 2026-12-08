@@ -18,7 +18,7 @@ import { type Lakes, startLakes, steer } from "./support.ts";
 const quietMs = 310_000;
 const enabled = process.env["BOTLAKE_QUIET_CONTRACT"] === "1";
 
-let lakes: Lakes;
+let lakes: Lakes | undefined;
 beforeAll(async () => {
   if (enabled) lakes = await startLakes(1);
 });
@@ -27,7 +27,8 @@ afterAll(() => lakes?.stop());
 test.skipIf(!enabled)(
   "a reply quiet for 310 s before headers and mid-stream still arrives",
   async () => {
-    const socket = lakes.sockets[0] ?? "";
+    const socket = lakes?.sockets[0];
+    if (socket === undefined) throw new Error("quiet contract lake not started");
     const read = (route: string) =>
       Effect.scoped(
         nodeHttpTransport

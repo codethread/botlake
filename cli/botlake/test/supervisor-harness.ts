@@ -33,6 +33,9 @@ import { fakeLakeTransport, type FakeExchange } from "./fakes/lake-transport.ts"
 import { memoryListener } from "./fakes/memory-listener.ts";
 import { bytes, coreVersion, reply, text } from "./lake/support.ts";
 
+// Top-level values without a JSON representation produce undefined.
+const stringify: (value: unknown) => string | undefined = JSON.stringify;
+
 export const clean: MemberExit = {
   code: 0,
   signal: null,
@@ -154,7 +157,7 @@ export const makeHarness = <A>(overrides?: Layer.Layer<A>) =>
         request_id: `r${++requests}`,
         ...rest,
       });
-      const raw = typeof payload === "string" ? payload : JSON.stringify(payload);
+      const raw = typeof payload === "string" ? payload : stringify(payload);
       const line = `${raw === undefined ? envelope : `${envelope.slice(0, -1)},"payload":${raw}}`}\n`;
       return callRaw(bytes(line), terminator);
     };

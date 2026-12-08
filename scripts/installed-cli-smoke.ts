@@ -42,7 +42,7 @@ const env = {
 };
 
 const live = new Set<Bun.Subprocess>();
-let interrupted = false;
+let interrupted = false as boolean;
 // Pending steps then fail, and the `finally` below cleans up.
 function interrupt(): void {
   interrupted = true;

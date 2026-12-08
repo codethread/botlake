@@ -165,7 +165,7 @@ export function defineWorkflow<Input extends z.ZodType, Machine extends AnyState
 }
 
 export function renderVisit(metadata: Metadata, context: Record<string, unknown>): ResolvedVisit {
-  if ("gate" in metadata && metadata.gate !== undefined) {
+  if (metadata.gate !== undefined) {
     const { gate, ...defaults } = metadata;
     return resolvedGateSchema.parse({ ...defaults, gate: renderedObject(gate({ context })) });
   }

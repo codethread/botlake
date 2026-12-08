@@ -15,7 +15,7 @@ export default {
           "CallExpression[callee.type=MemberExpression][callee.computed=false][callee.object.name=Effect][callee.property.name=fn]"(
             node,
           ) {
-            const [name] = node.arguments;
+            const name = node.arguments.at(0);
             if (
               name?.type !== "Literal" ||
               typeof name.value !== "string" ||

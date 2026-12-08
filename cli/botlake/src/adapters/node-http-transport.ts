@@ -97,7 +97,7 @@ export const nodeHttpTransport: LakeTransportPort = {
  * Listeners attach now, so an end or failure before the first pull is not missed.
  */
 function chunks(reply: IncomingMessage): AsyncGenerator<Uint8Array> {
-  let ended = false;
+  let ended = false as boolean;
   let failure: Error | undefined;
   let wake: (() => void) | undefined;
   const notify = () => {

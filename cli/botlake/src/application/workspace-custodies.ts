@@ -16,6 +16,7 @@ const makeWorkspaceCustodies = Effect.gen(function* () {
   const environment = yield* SupervisorEnv;
   const custodies = new Map<string, CustodyHandle>();
   let sealed = false;
+  const isSealed = () => sealed;
   const refusing = () => Effect.fail(new CustodyUnavailable("supervisor is exiting"));
   const parallel = { concurrency: "unbounded", discard: true } as const;
 
@@ -47,10 +48,10 @@ const makeWorkspaceCustodies = Effect.gen(function* () {
   return {
     // Starts and recoveries hold the lifecycle lock until their spawn settles.
     open: Effect.fn("workspaceCustodies.open")(function* (workspace: string) {
-      if (sealed) return yield* refusing();
+      if (isSealed()) return yield* refusing();
       if (custodies.has(workspace)) return;
       const custody = yield* port.open(workspace);
-      if (sealed) return yield* refusing();
+      if (isSealed()) return yield* refusing();
       custodies.set(workspace, custody);
     }),
     request: Effect.fn("workspaceCustodies.request")(function* (

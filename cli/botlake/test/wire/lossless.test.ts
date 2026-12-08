@@ -24,7 +24,7 @@ function incoming(kind: string, members = "") {
 const initial = openRelay({ requestId: "r", invocationId: "i", workspace: "/w" });
 
 function onlyFrame(step: ReturnType<typeof relay>): Uint8Array {
-  const [line] = step.frames;
+  const line = step.frames.at(0);
   if (line === undefined || step.frames.length !== 1) throw new Error("expected one frame");
   return line;
 }

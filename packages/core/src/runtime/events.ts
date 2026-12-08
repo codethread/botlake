@@ -214,7 +214,7 @@ export class Events {
         throw new Fault("event", `Expected a registered after-commit event: ${name}`);
     const queue: EventFrame[] = [];
     let wake: (() => void) | undefined;
-    let closed = false;
+    let closed = false as boolean;
     let failure: Fault | undefined;
     const wait = () =>
       new Promise<void>((resolve) => {

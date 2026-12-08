@@ -10,9 +10,12 @@ const pressureBytes = 2 * 1024 * 1024;
 const holdMs = 1_000;
 const eof = Symbol("EOF");
 
+// Top-level values without a JSON representation produce undefined.
+const stringify: (value: unknown) => string | undefined = JSON.stringify;
+
 function describe(frame: unknown): string {
   if (frame === eof) return "EOF";
-  return JSON.stringify(frame) ?? "silence";
+  return stringify(frame) ?? "silence";
 }
 
 // The busy stream forwards actual after-commit events. The quiet stream subscribes to a
