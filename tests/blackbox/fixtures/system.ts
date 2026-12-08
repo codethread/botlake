@@ -161,6 +161,8 @@ async function setup(dir: string, bins: Executables, commandTimeoutMs?: number):
   const env = {
     ...process.env,
     BL_ACTOR: "fixture",
+    // Tests opt into session audience explicitly; inheriting it puts a plain-text startup warning in the supervisor log.
+    BL_AUDIENCE: undefined,
     BL_WORKSPACE: undefined,
     BL_HOME: home,
     BL_CORE: join(engine, "node_modules/@botlake/core"),
