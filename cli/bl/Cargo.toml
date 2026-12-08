@@ -5,6 +5,9 @@ edition = "2024"
 publish = false
 license.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
 anyhow = "1"
 botlake-context = { path = "../crates/context" }

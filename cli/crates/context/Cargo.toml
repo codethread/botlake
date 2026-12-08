@@ -6,6 +6,9 @@ publish = false
 license.workspace = true
 description = "Git and workspace discovery shared by bl and the Bun supervisor addon"
 
+[lints]
+workspace = true
+
 [dependencies]
 anyhow = "1"
 
