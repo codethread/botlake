@@ -1,16 +1,15 @@
-import { constants, promises as fs } from "node:fs";
-import { basename, join } from "node:path";
+import { constants, writeFile } from "node:fs/promises";
 
-import * as Result from "effect/Result";
+import { Effect, FileSystem, Path, Result } from "effect";
 
-import { canonical, fileFailure, hasCode, lookPath } from "../adapters/go-path.ts";
+import { CommandPath } from "../adapters/filesystem.ts";
 import { concat, encodeLine, encodeValue } from "../domain/wire/frames.ts";
 import { decodeString, isNull, isString, scan, slice } from "../domain/wire/raw-json.ts";
+import { WorkspacePaths } from "../ports/workspace-paths.ts";
 import { callerEnv } from "./config.ts";
+import type { RunFileEffect } from "./file-services.ts";
 import { indentJSON } from "./output.ts";
 import { callerCwd, selectWorkspace } from "./workspace.ts";
-
-const { mkdir, readFile, stat, writeFile } = fs;
 
 const core = "@botlake/core";
 const batteries = "@botlake/extension-batteries";
@@ -26,20 +25,39 @@ minimumReleaseAgeExcludes = [
 `;
 const installCommand = "bun install --frozen-lockfile";
 
-export async function initWorkspace(values: {
-  readonly workspace: string | undefined;
-  readonly name: string | undefined;
-}): Promise<void> {
-  const workspace = canonical(selectWorkspace(values.workspace), callerCwd());
+export async function initWorkspace(
+  run: RunFileEffect,
+  values: {
+    readonly workspace: string | undefined;
+    readonly name: string | undefined;
+  },
+): Promise<void> {
+  const { canonical } = await run(WorkspacePaths);
+  const files = await run(FileSystem.FileSystem);
+  const { basename, join } = await run(Path.Path);
+  const workspace = await run(canonical(selectWorkspace(values.workspace), callerCwd()));
+  const exists = (path: string) =>
+    run(
+      files.stat(path).pipe(
+        Effect.as(true),
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+      ),
+    );
+  const readOptional = (path: string) =>
+    run(
+      files
+        .readFile(path)
+        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null))),
+    );
   const lock = await exists(join(workspace, "bun.lock"));
   const rootBunfig = await exists(join(workspace, "bunfig.toml"));
   process.stderr.write(`${bunGuidance(lock, rootBunfig)}\n`);
 
   const config = join(workspace, ".botlake");
   const packageFile = join(config, "package.json");
-  const raw = await readOptionalFile(packageFile);
+  const raw = await readOptional(packageFile);
   const manifest =
-    raw === undefined
+    raw === null
       ? new Map(Object.entries({ private: encodeValue(true), type: encodeValue("module") }))
       : new Map(readObject(raw, ".botlake/package.json"));
 
@@ -63,16 +81,25 @@ export async function initWorkspace(values: {
   }
 
   addDependencies(manifest);
-  await mkdir(config, { recursive: true, mode: 0o755 }).catch((error: unknown) => {
-    throw fileFailure(error, "mkdir", config);
-  });
-  await updateIgnore(join(config, ".gitignore"));
-  await writeConfig(join(config, "bunfig.toml"), bunfig, "wx", true);
-  await writeConfig(
-    packageFile,
-    formatManifest(manifest),
-    raw === undefined ? "wx" : constants.O_WRONLY | constants.O_TRUNC,
+  await run(files.makeDirectory(config, { recursive: true, mode: 0o755 }));
+  const ignore = join(config, ".gitignore");
+  await run(
+    files.writeFile(ignore, updateIgnore((await readOptional(ignore)) ?? new Uint8Array()), {
+      mode: 0o644,
+    }),
   );
+  await run(
+    files
+      .writeFileString(join(config, "bunfig.toml"), bunfig, { flag: "wx", mode: 0o644 })
+      .pipe(Effect.catchReason("PlatformError", "AlreadyExists", () => Effect.void)),
+  );
+  const content = formatManifest(manifest);
+  if (raw === null) {
+    await run(files.writeFileString(packageFile, content, { flag: "wx", mode: 0o644 }));
+  } else {
+    // Rewriting an existing manifest must not create it if it vanished since the read.
+    await writeFile(packageFile, content, { flag: constants.O_WRONLY | constants.O_TRUNC });
+  }
 
   const nameField = explicitName === "" ? "" : ` name: ${JSON.stringify(name)},`;
   const lakeSource = `import { createLake } from "${core}";
@@ -80,41 +107,9 @@ import { batteries } from "${batteries}";
 
 export const lake = createLake({${nameField} extensions: [batteries()] });
 `;
-  await writeConfig(lakeFile, lakeSource);
-  if (!lock) await install(config);
+  await run(files.writeFileString(lakeFile, lakeSource, { mode: 0o644 }));
+  if (!lock) await install(run, config);
   process.stdout.write(encodeLine({ created: true, name, workspace }));
-}
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch (error) {
-    if (hasCode(error, "ENOENT")) return false;
-    throw fileFailure(error, "stat", path);
-  }
-}
-
-async function readOptionalFile(path: string): Promise<Buffer | undefined> {
-  try {
-    return await readFile(path);
-  } catch (error) {
-    if (hasCode(error, "ENOENT")) return undefined;
-    throw fileFailure(error, "open", path);
-  }
-}
-
-async function writeConfig(
-  path: string,
-  content: string | Buffer,
-  flag: "w" | "wx" | number = "w",
-  preserve = false,
-): Promise<void> {
-  try {
-    await writeFile(path, content, { flag, mode: 0o644 });
-  } catch (error) {
-    if (!preserve || !hasCode(error, "EEXIST")) throw fileFailure(error, "open", path);
-  }
 }
 
 function bunGuidance(lock: boolean, rootBunfig: boolean): string {
@@ -177,8 +172,8 @@ function formatManifest(manifest: Map<string, Uint8Array>): string {
   return `${indentJSON(manifestObject(manifest))}\n`;
 }
 
-async function updateIgnore(path: string): Promise<void> {
-  const existing = (await readOptionalFile(path)) ?? Buffer.alloc(0);
+function updateIgnore(bytes: Uint8Array): Buffer {
+  const existing = Buffer.from(bytes);
   const lines = new Set(
     existing
       .toString()
@@ -191,28 +186,21 @@ async function updateIgnore(path: string): Promise<void> {
     if (existing.length > 0 && existing.at(-1) !== 0x0a) chunks.push(Buffer.from("\n"));
     chunks.push(Buffer.from(`${patterns.join("\n")}\n`));
   }
-  await writeConfig(path, Buffer.concat(chunks));
+  return Buffer.concat(chunks);
 }
 
-function startInstaller(cwd: string) {
-  const env = callerEnv();
-  const executable = lookPath("bun", env["PATH"]);
+async function install(run: RunFileEffect, cwd: string): Promise<void> {
   try {
-    return Bun.spawn([executable, "install", "--frozen-lockfile"], {
+    const find = await run(CommandPath);
+    const env = callerEnv();
+    const executable = await run(find("bun", env["PATH"]));
+    const child = Bun.spawn([executable, "install", "--frozen-lockfile"], {
       cwd,
       env: { ...env, PWD: cwd },
       stdin: "ignore",
       stdout: process.stderr.fd,
       stderr: "inherit",
     });
-  } catch (error) {
-    throw fileFailure(error, "fork/exec", executable);
-  }
-}
-
-async function install(cwd: string): Promise<void> {
-  try {
-    const child = startInstaller(cwd);
     const code = await child.exited;
     if (code !== 0) {
       const signal = child.signalCode;

@@ -239,7 +239,10 @@ export const cases = {
           server.listener.inspect().bufferedBytes > invokeFrameLimit &&
           server.listener.inspect().handlers === 2,
       );
-      await Effect.runPromise(server.close.pipe(Effect.timeout("1 second")));
+      const closing = Effect.runFork(server.close);
+      const unlinkedBeforeAwait = !existsSync(server.path);
+      await Effect.runPromise(Fiber.join(closing).pipe(Effect.timeout("1 second")));
+      assert.equal(unlinkedBeforeAwait, true);
       await until(() => server.listener.inspect().handlers === 1);
       assert.deepEqual(server.listener.inspect(), { ...idle, handlers: 1 });
       releaseWork.resolve();

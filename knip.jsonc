@@ -38,6 +38,8 @@
         "src/entrypoints/main.ts!",
         "test/{install-capture-probe,native-probe,standalone-lake-host.contract}.ts",
         "test/contract/custody/{run,probe,worker}.ts",
+        // Spawned by the filesystem isolation contract.
+        "test/contract/filesystem/probe.ts",
         // Compiled directly for the listener contract; listener.test.ts imports only the cases.
         "test/contract/listener/probe.ts",
         "test/contract/start/probe.ts",

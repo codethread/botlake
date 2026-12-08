@@ -1,7 +1,8 @@
+import type { Effect } from "effect";
 import * as Context from "effect/Context";
 
-/** Absolute against the supervisor's directory, with links resolved. May throw a path error. */
+/** Resolves a workspace against the given cwd (empty means the supervisor's cwd), with links resolved. */
 export class WorkspacePaths extends Context.Service<
   WorkspacePaths,
-  { readonly canonical: (path: string) => string }
+  { readonly canonical: (path: string, cwd: string) => Effect.Effect<string, Error> }
 >()("botlake/WorkspacePaths") {}

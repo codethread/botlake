@@ -21,8 +21,8 @@ import { nativeLeaseLayer } from "../src/adapters/lease.ts";
 import { loadNative } from "../src/adapters/native.ts";
 import { standaloneLakeHostLayer } from "../src/adapters/standalone-lake-host.ts";
 import { supervisorEnvLayer } from "../src/adapters/supervisor-env.ts";
-import { supervisorIdsLayer } from "../src/adapters/supervisor-runtime.ts";
 import { LakeHost, type HostedMember } from "../src/ports/lake-host.ts";
+import { hostAdapters } from "./fixtures/host-adapters.ts";
 
 const fixtures = join(import.meta.dirname, "fixtures/lake-host");
 const core = resolve(import.meta.dirname, "../../../packages/core");
@@ -30,11 +30,7 @@ const captured = { LAKE_HOST_CONTRACT_VALUE: "captured", PATH: "/not-the-supervi
 const leasePath = (workspace: string) => join(workspace, ".botlake/world.db.botlake.lock");
 // Built per launch: scenarios change process.env, which the supervisor environment copies.
 function host(home: string, observeReplyBuffer?: (read: () => number) => void) {
-  const adapters = Layer.mergeAll(
-    nativeLeaseLayer,
-    supervisorEnvLayer(process.env),
-    supervisorIdsLayer,
-  );
+  const adapters = Layer.mergeAll(nativeLeaseLayer, hostAdapters, supervisorEnvLayer(process.env));
   const layer = standaloneLakeHostLayer(home, 150, observeReplyBuffer).pipe(
     Layer.provide(adapters),
   );
@@ -43,8 +39,8 @@ function host(home: string, observeReplyBuffer?: (read: () => number) => void) {
 const native = loadNative();
 const launch = (home: string, workspace: string) => host(home).start(workspace, captured);
 
-function leaseIsFree(workspace: string): boolean {
-  const fd = native.tryLock(leasePath(workspace));
+async function leaseIsFree(workspace: string): Promise<boolean> {
+  const fd = await native.tryLock(leasePath(workspace));
   if (fd === null) return false;
   closeSync(fd);
   return true;
@@ -136,7 +132,11 @@ function realHandshake(home: string, workspace: string) {
       yield* readyReal(member, workspace);
       assert.equal(statSync(join(runDir, "runtime.log")).mode & 0o777, 0o600);
       assert.equal(parentHoldsLease(workspace), false, "parent still has a lease descriptor");
-      assert.equal(leaseIsFree(workspace), false, "child must hold the lease on fd 4");
+      assert.equal(
+        yield* Effect.promise(() => leaseIsFree(workspace)),
+        false,
+        "child must hold the lease on fd 4",
+      );
       // Abandoning a request waiting on exit must not cancel the member-owned observer.
       const abandoned = yield* Effect.forkChild(member.exited, { startImmediately: true });
       yield* Fiber.interrupt(abandoned);
@@ -148,7 +148,7 @@ function realHandshake(home: string, workspace: string) {
       assert.equal(exit.forced, false);
       assert.equal(exit.logPath, null);
       assertReaped(member.pid);
-      assert.equal(leaseIsFree(workspace), true);
+      assert.equal(yield* Effect.promise(() => leaseIsFree(workspace)), true);
       assert.equal(existsSync(runDir), false);
       assert.equal(existsSync(member.socket), false);
       assert.equal(readFileSync(join(workspace, ".botlake/stopped"), "utf8"), "resource stopped\n");
@@ -175,7 +175,11 @@ function competingAndKill(home: string, workspace: string) {
       assert.equal(exit.signal, "SIGKILL");
       assert.equal(exit.forced, false, "the test, not the adapter, sent SIGKILL");
       assertReaped(member.pid);
-      assert.equal(leaseIsFree(workspace), true, "the same lock must be acquirable after SIGKILL");
+      assert.equal(
+        yield* Effect.promise(() => leaseIsFree(workspace)),
+        true,
+        "the same lock must be acquirable after SIGKILL",
+      );
       assert.equal(existsSync(member.socket), false);
     }),
   );
@@ -186,7 +190,7 @@ function boundedExit(home: string, workspace: string, phase: "stopped" | "failed
     Effect.gen(function* () {
       const member = yield* launch(home, workspace);
       yield* next(member, "prepared");
-      assert.equal(leaseIsFree(workspace), false);
+      assert.equal(yield* Effect.promise(() => leaseIsFree(workspace)), false);
       yield* member.activate;
       if (phase === "stopped") {
         yield* next(member, "ready");
@@ -215,7 +219,7 @@ function assertForcedExit(member: HostedMember, workspace: string, phase?: strin
     if (phase !== undefined) assert.equal(exit.phase, phase);
     assert.equal(exit.lease, "available");
     assertReaped(member.pid);
-    assert.equal(leaseIsFree(workspace), true);
+    assert.equal(yield* Effect.promise(() => leaseIsFree(workspace)), true);
     return exit;
   });
 }
@@ -300,13 +304,13 @@ async function scopeClose(home: string, workspace: string) {
     Effect.gen(function* () {
       const started = yield* launch(home, workspace);
       yield* next(started, "prepared");
-      assert.equal(leaseIsFree(workspace), false);
+      assert.equal(yield* Effect.promise(() => leaseIsFree(workspace)), false);
       return started;
     }),
   );
   // Scope close itself must await reap, not just start it.
   assertReaped(member.pid);
-  assert.equal(leaseIsFree(workspace), true);
+  assert.equal(await leaseIsFree(workspace), true);
   const exit = await Effect.runPromise(assertForcedExit(member, workspace));
   assert.ok(exit.logPath !== null);
   assert.match(readFileSync(exit.logPath, "utf8"), /^prepared scope witness$/mu);
@@ -357,7 +361,7 @@ function archiveFailure(home: string, workspace: string) {
       assert.ok(typeof exit.artifactError === "string");
       assert.match(exit.artifactError, /\S/u);
       assertReaped(member.pid);
-      assert.equal(leaseIsFree(workspace), true);
+      assert.equal(yield* Effect.promise(() => leaseIsFree(workspace)), true);
       // Unlike clean drain, this member's original control stream was never ended by a caller.
       yield* Effect.flip(member.activate);
       yield* Effect.flip(member.drain("stop", 25));
@@ -416,9 +420,9 @@ function serveUntilKilled(home: string, workspace: string, pidFile: string) {
   );
 }
 
-async function waitFor(label: string, predicate: () => boolean): Promise<void> {
+async function waitFor(label: string, predicate: () => boolean | Promise<boolean>): Promise<void> {
   const deadline = performance.now() + 5_000;
-  while (!predicate()) {
+  while (!(await predicate())) {
     assert.ok(performance.now() < deadline, `timed out waiting for ${label}`);
     await Bun.sleep(20);
   }
@@ -455,7 +459,7 @@ async function parentKill(home: string, workspace: string) {
     });
     const pid = Number(readFileSync(pidFile, "utf8"));
     assert.ok(Number.isSafeInteger(pid) && pid > 1);
-    assert.equal(leaseIsFree(workspace), false);
+    assert.equal(await leaseIsFree(workspace), false);
     assert.equal(runnerExited(pid), false);
     parent.kill("SIGKILL");
     await parent.exited;

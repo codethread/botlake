@@ -57,14 +57,12 @@ function started(
   ];
 }
 
-const identity = (path: string) => path;
-
 describe("visibility", () => {
   test("only published members are visible; failed ones stay for inspection", () => {
     let registry = feed(emptyRegistry, "/a", started("/a", "a", "g").slice(0, 3));
     expect(member(registry, "/a")).toBeUndefined();
     expect(published(registry)).toEqual([]);
-    expect(Result.isFailure(resolve(registry, "a", "", identity))).toBe(true);
+    expect(Result.isFailure(resolve(registry, "a"))).toBe(true);
     registry = feed(registry, "/a", [
       { type: "EXIT", generation: "g", status: { code: 1, signal: null } },
     ]);
@@ -167,31 +165,20 @@ describe("resolve", () => {
     "/w/beta",
     started("/w/beta", "gamma", "g2"),
   );
-  const canonical = (path: string) =>
-    path.startsWith("/w/") ? path.replace(/\/$/u, "") : undefined;
-
-  test.each<[string, string, string | undefined]>([
-    ["beta", "", "/w/alpha"],
-    ["gamma", "/elsewhere", "/w/beta"],
-    ["/w/beta", "", "/w/beta"],
-    ["beta/", "/w", "/w/beta"],
-    ["./beta", "/w", "/w/beta"],
-    ["alpha", "/w", "/w/alpha"],
-    [".", "/w/alpha", "/w/alpha"],
-    ["..", "/w/alpha/x", "/w/alpha"],
+  test.each<[string, string | null, string | undefined]>([
+    // A published name wins over a local path.
+    ["beta", "/w/beta", "/w/alpha"],
+    ["gamma", null, "/w/beta"],
+    ["/w/beta", "/w/beta", "/w/beta"],
+    ["./beta", "/w/beta", "/w/beta"],
+    ["alpha", "/w/alpha", "/w/alpha"],
     ["", "/w/beta", "/w/beta"],
-    ["missing", "/w", undefined],
-    ["/w/none", "", undefined],
-  ])("%j from %j", (target, cwd, expected) => {
-    const resolved = resolve(registry, target, cwd, canonical);
+    ["missing", null, undefined],
+    ["/w/none", "/w/none", undefined],
+  ])("%j with canonical path %j", (target, path, expected) => {
+    const resolved = resolve(registry, target, path);
     expect(Result.isSuccess(resolved) ? resolved.success.path : resolved.failure).toBe(
       expected ?? `unknown workspace: ${target}`,
-    );
-  });
-
-  test("a name wins over a relative path of the same spelling", () => {
-    expect(Result.map(resolve(registry, "beta", "/w", canonical), (found) => found.path)).toEqual(
-      Result.succeed("/w/alpha"),
     );
   });
 });

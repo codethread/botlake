@@ -3,8 +3,6 @@
  * The supervisor: one request line in, protocol frames out. Operations are a dispatch table over the
  * member interpreter, custody and the relay. Shutdown has one idempotent owner.
  */
-import { isAbsolute, join } from "node:path";
-
 import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -24,6 +22,7 @@ import {
   lakeStatus,
   member,
   memberResult,
+  namedMember,
   resolve,
   status,
   type Member,
@@ -105,20 +104,52 @@ const makeSupervisor = Effect.gen(function* () {
   const installer = yield* Installer;
   const fatal = yield* SupervisorFailure;
   const reportDefect = (exit: Exit.Exit<unknown, unknown>) => publishSupervisorDefect(fatal, exit);
-  const canonicalPath = Effect.fn("supervisor.canonicalPath")((path: string) =>
-    Effect.result(Effect.try({ try: () => canonical(path), catch: messageOf })),
-  );
   const startedAt = yield* Clock.monotonicTimeNanos;
   const stopRequested = Deferred.makeUnsafe<void>();
   const transport = countedTransport(yield* LakeTransport, yield* UpstreamLimit);
   // A lookup holds a reference even while queued; the last starter releases the key.
   const startLocks = yield* RcMap.make({ lookup: (_path: string) => Semaphore.make(1) });
 
-  // An unresolvable path is an unknown workspace.
-  const canonicalOrUndefined = (path: string) =>
-    Result.getOrUndefined(Result.try(() => canonical(path)));
-  const resolveMember = (target: string, cwd: string) =>
-    resolve(members.registry(), target, cwd, canonicalOrUndefined);
+  const canonicalOrNull = (target: string, cwd: string) =>
+    canonical(target, cwd).pipe(
+      Effect.result,
+      Effect.map((result) => Result.getOrNull(result)),
+    );
+  // The live canonicalizer traces filesystem work; the in-memory name route stays in the open span.
+  const resolveMember = (target: string, cwd: string) => {
+    const named = namedMember(members.registry(), target);
+    return named === undefined
+      ? canonicalOrNull(target, cwd).pipe(
+          Effect.map((path) => resolve(members.registry(), target, path)),
+        )
+      : Effect.succeed(Result.succeed(named));
+  };
+  const withLockedMember = Effect.fn("supervisor.withLockedMember")(function* <A>(
+    target: string,
+    cwd: string,
+    use: (found: Member) => Effect.Effect<Result.Result<A, string>>,
+  ) {
+    if (namedMember(members.registry(), target) !== undefined) {
+      const named = yield* members.locked(
+        Effect.suspend(() => {
+          const found = namedMember(members.registry(), target);
+          return found === undefined ? Effect.succeed(null) : use(found);
+        }),
+      );
+      if (named !== null) return named;
+    }
+    // A name may have disappeared while we waited. Resolve the fallback outside the lock, then
+    // re-check name precedence against the snapshot that actually decides the operation.
+    const path = yield* canonicalOrNull(target, cwd);
+    return yield* members.locked(
+      Effect.suspend(() => {
+        const found = resolve(members.registry(), target, path);
+        return Result.isFailure(found)
+          ? Effect.succeed(Result.fail(found.failure))
+          : use(found.success);
+      }),
+    );
+  });
 
   const shutdownDone = Deferred.makeUnsafe<void>();
   let shuttingDown = false;
@@ -186,9 +217,11 @@ const makeSupervisor = Effect.gen(function* () {
     if (operation.startsWith("process.")) return processRequest(request, write);
     switch (operation) {
       case "lake-resolve":
-        return answer(
-          resolveMember(request.workspace, request.cwd).pipe(
-            Result.map((found) => memberResult(found)),
+        return resolveMember(request.workspace, request.cwd).pipe(
+          Effect.flatMap((found) =>
+            Result.isFailure(found)
+              ? answer(Result.fail(found.failure))
+              : answer(Result.succeed(memberResult(found.success))),
           ),
         );
       case "lake-start":
@@ -200,15 +233,12 @@ const makeSupervisor = Effect.gen(function* () {
           answer(result),
         );
       case "lake-status":
-        return Effect.flatMap(
-          members.locked(Effect.sync(() => resolveMember(request.workspace, request.cwd))),
-          (found) => answer(found.pipe(Result.map((live) => lakeStatus(live)))),
-        );
       case "lake-info":
-        return Effect.flatMap(
-          members.locked(Effect.sync(() => resolveMember(request.workspace, request.cwd))),
-          (found) => answer(found.pipe(Result.map((live) => lakeInfo(live)))),
-        );
+        return withLockedMember<FrameValue>(request.workspace, request.cwd, (found) =>
+          Effect.succeed(
+            Result.succeed(operation === "lake-status" ? lakeStatus(found) : lakeInfo(found)),
+          ),
+        ).pipe(Effect.flatMap((result) => answer(result)));
       case "lake-list":
         return answer(Result.succeed(lakeList(members.registry())));
       case "env-add":
@@ -263,8 +293,8 @@ const makeSupervisor = Effect.gen(function* () {
     request: Request,
     write: Writer,
   ) {
-    const resolved = yield* canonicalPath(request.workspace);
-    if (Result.isFailure(resolved)) return yield* write(errorFrame(resolved.failure));
+    const resolved = yield* Effect.result(canonical(request.workspace, ""));
+    if (Result.isFailure(resolved)) return yield* write(errorFrame(resolved.failure.message));
     const path = resolved.success;
     yield* Effect.annotateCurrentSpan({
       member: inspectPath(path),
@@ -301,11 +331,11 @@ const makeSupervisor = Effect.gen(function* () {
       if (Result.isFailure(lakeOptions))
         return yield* write(errorFrame(lakeOptions.failure.message));
       const requestedAt = installing ? yield* Clock.monotonicTimeNanos : undefined;
-      const named = resolveMember(request.workspace, request.cwd);
-      let target = Result.isSuccess(named) ? named.success.path : request.workspace;
-      if (!isAbsolute(target) && request.cwd !== "") target = join(request.cwd, target);
-      const resolved = yield* canonicalPath(target);
-      if (Result.isFailure(resolved)) return yield* write(errorFrame(resolved.failure));
+      const named = namedMember(members.registry(), request.workspace);
+      const resolved = yield* Effect.result(
+        canonical(named?.path ?? request.workspace, request.cwd),
+      );
+      if (Result.isFailure(resolved)) return yield* write(errorFrame(resolved.failure.message));
       const path = resolved.success;
       const env = lakeOptions.success.env ?? null;
       // Only consult these states while holding the lifecycle lock.
@@ -361,17 +391,14 @@ const makeSupervisor = Effect.gen(function* () {
   const stopLake = Effect.fn("supervisor.stopLake")(function* (request: Request, restart: boolean) {
     const lakeOptions = decodeLakeOptions(request.payload);
     if (Result.isFailure(lakeOptions)) return Result.fail(lakeOptions.failure.message);
-    return yield* members.locked(
+    return yield* withLockedMember(request.workspace, request.cwd, (found) =>
       Effect.gen(function* () {
-        const found = resolveMember(request.workspace, request.cwd);
-        if (Result.isFailure(found)) return Result.fail(found.failure);
         const event: LifecycleRequest = restart
           ? { type: "RESTART", env: lakeOptions.success.env ?? null }
           : { type: "STOP", reason: "stop" };
-        const settled = yield* members.request(found.success.path, event, request.requestId);
-        if (!restart && settled?.outcome.ok === true)
-          return Result.succeed(memberResult(found.success));
-        return settledMember(found.success.path, settled, "lake is already draining");
+        const settled = yield* members.request(found.path, event, request.requestId);
+        if (!restart && settled?.outcome.ok === true) return Result.succeed(memberResult(found));
+        return settledMember(found.path, settled, "lake is already draining");
       }).pipe(Effect.uninterruptible),
     );
   });
@@ -425,7 +452,3 @@ export const supervisorLayer = dispatcherLayer.pipe(
   Layer.provide(installerLayer.pipe(Layer.provideMerge(membersLayer))),
   Layer.provide(Layer.effect(SupervisorFailure, Deferred.make<Cause.Cause<unknown>>())),
 );
-
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}

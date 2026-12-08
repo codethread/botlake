@@ -44,8 +44,8 @@ export interface Native {
   resolveContext(cwd: string, workspace: string, worktree: string, common: string): Context;
   defaultWorkspace(cwd: string, workspaceEnv: string): string;
   timeoutMs(duration: string): number;
-  /** null means busy. The caller owns a successful descriptor and releases it with closeSync. */
-  tryLock(path: string): number | null;
+  /** null means busy. The caller owns a successful descriptor and releases it with close. */
+  tryLock(path: string): Promise<number | null>;
   nativeDiagnostics(): NativeDiagnostics;
   openCustody(root: string): Promise<NativeCustody>;
   newJobCancel(): NativeJobCancel;

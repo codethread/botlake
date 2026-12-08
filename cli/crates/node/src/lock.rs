@@ -1,10 +1,29 @@
+use napi::{Env, Error, Result, Task};
 use std::{
     fs::{File, OpenOptions},
     io,
-    os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    os::{
+        fd::{AsRawFd, IntoRawFd},
+        unix::fs::OpenOptionsExt,
+    },
 };
 
-pub(super) fn try_exclusive(path: &str) -> io::Result<Option<File>> {
+pub struct AcquireLease(pub String);
+
+impl Task for AcquireLease {
+    type Output = Option<File>;
+    type JsValue = Option<i32>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        try_exclusive(&self.0).map_err(|e| Error::from_reason(format!("lock {}: {e}", self.0)))
+    }
+
+    fn resolve(&mut self, _: Env, file: Self::Output) -> Result<Self::JsValue> {
+        Ok(file.map(IntoRawFd::into_raw_fd))
+    }
+}
+
+fn try_exclusive(path: &str) -> io::Result<Option<File>> {
     let file = OpenOptions::new()
         .read(true)
         .write(true)

@@ -1,21 +1,23 @@
 /** `botlake lake eval`: run trusted JavaScript in a caller-side Bun process against a running lake. */
 /* oxlint-disable import/max-dependencies -- the composition root for one evaluator run. */
 import { randomInt } from "node:crypto";
-import { closeSync, fstatSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { join } from "node:path";
 
+import { FileSystem, Path } from "effect";
 import * as Effect from "effect/Effect";
 
-import { canonical, fileFailure } from "../adapters/go-path.ts";
+import { runtimeScript } from "../adapters/filesystem.ts";
 import { nativeJobs } from "../adapters/jobs.ts";
 import { loadNative } from "../adapters/native.ts";
 import { type Ending, runEvaluator } from "../application/evaluation.ts";
-import { runtimeScriptCandidates, runtimeScriptUnavailable } from "../domain/lake/workspace.ts";
 import { encodeValue } from "../domain/wire/frames.ts";
 import { Jobs, type JobExit, type JobSpec } from "../ports/jobs.ts";
+import { WorkspacePaths } from "../ports/workspace-paths.ts";
 import { resolveLake } from "./client.ts";
 import { callerEnv, errorFormatConfig, readConfig, workspaceConfig } from "./config.ts";
+import type { RunFileEffect } from "./file-services.ts";
 import { jsonFailure, printJsonResult, readReply, replyFailure } from "./output.ts";
 import { callerCwd, socketPath } from "./workspace.ts";
 
@@ -27,29 +29,34 @@ export interface EvalInput {
 }
 
 /** Failures print as raw JSON, as in Go. */
-export async function evaluate(input: EvalInput): Promise<void> {
+export async function evaluate(files: RunFileEffect, input: EvalInput): Promise<void> {
   try {
     readConfig(errorFormatConfig);
-    await run(input);
+    await run(files, input);
   } catch (error) {
     throw jsonFailure(error);
   }
 }
 
-async function run({ code, ...flags }: EvalInput): Promise<void> {
+async function run(fileEffect: RunFileEffect, { code, ...flags }: EvalInput): Promise<void> {
   const native = loadNative();
   const timeoutMs = native.timeoutMs(flags.timeout ?? "30s");
+  const { canonical } = await fileEffect(WorkspacePaths);
+  const files = await fileEffect(FileSystem.FileSystem);
+  const paths = await fileEffect(Path.Path);
   const cwd =
-    flags.cwd === undefined || flags.cwd === "" ? callerCwd() : canonical(flags.cwd, callerCwd());
+    flags.cwd === undefined || flags.cwd === ""
+      ? callerCwd()
+      : await fileEffect(canonical(flags.cwd, callerCwd()));
   const selected =
     flags.workspace === undefined || flags.workspace === ""
       ? native.defaultWorkspace(cwd, readConfig(workspaceConfig))
       : flags.workspace;
-  const { source, filename } = await readSource(code, cwd);
+  const { source, filename } = await readSource(fileEffect, files, paths, code, cwd);
 
   const workspace = await resolveLake(selected, cwd);
-  const script = runtimeScript(workspace);
-  const socket = resolve(socketPath());
+  const script = await fileEffect(runtimeScript(files, workspace, "eval"));
+  const socket = paths.resolve(socketPath());
 
   // Held until the command returns, as Go holds its signal context: a signal never kills this
   // client while its evaluator's group may still be alive.
@@ -150,26 +157,16 @@ function exitFailure({ code, signal }: JobExit): Error | undefined {
   return code === 0 ? undefined : new Error(`exit status ${code}`);
 }
 
-async function readSource(code: string, cwd: string) {
+async function readSource(
+  fileEffect: RunFileEffect,
+  files: FileSystem.FileSystem,
+  paths: Path.Path,
+  code: string,
+  cwd: string,
+) {
   if (code === "-") return { source: await Bun.stdin.text(), filename: "botlake-lake-eval.js" };
   if (!code.startsWith("@")) return { source: code, filename: "botlake-lake-eval.js" };
   const name = code.slice(1);
-  const filename = isAbsolute(name) ? name : join(cwd, name);
-  try {
-    return { source: new TextDecoder().decode(readFileSync(filename)), filename };
-  } catch (error) {
-    throw fileFailure(error, "open", filename);
-  }
-}
-
-/** Go's `lakeRuntimeScript`: the first candidate that exists; any other stat failure is reported. */
-function runtimeScript(workspace: string): string {
-  for (const candidate of runtimeScriptCandidates(workspace, "eval")) {
-    try {
-      if (statSync(candidate, { throwIfNoEntry: false }) !== undefined) return candidate;
-    } catch (error) {
-      throw fileFailure(error, "stat", candidate);
-    }
-  }
-  throw new Error(runtimeScriptUnavailable("eval"));
+  const filename = paths.isAbsolute(name) ? name : paths.join(cwd, name);
+  return { source: await fileEffect(files.readFileString(filename)), filename };
 }

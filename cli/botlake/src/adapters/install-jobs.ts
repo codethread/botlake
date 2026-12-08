@@ -2,30 +2,28 @@ import { Effect, Exit, Fiber, Layer, Option, Result } from "effect";
 
 import { CapturedJobs, Jobs, type CapturedJobsPort, type JobsPort } from "../ports/jobs.ts";
 import { SupervisorEnv } from "../ports/supervisor-env.ts";
-import { lookPath } from "./go-path.ts";
+import { CommandPath } from "./filesystem.ts";
 import { openInstallOutput } from "./install-output.ts";
 import { IoError, io } from "./io.ts";
 
-/** Go looks up Bun in the supervisor's PATH, but passes only the caller's environment to it. */
+/** Resolve Bun in the supervisor's PATH; pass only the caller's environment to the install. */
 export const installJobsLayer = Layer.effect(
   CapturedJobs,
   Effect.gen(function* () {
     const env = yield* SupervisorEnv;
     const jobs = yield* Jobs;
-    return installJobs(jobs, () => env.snapshot()["PATH"]);
+    const find = yield* CommandPath;
+    return captureJobs({
+      run: (spec, observeUncertainExit) =>
+        Effect.suspend(() => find("bun", env.snapshot()["PATH"])).pipe(
+          Effect.mapError((cause) => new IoError(cause)),
+          Effect.flatMap((bun) =>
+            jobs.run({ ...spec, argv: [bun, ...spec.argv.slice(1)] }, observeUncertainExit),
+          ),
+        ),
+    });
   }),
 );
-
-function installJobs(jobs: JobsPort, path: () => string | undefined): CapturedJobsPort {
-  return captureJobs({
-    run: (spec, observeUncertainExit) =>
-      io(() => lookPath("bun", path())).pipe(
-        Effect.flatMap((bun) =>
-          jobs.run({ ...spec, argv: [bun, ...spec.argv.slice(1)] }, observeUncertainExit),
-        ),
-      ),
-  });
-}
 
 class InstallOutputTimeout extends Error {
   readonly _tag = "InstallOutputTimeout";

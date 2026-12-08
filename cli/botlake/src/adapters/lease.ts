@@ -1,4 +1,5 @@
-import { closeSync } from "node:fs";
+import { close } from "node:fs";
+import { promisify } from "node:util";
 
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -7,17 +8,19 @@ import * as Layer from "effect/Layer";
 
 import type { MemberExit } from "../ports/lake-host.ts";
 import { Lease, type LeasePort } from "../ports/lease.ts";
-import { io } from "./io.ts";
+import { IoError } from "./io.ts";
 import { loadNative } from "./native.ts";
+
+const closeFd = promisify(close);
 
 const nativeLease: LeasePort = {
   tryAcquire: (path) =>
     Effect.acquireRelease(
-      io(() => loadNative().tryLock(path)),
-      (fd) =>
-        Effect.sync(() => {
-          if (fd !== null) closeSync(fd);
-        }),
+      Effect.tryPromise({
+        try: () => loadNative().tryLock(path),
+        catch: (cause) => new IoError(cause),
+      }),
+      (fd) => (fd === null ? Effect.void : Effect.promise(() => closeFd(fd))),
     ),
 };
 

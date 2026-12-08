@@ -59,7 +59,7 @@ describe("requests", () => {
         ]);
         expect(
           yield* h.call({ operation: "lake-start", workspace: "/w/missing", payload: {} }).finished,
-        ).toEqual([botlakeError("lstat /w/missing: no such file or directory")]);
+        ).toEqual([botlakeError("cannot resolve /w/missing")]);
       }),
     ));
 
@@ -81,6 +81,26 @@ describe("requests", () => {
           ).toEqual([botlakeError("invoke payload must be an object")]);
         }
         expect(h.custodyEvents).toEqual(["open /w/alpha"]);
+      }),
+    ));
+
+  test("a name that disappears while queued falls through to the caller's path", () =>
+    run(() =>
+      Effect.gen(function* () {
+        const h = yield* harness;
+        const named = yield* h.start("/w/named", {}, "foo");
+        yield* h.start("/w/foo", {}, "other");
+        const stop = h.call({ operation: "lake-stop", workspace: "foo", payload: {} });
+        expect(yield* named.control).toMatchObject({ kind: "drain" });
+        const queued = h.call({ operation: "lake-status", workspace: "foo", cwd: "/w" });
+        yield* tick;
+        expect(queued.done).toBe(false);
+        yield* named.reply(reply({ kind: "stopped", generation: named.generation }));
+        yield* named.exit(clean);
+        expect(yield* stop.finished).toMatchObject([{ ok: true, result: { path: "/w/named" } }]);
+        expect(yield* queued.finished).toMatchObject([
+          { ok: true, result: { path: "/w/foo", name: "other" } },
+        ]);
       }),
     ));
 

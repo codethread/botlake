@@ -13,6 +13,7 @@ import * as Option from "effect/Option";
 import type { bin as binHandler } from "./bin.ts";
 import { relay } from "./client.ts";
 import { audienceConfig, callerEnv, errorFormatConfig, readConfig } from "./config.ts";
+import { fileEffects } from "./file-services.ts";
 import { audienceWarning } from "./output.ts";
 import { versionLine } from "./version.ts";
 import { selectWorkspace } from "./workspace.ts";
@@ -86,7 +87,12 @@ const init = Command.make(
       ),
     ),
   },
-  (input) => attempt(async () => (await import("./init.ts")).initWorkspace(input)),
+  (input) =>
+    fileEffects.pipe(
+      Effect.flatMap((run) =>
+        attempt(async () => (await import("./init.ts")).initWorkspace(run, input)),
+      ),
+    ),
 ).pipe(
   Command.withShortDescription("Initialize workspace configuration"),
   describe(`Initialize inert .botlake/lake.ts configuration with Batteries selected and
@@ -110,8 +116,10 @@ hyphens.`),
 
 const start = Command.make("start", {}, () =>
   commandEffect(async () => {
+    // Filesystem work abandoned by shutdown can still keep Bun alive after every owned resource
+    // has closed. End the supervisor with its actual exit status, rather than waiting on that I/O.
     // oxlint-disable-next-line no-restricted-imports -- the one lazy edge into the supervisor graph.
-    process.exitCode = await (await import("./start.ts")).start();
+    process.exit(await (await import("./start.ts")).start());
   }),
 ).pipe(
   Command.withShortDescription("Run the foreground supervisor"),
@@ -298,7 +306,12 @@ canonical path. This command does not start or discover inactive workspaces.`),
           Argument.withDescription("Inline code, a caller-relative @file, or - for stdin"),
         ),
       },
-      (input) => commandEffect(async () => (await import("./eval.ts")).evaluate(input)),
+      (input) =>
+        fileEffects.pipe(
+          Effect.flatMap((run) =>
+            commandEffect(async () => (await import("./eval.ts")).evaluate(run, input)),
+          ),
+        ),
     ).pipe(
       Command.withShortDescription("Run trusted JavaScript against a running lake"),
       describe(`Run a trusted JavaScript async function body in a caller-side Bun process. Use
@@ -334,8 +347,16 @@ not a complete join input. Batteries must be selected for node, query and edge.`
 const binSelection = `${selection}
 The selected lake must be active and provide its bins operation.`;
 const binName = Argument.String("name").pipe(Argument.withMetavar("NAME"));
-const runBin = (...args: Parameters<typeof binHandler>) =>
-  commandEffect(async () => (await import("./bin.ts")).bin(...args));
+const runBin = (
+  action: Parameters<typeof binHandler>[1],
+  args: readonly string[],
+  target: string | undefined,
+) =>
+  fileEffects.pipe(
+    Effect.flatMap((run) =>
+      commandEffect(async () => (await import("./bin.ts")).bin(run, action, args, target)),
+    ),
+  );
 
 const bin = Command.make("bin").pipe(
   Command.withShortDescription("List, build or run extension-provided programs"),

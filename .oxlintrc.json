@@ -441,7 +441,7 @@
                   "**/application/*",
                   "!**/application/evaluation.ts",
                   "**/adapters/*",
-                  "!**/adapters/go-path.ts",
+                  "!**/adapters/filesystem.ts",
                   "!**/adapters/jobs.ts",
                   "!**/adapters/native.ts"
                 ],

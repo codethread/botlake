@@ -6,6 +6,7 @@ import { join } from "node:path";
 
 import { Effect, Exit, Fiber, Layer, Result } from "effect";
 
+import { filesystemLayer } from "../src/adapters/filesystem.ts";
 import { installJobsLayer } from "../src/adapters/install-jobs.ts";
 import { nativeJobsLayer } from "../src/adapters/jobs.ts";
 import { supervisorEnvLayer } from "../src/adapters/supervisor-env.ts";
@@ -13,7 +14,11 @@ import { CapturedJobs } from "../src/ports/jobs.ts";
 
 const root = process.argv[2];
 assert.ok(root !== undefined);
-const adapters = Layer.merge(nativeJobsLayer, supervisorEnvLayer({ PATH: join(root, "bin") }));
+const adapters = Layer.mergeAll(
+  nativeJobsLayer,
+  supervisorEnvLayer({ PATH: join(root, "bin") }),
+  filesystemLayer,
+);
 const jobs = Effect.runSync(
   Effect.provide(CapturedJobs, installJobsLayer.pipe(Layer.provide(adapters))),
 );

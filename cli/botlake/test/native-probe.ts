@@ -25,14 +25,14 @@ assert.deepEqual(native.resolveContext(repo, "", "", ""), {
 assert.equal(native.timeoutMs("+1m0.125s"), 60125);
 assert.throws(() => native.timeoutMs("999µs"), /at least 1ms/u);
 const path = join(dir, "probe.lock");
-const lock = native.tryLock(path);
+const lock = await native.tryLock(path);
 assert.ok(lock !== null);
-assert.equal(native.tryLock(path), null);
+assert.equal(await native.tryLock(path), null);
 closeSync(lock);
-const next = native.tryLock(path);
+const next = await native.tryLock(path);
 assert.ok(next !== null);
 closeSync(next);
-assert.throws(() => native.tryLock(join(path, "missing")), /lock .*missing/u);
+await assert.rejects(native.tryLock(join(path, "missing")), /lock .*missing/u);
 if (mode === "panic") {
   assert.ok(hasPanicProbe(native));
   assert.throws(() => {

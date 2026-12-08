@@ -4,7 +4,7 @@
  * memory listener, the fake host plays each runner and the fake transport plays each lake.
  */
 import { expect } from "bun:test";
-import { basename } from "node:path";
+import { basename, resolve } from "node:path";
 
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -129,9 +129,11 @@ export const makeHarness = <A>(overrides?: Layer.Layer<A>) =>
         run: () => Effect.fail(new TestFailure("unexpected install")),
       }),
       Layer.succeed(WorkspacePaths, {
-        canonical: (path) => {
-          if (path.includes("missing")) throw new Error(`lstat ${path}: no such file or directory`);
-          return path;
+        canonical: (path, cwd) => {
+          const target = resolve(cwd === "" ? "/" : cwd, path);
+          return target.includes("missing")
+            ? Effect.fail(new TestFailure(`cannot resolve ${target}`))
+            : Effect.succeed(target);
         },
       }),
       Layer.succeed(SupervisorFacts, {

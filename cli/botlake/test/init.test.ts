@@ -149,7 +149,7 @@ exit "$INSTALL_STATUS"
   });
 });
 
-test("init follows workspace symlinks and preserves caller spelling like Go", async () => {
+test("init follows workspace symlinks and reports unresolved platform paths", async () => {
   await temporary(async (root) => {
     const diskName = "FiXTure";
     const actual = join(root, diskName);
@@ -158,7 +158,7 @@ test("init follows workspace symlinks and preserves caller spelling like Go", as
     const name = (await Bun.file(join(root, "fixture", "bun.lock")).exists())
       ? "fixture"
       : diskName;
-    const workspace = join(root, name);
+    const workspace = actual;
     await mkdir(join(root, "nested"));
     await symlink(`../${name}/child`, join(root, "nested", "jump"));
     await symlink("nested/jump/..", join(root, "alias"));
@@ -166,7 +166,7 @@ test("init follows workspace symlinks and preserves caller spelling like Go", as
 
     const init = await runInit(root, ["--workspace", "alias"], { BL_WORKSPACE: missing });
     expect(init.exitCode).toBe(0);
-    expect(init.stdout).toBe(`${JSON.stringify({ created: true, name, workspace })}\n`);
+    expect(init.stdout).toBe(`${JSON.stringify({ created: true, name: diskName, workspace })}\n`);
     expect(await filesAt(actual)).toHaveProperty(["lake.ts"]);
 
     const caller = join(root, "nested", "caller");
@@ -175,12 +175,15 @@ test("init follows workspace symlinks and preserves caller spelling like Go", as
     await symlink(caller, logicalCwd);
     const repeat = await runInit(caller, ["--workspace", `../${name}`], { PWD: logicalCwd });
     expect(repeat.exitCode).toBe(0);
-    expect(repeat.stdout).toBe(`${JSON.stringify({ created: false, name, workspace })}\n`);
+    expect(repeat.stdout).toBe(
+      `${JSON.stringify({ created: false, name: diskName, workspace })}\n`,
+    );
 
     const absent = await runInit(root, ["--workspace", join(missing, "child")]);
     expect(absent.exitCode).toBe(1);
     expect(absent.stdout).toBe("");
-    expect(absent.stderr).toBe(`error [cli]: lstat ${missing}: no such file or directory\n`);
+    expect(absent.stderr).toContain("NotFound: FileSystem.realPath");
+    expect(absent.stderr).toContain(join(missing, "child"));
     expect(await readdir(root)).not.toContain("missing");
   });
 });

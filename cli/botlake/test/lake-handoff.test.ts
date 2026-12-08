@@ -16,9 +16,9 @@ import { Cause, Effect, Exit, Layer } from "effect";
 
 import { standaloneLakeHostLayer } from "../src/adapters/standalone-lake-host.ts";
 import { supervisorEnvLayer } from "../src/adapters/supervisor-env.ts";
-import { supervisorIdsLayer } from "../src/adapters/supervisor-runtime.ts";
 import { LakeHost } from "../src/ports/lake-host.ts";
 import { Lease, type LeasePort } from "../src/ports/lease.ts";
+import { hostAdapters } from "./fixtures/host-adapters.ts";
 
 function fixture(temp: string, script: string) {
   const workspace = join(temp, "ws");
@@ -31,9 +31,9 @@ function fixture(temp: string, script: string) {
 
 function lakeHost(home: string, lease: LeasePort) {
   const adapters = Layer.mergeAll(
+    hostAdapters,
     Layer.succeed(Lease, lease),
     supervisorEnvLayer(process.env),
-    supervisorIdsLayer,
   );
   const layer = standaloneLakeHostLayer(home).pipe(Layer.provide(adapters));
   return Effect.runSync(Effect.provide(LakeHost, layer));

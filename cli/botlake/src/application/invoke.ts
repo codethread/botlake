@@ -33,7 +33,7 @@ export interface InvokeDeps {
   readonly members: MemberOperations;
   readonly transport: CountedTransport;
   readonly reportDefect: (exit: Exit.Exit<unknown, unknown>) => Effect.Effect<void>;
-  readonly resolve: (target: string, cwd: string) => Result.Result<Member, string>;
+  readonly resolve: (target: string, cwd: string) => Effect.Effect<Result.Result<Member, string>>;
 }
 
 export type InvokeTail = Effect.Effect<void, CallerGone>;
@@ -47,8 +47,15 @@ export const invoke = Effect.fn("invoke.open")(function* (
 ) {
   const payload = readInvokePayload(request.payload);
   if (Result.isFailure(payload)) return yield* write(errorFrame(payload.failure.message));
-  // Resolution and admission happen in one synchronous step: nothing can move the member between.
-  const found = deps.resolve(payload.success.workspace ?? request.workspace, request.cwd);
+  // An unresolved path belongs to this request. A disconnected client must not leave it pending.
+  const found = yield* Effect.raceFirst(
+    reply.readEOF.pipe(Effect.as(null)),
+    Effect.onExit(
+      deps.resolve(payload.success.workspace ?? request.workspace, request.cwd),
+      deps.reportDefect,
+    ),
+  );
+  if (found === null) return;
   if (Result.isFailure(found)) return yield* write(errorFrame(found.failure));
   const target = found.success;
   yield* Effect.annotateCurrentSpan({

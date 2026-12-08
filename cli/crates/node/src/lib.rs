@@ -12,9 +12,8 @@ pub mod jobs;
 mod custody_probe;
 mod lock;
 
-use napi::{Error, Result};
+use napi::{Error, Result, bindgen_prelude::AsyncTask};
 use napi_derive::napi;
-use std::os::fd::IntoRawFd;
 
 #[napi(object)]
 pub struct Context {
@@ -55,12 +54,11 @@ pub fn timeout_ms(raw: String) -> Result<i64> {
         .map_err(|e| Error::from_reason(e.to_string()))
 }
 
-/// Transfers ownership of the locked descriptor. JS must close it to release the lock.
+/// Opens and locks on the N-API worker pool, not on the JS thread or the custody executor.
+/// JS owns a successful descriptor and must close it to release the lock.
 #[napi(catch_unwind)]
-pub fn try_lock(path: String) -> Result<Option<i32>> {
-    lock::try_exclusive(&path)
-        .map(|file| file.map(IntoRawFd::into_raw_fd))
-        .map_err(|e| Error::from_reason(format!("lock {path}: {e}")))
+pub fn try_lock(path: String) -> AsyncTask<lock::AcquireLease> {
+    AsyncTask::new(lock::AcquireLease(path))
 }
 
 #[cfg(feature = "panic-probe")]

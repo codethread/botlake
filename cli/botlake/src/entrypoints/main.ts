@@ -6,12 +6,14 @@ import * as GlobalFlag from "effect/cli/GlobalFlag";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import { filesystemLayer } from "../adapters/filesystem.ts";
 import { botlake, HandlerFailure } from "./cli.ts";
 import { printFailure } from "./output.ts";
 
 // botlake declares its own --version; wizard and log-level have no use here.
 const cli = Layer.mergeAll(
   BunServices.layer,
+  filesystemLayer,
   CliConfig.layer({ builtIns: [GlobalFlag.Help, GlobalFlag.Completions] }),
 );
 

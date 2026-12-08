@@ -28,24 +28,30 @@ export const listenUnix = Effect.fn("listener.bind")(function* (
   path: Parameters<Listen>[0],
   handle: Parameters<Listen>[1],
   onFailure: Parameters<Listen>[2],
+  requestDeadlineMs: number = 10_000,
 ) {
   const run = Effect.runCallbackWith(yield* Effect.context());
   const connections = new Set<Connection>();
   let handlers = 0;
   const server = createServer({ allowHalfOpen: true }, (socket) => {
-    const connection = accept(socket, (line, reply, finish) => {
-      handlers++;
-      return run(
-        Effect.suspend(() => handle(line, reply)),
-        {
-          onExit(exit) {
-            handlers--;
-            finish(exit);
-            if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) onFailure(exit.cause);
+    const connection = accept(
+      socket,
+      (line, reply, finish) => {
+        handlers++;
+        return run(
+          Effect.suspend(() => handle(line, reply)),
+          {
+            onExit(exit) {
+              handlers--;
+              finish(exit);
+              if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause))
+                onFailure(exit.cause);
+            },
           },
-        },
-      );
-    });
+        );
+      },
+      requestDeadlineMs,
+    );
     connections.add(connection);
     socket.once("close", () => {
       connections.delete(connection);
@@ -96,6 +102,7 @@ export const unixListenerLayer = Layer.succeed(Listener, listenUnix);
 function accept(
   socket: Socket,
   run: (line: Uint8Array, reply: Reply, finish: (exit: Exit.Exit<void>) => void) => () => void,
+  requestDeadlineMs: number,
 ): Connection {
   const closed = Promise.withResolvers<void>();
   const eof = Deferred.makeUnsafe<void>();
@@ -103,7 +110,7 @@ function accept(
   let framer: LineFramer | undefined = lineFramer(requestLineLimit);
   let writing = false;
   let interrupt: (() => void) | undefined;
-  const timer = setTimeout(disconnect, 10_000);
+  const timer = setTimeout(disconnect, requestDeadlineMs);
 
   function markDisconnected() {
     if (disconnected) return;

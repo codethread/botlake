@@ -160,7 +160,7 @@ No stream has an idle timeout. A lake restart ends the streams that lake was ser
 
 `LakeHost` starts a member and hands back its control channel, reply channel and exit. The standalone adapter spawns `bun runner.ts` with the control pipe on stdin, replies on descriptor 3 and the locked database lease on descriptor 4, resolving `bun` through the supervisor's current `PATH`. Replies are a pulled `Stream` of decoded lines over a paused `node:net` socket. The adapter reads the remaining buffered bytes before reporting a socket error; `NodeSocket.fromDuplex` reports the error immediately and can drop bytes already buffered. The supervisor holds at most one read and a partial frame outside the socket, so a slow observer backpressures the runner. A reply-channel error while the member is ready is logged once with the member, generation and error. After reaping, the observer and the member use the same one-second window to inspect replies before recording the exit. If no terminal reply or EOF can be read in that window, the observer retains the log rather than assuming a clean stop.
 
-`WorkspacePaths` resolves a workspace to its canonical path with Effect's `FileSystem` and `Path`. Path resolution, command lookup, run-directory setup, the lease probe and the instance-lock check run off the JavaScript thread, so a filesystem that stops answering stalls only the request that needs it. Command lookup has one rule, shared with custody: the first `PATH` entry holding an executable regular file wins, and a match through a relative entry is refused.
+`WorkspacePaths` resolves a workspace to its canonical path with Effect's `FileSystem` and `Path`. Path resolution, command lookup, run-directory setup, the lease probe and the instance-lock check run off the JavaScript thread, so relays, timers and fatal exit keep running even if a lifecycle request or the orderly drain must wait. The runner's synchronous `Bun.spawn` still has a [filesystem stall window](../LIMITS.md#supervisor). Socket bind, unlink on listener close, and pre-ready stale socket removal remain synchronous; unlink runs directly after the off-thread ownership check, without posting another filesystem task. Command lookup has one rule, shared with custody: the first `PATH` entry holding an executable regular file wins, and a match through a relative entry is refused.
 
 Two bounds the runner's exit and logs need:
 
@@ -323,7 +323,8 @@ The Go supervisor is not an oracle: nothing compares bytes or error prose agains
 | Shared custody observer exit | Waiters are per child; a panic exits the supervisor | A failed shared observer is visible on each custody and new launches are refused; existing waits retain their anchors | The shared backend fault must not masquerade as healthy per-workspace custody |
 | Lost custody wait status | Escalation continues and the stop reflects the group scan | The handle is fenced from signals and the stop is uncertain | Nothing proves which process a later signal would reach |
 | Panic in custody | The supervisor exits | That workspace's custody refuses launches and reports the fault | The failure stays in the smallest safe scope |
-| Custody command lookup | Lexically cleans `PATH` entries and tests non-directory entries | Resolves entries as written and accepts executable regular files only | Respect the filesystem’s path resolution and skip special files |
+| Workspace paths | Preserves the caller's component case on a case-insensitive filesystem | Uses the spelling returned by the platform's canonicalization | One workspace identity for alternate spellings of the same path |
+| Command lookup | Lexically cleans `PATH` entries and tests non-directory entries | Resolves entries as written and accepts executable regular files only | Respect the filesystem’s path resolution and skip special files |
 | Child environment entries | A NUL byte fails the start with `exec`'s message; a name containing `=` is passed through | Either is a launch failure from the spawn layer | Neither entry has one faithful meaning |
 | Missing admin home (`BL_HOME` and `HOME` empty) | Panics | Reports a local CLI error and exits 1, without connecting | Invalid caller configuration is not a supervisor failure |
 | Invalid `BL_ERROR_FORMAT` | Uses the default format | Rejects command handlers before acting; help and version still work offline | A misspelt format is a configuration error, not a request for the default |
@@ -369,7 +370,6 @@ The first implementation ported Go byte for byte and was verified that way: ever
 | Ports are services with Layers; `Config`; `RcMap` | An options bag of ports; direct `process.env` reads; a hand-written lock map | 3 |
 | Named spans, trace IDs in logs, optional export | No spans | 4 |
 | Listener by contract on `effect/socket` or `node:net`; `effect/socket` admin client; replies and reply bodies as `Stream` | Event-emitter adapters with abort signals and a bounded reply queue | 5 |
-| Paths through `FileSystem` and `Path`, off the JavaScript thread | Synchronous Go-style path resolution and lookup | 5 |
 
 Each row is one task; rows with the same order can proceed together. A task that finds evidence against this document changes the document in the same commits.
 
@@ -383,6 +383,7 @@ Decisions left to the owner:
 - Whether Linux ships. Linux x64 and macOS x64 are unverified.
 - Whether the memory and raw relay tail latency in [measurements](../LIMITS.md#measurements) are acceptable. No memory ratio to Go is agreed.
 - Backoff for a lake that keeps crashing, restoring lakes after a supervisor restart, and a custody broker that outlives the supervisor. Each has a [seam](#seams-kept-for-later).
+- Whether to bound orderly shutdown when a lifecycle operation cannot finish, and whether to move runner launch off the JavaScript thread.
 - The name of the trace export variable.
 
 Removing Go, in the release that retires it:

@@ -4,8 +4,6 @@
  * published members (ready, or draining until they exit) are visible to routing, listings and the
  * name-collision check; every other state is for inspection only.
  */
-import { isAbsolute, join } from "node:path";
-
 import * as Result from "effect/Result";
 import type { Json } from "effect/Schema";
 
@@ -92,25 +90,20 @@ export function hostRestartMembers(registry: Registry): readonly Pick<Member, "p
     .toSorted((a, b) => compareBytes(a.path, b.path));
 }
 
-/**
- * Go's route rule. A target that is not path-like names a published member; otherwise, or when
- * no name matches, it is a path resolved against `cwd` and canonicalised by `canonical`, which
- * returns undefined when the path cannot be resolved.
- */
+/** A bare target can name a published member; explicit path syntax cannot. */
+export function namedMember(registry: Registry, target: string): Member | undefined {
+  if (target === "" || target === "." || target === ".." || target.includes("/")) return undefined;
+  return visible(registry).find((candidate) => candidate.name === target);
+}
+
 export function resolve(
   registry: Registry,
   target: string,
-  cwd: string,
-  canonical: (path: string) => string | undefined,
+  canonicalPath: string | null = null,
 ): Result.Result<Member, string> {
-  const pathLike = isAbsolute(target) || target === "." || target === ".." || target.includes("/");
-  const named =
-    pathLike || target === ""
-      ? undefined
-      : visible(registry).find((candidate) => candidate.name === target);
-  if (named !== undefined) return Result.succeed(named);
-  const canonicalPath = canonical(isAbsolute(target) || cwd === "" ? target : join(cwd, target));
-  const found = canonicalPath === undefined ? undefined : member(registry, canonicalPath);
+  const found =
+    namedMember(registry, target) ??
+    (canonicalPath === null ? undefined : member(registry, canonicalPath));
   return found === undefined ? Result.fail(`unknown workspace: ${target}`) : Result.succeed(found);
 }
 

@@ -37,7 +37,10 @@ function setup({ output = "", holdCancel = false } = {}) {
       Layer.merge(
         jobs,
         Layer.succeed(WorkspacePaths, {
-          canonical: (path) => (path === "/w/alias" ? alpha : path),
+          canonical: (path, cwd) =>
+            Effect.succeed(
+              path === "/w/alias" || (path === "alias" && cwd === "/w") ? alpha : path,
+            ),
         }),
       ),
     ),

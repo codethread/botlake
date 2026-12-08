@@ -33,7 +33,10 @@ export interface ListenerStats {
 /** The caller owns the bound socket. Stale-path removal belongs to the lease owner. */
 export interface BoundListener {
   inspect(): ListenerStats;
-  /** Stops accepting, interrupts handlers and closes their sockets, without joining custody work. */
+  /**
+   * Running close stops accepting and unlinks the bound path before yielding. Then it interrupts
+   * handlers and closes their sockets without joining custody work.
+   */
   readonly close: Effect.Effect<void>;
 }
 

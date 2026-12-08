@@ -11,9 +11,9 @@ import {
 import { Lease } from "../ports/lease.ts";
 import { SupervisorEnv } from "../ports/supervisor-env.ts";
 import { SupervisorIds } from "../ports/supervisor-runtime.ts";
-import { IoError, io } from "./io.ts";
+import { IoError } from "./io.ts";
 import { lakeReplies } from "./lake-replies.ts";
-import { createRun } from "./lake-run.ts";
+import { makeLakeRuns } from "./lake-run.ts";
 import { probeLease } from "./lease.ts";
 
 /** Exit grace is separate from the machine's deadline for receiving the stop reply. */
@@ -28,9 +28,10 @@ export function standaloneLakeHostLayer(
     const lease = yield* Lease;
     const env = yield* SupervisorEnv;
     const nextId = yield* SupervisorIds;
+    const createRun = yield* makeLakeRuns(home);
     // The member-scoped observer and exit finalizers outlive the start request.
     const start = Effect.fnUntraced(function* (workspace: string, launchEnv: Env) {
-      const run = yield* io(() => createRun(home, workspace, nextId));
+      const run = yield* createRun(workspace, nextId());
       const { child, process } = yield* run.spawn(lease, launchEnv, env.snapshot);
       const { generation, socket } = run;
       const { wait, forceAndReap, kill } = process;
@@ -42,7 +43,7 @@ export function standaloneLakeHostLayer(
         return yield* lakeReplies(fd);
       }).pipe(
         Effect.onError(() =>
-          forceAndReap.pipe(Effect.andThen(Effect.sync(() => run.finish(true)))),
+          forceAndReap.pipe(Effect.andThen(run.finish(true).pipe(Effect.orDie))),
         ),
       );
 
@@ -73,7 +74,7 @@ export function standaloneLakeHostLayer(
           phase === "failed" ||
           phase === "reply-error";
         const ownership = yield* probeLease(lease, run.lock);
-        const artifacts = yield* Effect.result(io(() => run.finish(unexpected)));
+        const artifacts = yield* Effect.result(run.finish(unexpected));
         const exit: MemberExit = {
           code: child.exitCode,
           signal: child.signalCode === null ? null : String(child.signalCode),

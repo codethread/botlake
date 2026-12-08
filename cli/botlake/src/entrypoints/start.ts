@@ -1,18 +1,22 @@
 /* oxlint-disable import/max-dependencies -- the composition root wires every adapter. */
-import { fstatSync, mkdirSync, rmSync, statSync, writeSync } from "node:fs";
-import { join } from "node:path";
+import { fstat, rmSync, writeSync } from "node:fs";
+import { stat } from "node:fs/promises";
+import { promisify } from "node:util";
 
 import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 
 import { nativeCustodyLayer } from "../adapters/custody.ts";
+import { filesystemLayer, platformFilesLayer } from "../adapters/filesystem.ts";
 import { installJobsLayer } from "../adapters/install-jobs.ts";
-import { io } from "../adapters/io.ts";
+import { IoError, io } from "../adapters/io.ts";
 import { nativeJobsLayer } from "../adapters/jobs.ts";
 import { nativeLeaseLayer } from "../adapters/lease.ts";
 import { unixListenerLayer } from "../adapters/listener.ts";
@@ -26,7 +30,6 @@ import {
   supervisorIdsLayer,
   supervisorMemoryLayer,
 } from "../adapters/supervisor-runtime.ts";
-import { canonicalPathsLayer } from "../adapters/workspace-paths.ts";
 import { Supervisor, supervisorLayer } from "../application/supervisor.ts";
 import { workspaceCustodiesLayer } from "../application/workspace-custodies.ts";
 import { Lease } from "../ports/lease.ts";
@@ -64,7 +67,7 @@ export async function start(): Promise<number> {
       supervisorIdsLayer,
       supervisorMemoryLayer,
       inspectNativeLayer,
-      canonicalPathsLayer,
+      filesystemLayer,
       logging.inspectionLayer,
     );
     const application = supervisorLayer.pipe(
@@ -166,37 +169,39 @@ export function runSupervisor(
         Effect.onError(() => exitImmediately),
       );
     });
-  // An in-flight socket close may finish while fatal reporting is underway. Do not proceed to
-  // unlink or explicitly release the lease after the fatal policy has taken ownership.
-  const unlessAbandoning = (cleanup: () => void) =>
-    Effect.suspend(() => {
-      if (phase === "abandoning") return Effect.never;
-      cleanup();
-      return Effect.void;
-    });
+  // Do not start socket close or explicitly release the lease after the fatal policy takes over.
+  const unlessAbandoning = <A, E>(action: Effect.Effect<A, E>) =>
+    Effect.suspend(() => (phase === "abandoning" ? Effect.never : action));
   // The application captures this context for every request and member fiber.
   // As with the serve loop, do not install a parent span during scope wiring.
   const prepare = Effect.fnUntraced(function* (signalScope: Scope.Scope, resources: Scope.Scope) {
     const lease = yield* Lease;
     const listen = yield* Listener;
-    yield* io(() => mkdirSync(home, { recursive: true, mode: 0o700 }));
+    const files = yield* FileSystem.FileSystem;
+    const { join } = yield* Path.Path;
+    yield* files.makeDirectory(home, { recursive: true, mode: 0o700 });
     const lockPath = join(home, "botlake.lock");
     const lock = yield* lease.tryAcquire(lockPath);
     if (lock === null)
       return yield* Effect.fail(new SupervisorAlreadyRunning("Botlake is already running"));
     // LIFO: disarm the watchdog just before the lease's own release, after socket cleanup.
     yield* Effect.addFinalizer(() =>
-      unlessAbandoning(() => {
-        watchingLock = false;
-      }),
+      unlessAbandoning(
+        Effect.sync(() => {
+          watchingLock = false;
+        }),
+      ),
     );
-    const checkLock = yield* io(() => instanceLockCheck(lockPath, lock));
+    const { check: checkLock } = yield* instanceLockCheck(lockPath, lock);
     const socket = join(home, "botlake.sock");
-    // Only the lock holder may remove a socket left by a supervisor that died.
-    yield* io(() => {
-      checkLock();
-      rmSync(socket, { force: true });
-    });
+    // Remove a stale socket in the same turn as the successful lock check, before serving.
+    yield* checkLock.pipe(
+      Effect.andThen(
+        io(() => {
+          rmSync(socket, { force: true });
+        }),
+      ),
+    );
     let listener: BoundListener;
     const context = yield* Layer.buildWithScope(
       application.pipe(Layer.provide(Layer.succeed(ListenerInspection, () => listener.inspect()))),
@@ -213,17 +218,11 @@ export function runSupervisor(
         },
       ),
       (bound) =>
-        Effect.suspend(() => {
-          if (phase === "abandoning") return Effect.never;
-          checkLock();
-          return bound.close;
-        }).pipe(
-          Effect.andThen(
-            unlessAbandoning(() => {
-              checkLock();
-              rmSync(socket, { force: true });
-            }),
-          ),
+        checkLock.pipe(
+          unlessAbandoning,
+          Effect.andThen(unlessAbandoning(bound.close)),
+          // Detect lock loss during teardown even if a watchdog tick has not observed it yet.
+          Effect.andThen(unlessAbandoning(checkLock)),
           // A lost lock makes it unsafe to close/unlink even before ready. Do not return
           // with a bound listener holding the process open.
           Effect.catchCause((cause) => fail(cause, supervisor)),
@@ -252,11 +251,9 @@ export function runSupervisor(
       const finished = Deferred.makeUnsafe<void, unknown>();
       const lockLost = Effect.forever(
         Effect.sleep("250 millis").pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              if (watchingLock) checkLock();
-            }),
-          ),
+          Effect.andThen(Effect.suspend(() => (watchingLock ? checkLock : Effect.void))),
+          // Release may have disarmed the watchdog while its I/O was in flight.
+          Effect.catch((error) => (watchingLock ? Effect.die(error) : Effect.void)),
         ),
       );
       const fatal = Effect.raceAllFirst([
@@ -265,6 +262,7 @@ export function runSupervisor(
         lockLost,
       ]).pipe(Effect.flatMap((cause) => Effect.failCause(cause)));
       const orderly = Effect.gen(function* () {
+        yield* checkLock;
         const ready = yield* Effect.sync(() => {
           // A listener can report failure before listen() returns. Check and publish in the same
           // synchronous turn, rather than relying on the watcher to have forwarded the cause.
@@ -274,7 +272,6 @@ export function runSupervisor(
             Deferred.isDoneUnsafe(finished)
           )
             return false;
-          checkLock();
           writeSync(1, '{"ready":true}\n');
           phase = "serving";
           return true;
@@ -339,23 +336,41 @@ export function runSupervisor(
       const context = yield* Layer.buildWithScope(tracing, traceScope);
       return yield* serve(traceScope).pipe(Effect.provideContext(context));
     }).pipe(Effect.onError((cause) => Scope.close(traceScope, Exit.failCause(cause))));
-  }).pipe(Effect.scoped, Effect.provide(logging.layer));
+  }).pipe(Effect.scoped, Effect.provide(Layer.merge(logging.layer, platformFilesLayer)));
 }
 
-/** A flock belongs to the open inode, not its name. An unlinked/replaced path no longer fences a
- * second supervisor. Also detect a closed or reused descriptor. */
-function instanceLockCheck(path: string, fd: number): () => void {
-  const held = fstatSync(fd, { bigint: true });
-  const owns = (file: typeof held) => file.dev === held.dev && file.ino === held.ino;
-  return () => {
-    try {
-      if (owns(fstatSync(fd, { bigint: true })) && owns(statSync(path, { bigint: true }))) return;
-    } catch (cause) {
-      throw new Error(`lost the instance lock: ${path}`, { cause });
-    }
-    throw new Error(`lost the instance lock: ${path}`);
-  };
-}
+const readFdStat = promisify(fstat);
+
+/** A flock belongs to the open inode, not its name. Detect replacement or descriptor reuse. */
+const instanceLockCheck = Effect.fn("start.instanceLockCheck")(function* (
+  path: string,
+  fd: number,
+) {
+  const lost = (cause?: unknown) =>
+    new IoError(new Error(`lost the instance lock: ${path}`, { cause }));
+  const descriptor = Effect.tryPromise({
+    try: () => readFdStat(fd, { bigint: true }),
+    catch: lost,
+  });
+  const held = yield* descriptor;
+  const owns = (file: { readonly dev: bigint; readonly ino: bigint }) =>
+    file.dev === held.dev && file.ino === held.ino;
+  const check = Effect.gen(function* () {
+    if (
+      !(
+        owns(yield* descriptor) &&
+        owns(
+          yield* Effect.tryPromise({
+            try: () => stat(path, { bigint: true }),
+            catch: lost,
+          }),
+        )
+      )
+    )
+      return yield* Effect.fail(lost());
+  });
+  return { check };
+});
 
 const terminationSignals = Effect.fnUntraced(function* (
   supervisor: Supervisor["Service"],

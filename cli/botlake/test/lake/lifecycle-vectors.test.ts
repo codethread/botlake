@@ -60,8 +60,6 @@ function control(line: Uint8Array): unknown {
   return JSON.parse(text(line));
 }
 
-const identity = (path: string) => path;
-
 const parityCore = "0.0.0-parity";
 
 function startEvents(
@@ -137,7 +135,7 @@ describe("lifecycle vectors", () => {
       expect(answered.generation).toBe(reason === "stop" ? first : "@parity:id-16");
       expectProtocol([ok(memberResult(answered))], frames(recorded["action"]));
 
-      const after = resolve(state.registry, name, "", identity);
+      const after = resolve(state.registry, name, name);
       expectProtocol(
         [Result.isSuccess(after) ? ok(lakeStatus(after.success)) : text(errorFrame(after.failure))],
         frames(recorded["after"]),
@@ -205,7 +203,7 @@ describe("lifecycle vectors", () => {
         : [],
       frames(recorded),
     );
-    const resolved = resolve(state.registry, "incompatible", "", identity);
+    const resolved = resolve(state.registry, "incompatible");
     expectProtocol(
       [text(errorFrame(Result.isFailure(resolved) ? resolved.failure : ""))],
       frames(recorded["resolved"]),
@@ -257,7 +255,7 @@ describe("lifecycle vectors", () => {
     ).toBe(
       'error [botlake]: lake drain failed: {"type":"error","code":"runtime","message":"cleanup-boom","details":null}\n',
     );
-    const after = resolve(state.registry, "cleanup", "", identity);
+    const after = resolve(state.registry, "cleanup");
     expectProtocol(
       [text(errorFrame(Result.isFailure(after) ? after.failure : ""))],
       frames(recorded["resolved"]),
@@ -302,7 +300,7 @@ describe("wire projections", () => {
     expectProtocol(ok(lakeList(state.registry)), wireReply("lake-list"));
   });
   test("lake-resolve, lake-start and lake-stop", () => {
-    const resolved = resolve(state.registry, path, "", identity);
+    const resolved = resolve(state.registry, path, path);
     if (Result.isFailure(resolved)) throw new Error(resolved.failure);
     for (const name of ["lake-resolve", "lake-start", "lake-stop"] as const)
       expectProtocol(ok(memberResult(resolved.success)), wireReply(name));
