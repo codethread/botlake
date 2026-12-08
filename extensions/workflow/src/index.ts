@@ -89,14 +89,9 @@ export function workflows(configuration: WorkflowOptions = {}): Extension {
           about: workflowAbout,
           primer: [
             "Start an authored definition to create a context Work group and its ready visits.",
-            "Task gates are ordinary prerequisites and block readiness while open.",
-            "Gate visits advance once when a mapped status arrives; re-entry reuses an open gate, retries it when exhausted, and creates a new gate only after closure.",
-            "Gate status explains evaluation but never affects readiness directly.",
-            "Use work claim for assignment.",
-            "Generic work close records closure only; workflow complete explicitly submits an outcome and checkpoints a frozen frontier, then publishes the next Work atomically.",
-            "Pending publication resumes on activation, show or a completion retry.",
-            "Inspect a task before completion for instructions and outcome schemas.",
-            "Use work abandon ID --reason TEXT (or workflow abandon) for terminal withdrawal without submitting an authored outcome.",
+            "Claim tasks with work claim, and inspect each task before completion for instructions and outcome schemas.",
+            "Submit an outcome with workflow complete; generic work close records closure only.",
+            "Use work abandon ID --reason TEXT (or workflow abandon) to withdraw without submitting an outcome.",
           ].join(" "),
           cli: {
             description: "Discover, start, inspect and explicitly advance authored workflows",
@@ -122,7 +117,7 @@ export function workflows(configuration: WorkflowOptions = {}): Extension {
               },
               start: {
                 description:
-                  "Create a context Work group from a configured workflow; returns first 20 tasks/history entries. Continue with workflow show RUN_ID",
+                  "Create a context Work group from a configured workflow; returns the first page of the run view",
                 examples: [
                   'bl workflow start NAME --input \'{"customer":"Acme"}\'',
                   "bl workflow show RUN_ID --offset 20",
@@ -149,7 +144,7 @@ export function workflows(configuration: WorkflowOptions = {}): Extension {
               },
               show: {
                 description:
-                  "Show run summaries and paged pending actions/decisions, or a worker task's full instructions and schemas (paging flags apply to runs only)",
+                  "Show a run's pending actions and decisions, or a worker task's full instructions and schemas",
                 examples: [
                   "bl workflow show RUN_ID",
                   "bl workflow show TASK_ID",
@@ -173,19 +168,19 @@ export function workflows(configuration: WorkflowOptions = {}): Extension {
                   offset: {
                     type: "number",
                     description:
-                      "Zero-based nonnegative integer (default 0); continue at taskPage.nextOffset, null when exhausted",
+                      "Start index (default 0); continue at taskPage.nextOffset until null",
                   },
                   "history-offset": {
                     key: "historyOffset",
                     type: "number",
                     description:
-                      "Zero-based nonnegative integer (default 0); continue at historyPage.nextOffset, null when exhausted",
+                      "Start index (default 0); continue at historyPage.nextOffset until null",
                   },
                 },
               },
               complete: {
                 description:
-                  "Submit an authored outcome, checkpoint its frontier and reconcile atomic Work publication; returns updated run view (first 20 tasks/history). Continue with workflow show RUN_ID",
+                  "Submit an authored outcome and publish the next Work atomically; returns the updated run view",
                 examples: [
                   "bl workflow complete TASK_ID CHOICE --data '{}'",
                   "bl workflow show RUN_ID --history-offset 20",
@@ -213,7 +208,7 @@ export function workflows(configuration: WorkflowOptions = {}): Extension {
               },
               abandon: {
                 description:
-                  "Alias for work abandon that terminalizes the run, clears pending publication and closes only outstanding authored Work",
+                  "Alias for work abandon: ends the run, clears pending publication and closes outstanding Work",
                 examples: ['bl workflow abandon RUN_ID --reason "No longer appropriate"'],
                 positionals: [
                   {

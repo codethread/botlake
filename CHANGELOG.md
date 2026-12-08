@@ -12,6 +12,8 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 The preset's `work` now includes the `delay` gate probe, previously configured only in the Botlake lake. Custom `configureWork({ probes })` calls keep their own probe list and can include the exported `delayProbe` explicitly.
 
+Every extension's `bl prime OP` is now a short runbook for agents doing the work. Planning detail, relationship semantics and maintenance guidance moved to `bl about OP`, and several command descriptions are shorter. Commands, flags and behaviour are unchanged. If you append guidance with `priming()`, run `bl prime OP` to check that your additions still read well after the shorter author primer.
+
 ## 0.7.5 — Extension versions in lake info
 
 `botlake lake info` reports a `version` for each selected extension, read from its `package.json` (`null` when none is found). Lakes on 0.7.4 and earlier omit the field. The [mail plugin](plugins/mail/README.md) reads it to check, once per session, that the lake's Mail extension is new enough, and stays off with one explanatory line instead of retrying when it is not.

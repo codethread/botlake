@@ -137,10 +137,15 @@ export class Events {
       input: inputSchema,
       output: jsonSchema,
       jsonSchema: { input: inputSchema, output: jsonSchema },
-      about:
-        "Core and selected extensions declare event contracts. Transactional hooks run in-process; after-commit notifications invalidate reads without durable replay.",
-      primer:
-        "List event names and phases; show NAME expands one payload schema. Stream committed notifications with events stream, optionally --event NAME repeated. Wait for ready before reading an initial snapshot. Notifications invalidate cached reads; refetch on reconnect. Live only: no replay or durable cursor. A slow consumer is disconnected. Transactional hooks are in-process only.",
+      about: [
+        "Core and selected extensions declare event contracts. Transactional hooks run in-process only.",
+        "After-commit notifications invalidate reads without durable replay or a durable cursor.",
+        "Streams are live only, and a slow consumer is disconnected.",
+      ].join(" "),
+      primer: [
+        "Stream committed notifications with events stream, optionally repeating --event NAME.",
+        "Wait for ready before reading an initial snapshot. Notifications invalidate cached reads; refetch on reconnect.",
+      ].join(" "),
       cli: {
         description: "Registered event contracts and live committed notifications",
         commands: {

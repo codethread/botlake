@@ -225,10 +225,15 @@ export function identity(): Extension {
       ctx.register(
         defineOp({
           name: "identity",
-          about:
-            "Identity names are deterministic labels for provider-scoped native sessions. Records retain attribution and last-reported metadata; they do not grant process custody, prove liveness or complete tasks.",
+          about: [
+            "Identity names are deterministic labels for provider-scoped native sessions.",
+            "Records retain attribution and last-reported metadata.",
+            "They do not grant process custody, prove liveness or complete tasks.",
+            "Omitted startup seat, model and effort use the caller's BL_AGENT_SEAT, BL_MODEL and BL_EFFORT.",
+            "Explicit values win.",
+          ].join(" "),
           primer:
-            "Use startup to register or recover a native session, show to inspect one identity (defaults to the invocation caller), and list to find registered identities. Omitted startup seat/model/effort use BL_AGENT_SEAT, BL_MODEL and BL_EFFORT from the caller environment; explicit values win.",
+            "Use startup to register or recover a native session, show to inspect an identity, and list to find others.",
           input: commandSchema,
           output: jsonSchema,
           jsonSchema: { input: commandSchema, output: jsonSchema },
@@ -242,7 +247,7 @@ export function identity(): Extension {
             commands: {
               startup: {
                 description:
-                  "Register or recover a deterministic native identity; returns identity, nodeId, result and instruction",
+                  "Register or recover a native identity; returns identity, nodeId, result and instruction",
                 examples: [
                   "bl identity startup --provider pi --native-session-id SESSION_ID",
                   "bl identity startup --provider claude --native-session-id SESSION_ID --agent-seat reviewer",

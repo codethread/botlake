@@ -89,10 +89,18 @@ export function workAgents(raw: WorkAgentsOptions): Extension {
           input: commandSchema,
           jsonSchema: { input: commandSchema, output: acknowledgementSchema },
           output: acknowledgementSchema,
-          about:
+          about: [
             "Optional Work integration that binds AFK assignment tokens to verified agent-run liveness.",
-          primer:
-            "AFK claims and assigned creation bind automatically when Agents resolves an exact managed invocation or one matching native session. Missing evidence leaves work assigned and unbound; same-owner reclaim retries enrollment. Use explicit bind or heartbeat only with the current assignment token and matching registered native identity. Settled managed custody or a native session-end observation releases only that token. Silence triggers rechecking, never release; HITL assignments never bind.",
+            "Claims and assigned creation bind when Agents resolves an exact managed invocation or a matching native session.",
+            "Missing evidence leaves work assigned and unbound; same-owner reclaim retries enrollment.",
+            "Settled managed custody or a native session-end observation releases only that token.",
+            "Silence triggers rechecking, never release; HITL assignments never bind.",
+          ].join(" "),
+          primer: [
+            "AFK claims bind to your run when Agents can verify it; otherwise the task stays assigned but unbound.",
+            "Reclaiming as the same owner retries enrollment.",
+            "Use explicit bind or heartbeat only with the current assignment token and matching registered identity.",
+          ].join(" "),
           cli: {
             description: "Bind or refresh verified Work-to-agent liveness",
             examples: [
@@ -102,7 +110,7 @@ export function workAgents(raw: WorkAgentsOptions): Extension {
             commands: {
               bind: {
                 description:
-                  "Bind the current AFK assignment to an unsettled managed or non-ended native run; returns task, run, assignment, identity and heartbeatAt (Unix ms)",
+                  "Bind the current AFK assignment to an unsettled managed run or a native session not seen to end",
                 examples: ["bl work-agent bind TASK RUN --assignment TOKEN"],
                 positionals: [
                   {
@@ -127,8 +135,7 @@ export function workAgents(raw: WorkAgentsOptions): Extension {
                 },
               },
               heartbeat: {
-                description:
-                  "Refresh the binding heartbeat, not run liveness; returns task, run, assignment, identity and heartbeatAt (Unix ms)",
+                description: "Refresh the binding heartbeat, not run liveness; returns the binding",
                 examples: [
                   "bl work-agent heartbeat TASK RUN --assignment TOKEN --by-identity IDENTITY",
                 ],

@@ -51,10 +51,17 @@ export function registerAwait(ctx: Context): void {
       output: outputSchema,
       jsonSchema: { input: inputSchema, output: outputSchema },
       deadline: "unbounded",
-      about:
-        "Observe a named query until its count enters a band; observation does not execute or complete the work being watched.",
-      primer:
-        "Wait for a named query's result count to enter the inclusive min/max band. Checks immediately, then every second. Timeout is data (reason=timeout, exit 0); inspect reason before continuing. count is capped at countLimit, not a total. --timeout-secs 0 checks once. --timeout before await imposes a separate hard request deadline; interrupting or timing out a wait does not cancel agents or complete tasks. Active-set disappearance can mean closure, replacement or deletion, not success.",
+      about: [
+        "Observe a named query until its count enters a band; observing does not execute or complete the watched work.",
+        "Checks run immediately, then every second. count is capped at countLimit, not a total.",
+        "--timeout before await imposes a separate hard request deadline.",
+        "Active-set disappearance can mean closure, replacement or deletion, not success.",
+      ].join(" "),
+      primer: [
+        "Wait for a named query's result count to enter the inclusive min/max band; --timeout-secs 0 checks once.",
+        "Timeout is data (reason=timeout, exit 0), so inspect reason before continuing.",
+        "Interrupting or timing out a wait does not cancel agents or complete tasks.",
+      ].join(" "),
       cli: {
         description: "Wait for a count band; returns reason=satisfied|timeout (both exit 0)",
         examples: [

@@ -491,9 +491,16 @@ export function cron(options: { jobs: Job[]; actions: Record<string, Action> }):
       ctx.register(
         defineOp({
           name: "cron",
-          about: "Durable calendar and interval schedules with retained occurrence outcomes.",
-          primer:
-            "Select a local module exporting cron({jobs, actions}); define inert jobs with defineJob. Status reports persisted schedules, and history reports occurrence outcomes and accumulated attempt counts. Unchanged definitions retain cadence. Recovery is at least once: deduplicate external effects using the occurrence id.",
+          about: [
+            "Durable calendar and interval schedules with retained occurrence outcomes.",
+            "Select a local module exporting cron({jobs, actions}) and define inert jobs with defineJob.",
+            "Unchanged definitions retain cadence, and retries accumulate attempts on the same occurrence.",
+            "A disabled job retains its last nextAt, which is not a scheduled firing.",
+          ].join(" "),
+          primer: [
+            "Check schedules with bl cron status and outcomes with bl cron history --job JOB_ID.",
+            "Recovery is at least once, so deduplicate external effects using the occurrence id.",
+          ].join(" "),
           input: commandSchema,
           jsonSchema: { input: commandSchema, output: jsonSchema },
           output: jsonSchema,
@@ -503,7 +510,7 @@ export function cron(options: { jobs: Job[]; actions: Record<string, Action> }):
             commands: {
               status: {
                 description:
-                  "Page persisted schedules by ID; returns items, total and nextOffset (null when exhausted). Times are Unix ms; disabled nextAt is retained. --details expands definitions",
+                  "Page persisted schedules by ID (times in Unix ms); returns items, total and nextOffset",
                 examples: ["bl cron status --limit 20", "bl cron status --details"],
                 flags: {
                   details: {
@@ -524,7 +531,7 @@ export function cron(options: { jobs: Job[]; actions: Record<string, Action> }):
               },
               history: {
                 description:
-                  "Page occurrences by scheduledAt/ID; returns items, total and nextOffset (null when exhausted). Timestamps are Unix ms; result/error require --details",
+                  "Page occurrences by scheduledAt/ID (times in Unix ms); returns items, total and nextOffset",
                 examples: ["bl cron history --limit 20", "bl cron history --job tick --details"],
                 flags: {
                   job: { type: "string", description: "Filter to one job before paging" },

@@ -249,10 +249,17 @@ export function configureFlags(settings: readonly FlagSetting[]): Extension {
       ctx.register(
         defineOp({
           name: "flag",
-          about:
-            "Flags are workspace-local described booleans. Selected extensions configure defaults; persistent database overrides take precedence. The consuming extension defines each flag's meaning and when changes take effect.",
-          primer:
-            "Use bl flag list or get to inspect current/default values and overrides. Set a value, persistently unset it, or reset an override to its configured default (database-only flags disappear). New or unset flags need --description; reset --all removes every override and unset.",
+          about: [
+            "Flags are workspace-local described booleans.",
+            "Selected extensions configure defaults; persistent database overrides take precedence.",
+            "The consuming extension defines each flag's meaning and when changes take effect.",
+            "Resetting a database-only flag removes it.",
+          ].join(" "),
+          primer: [
+            "Inspect values and overrides with bl flag list or get.",
+            "Set a value, persistently unset it, or reset an override to its configured default.",
+            "New or unset flags need --description.",
+          ].join(" "),
           input: commandSchema,
           output: outputSchema,
           jsonSchema: { input: commandSchema, output: outputSchema },
@@ -270,7 +277,7 @@ export function configureFlags(settings: readonly FlagSetting[]): Extension {
             commands: {
               list: {
                 description:
-                  "List the complete unpaged name-keyed map of current/default records and override status, including unsets",
+                  "Map every flag name to its current and default values and override status, including unsets",
                 examples: ["bl flag list"],
               },
               get: {

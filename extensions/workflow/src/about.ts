@@ -62,4 +62,13 @@ Instructions describe these actions; importing a workflow does not perform them 
 
 Exercise both decision branches, review loops, blocked paths and the terminal outcome in a disposable lake.
 Bump the definition version when changing a persisted definition, and finish in-flight runs before replacing it.
+
+## Execution semantics
+
+Task gates are ordinary prerequisites and block readiness while open.
+Gate visits advance once when a mapped status arrives.
+Re-entry reuses an open gate, retries it when exhausted, and creates a new gate only after closure.
+Gate status explains evaluation but never affects readiness directly.
+workflow complete checkpoints a frozen frontier, then publishes the next Work atomically.
+Pending publication resumes on activation, show or a completion retry.
 `;

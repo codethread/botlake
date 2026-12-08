@@ -52,8 +52,10 @@ export class Bins {
       jsonSchema: { input: inputSchema, output: jsonSchema },
       about:
         "Extensions declare executables and optional build recipes; listing or planning never builds or runs them.",
-      primer:
-        "List names, inspect bins plan NAME for paths, environment and build recipe, then use botlake bin build/run NAME. Builds are explicit; runs preserve caller I/O and exit status.",
+      primer: [
+        "Inspect bins plan NAME for paths, environment and build recipe, then use botlake bin build/run NAME.",
+        "Builds are explicit; runs preserve caller I/O and exit status.",
+      ].join(" "),
       output: jsonSchema,
       cli: {
         description: "Inspect extension-declared executables and build recipes",

@@ -229,7 +229,7 @@ export default {name:"commands",activate(ctx){
     ).toEqual([root.id, child.id].toSorted());
     const shippedHelp = await runTerminal(host, ["--workspace", "cli", "prime", "node"]);
     expect(shippedHelp.code).toBe(0);
-    expect(shippedHelp.output).toContain("Create, inspect, select and mutate graph nodes");
+    expect(shippedHelp.output).toContain("Select with named queries");
   } finally {
     await host.close();
   }

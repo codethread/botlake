@@ -69,17 +69,21 @@ export function registerAgent(ctx: Context, service: Agents): void {
     defineOp({
       name: "agent",
       about: [
-        "Managed runs own process custody. Settlement is independent of task completion.",
-        "Native sessions and activity are observations, not custody or proof of liveness. Follow retains a summary; execution state and commands remain at the owner.",
+        "Managed runs own process custody; settlement is independent of task completion.",
+        "Native sessions and activity are observations, not custody or proof of liveness.",
         "Retries and resumes retain accepted provider settings.",
+        "Global --workspace selects the owner and its seats, while start's --cwd sets only the execution directory.",
+        "Managed children inherit the owner's BL_WORKSPACE after cd. Use bl --workspace DEST agent start to record at DEST.",
+        "Targets must be owned by the run's lake; imported references are read-only.",
+        "agent follow RUN_ID --from-workspace OWNER retains a summary.",
+        "Wait, inspect activity and control the run at OWNER using its original ID.",
       ].join(" "),
       primer: [
-        "Choose a seat with bl agent catalog [SEAT], then use bl agent start --seat SEAT --cwd DIR --prompt TEXT and keep the returned id.",
-        `With Batteries, use bl await --query agent-run-settled --params '{"runId":"RUN_ID"}' --min-count 1. Check reason=satisfied before bl agent show RUN_ID.`,
-        "A wait timeout does not stop the run. Settlement does not close a served task. Use activity peek for recent observations; the native transcript is the full record.",
-        "Global --workspace selects the owner and its seats. Start's --cwd sets only the execution directory. Managed children inherit the owner's BL_WORKSPACE after cd.",
-        "Use bl --workspace DEST agent start to record at DEST. Targets must be owned by the run's lake; imported references are read-only.",
-        "agent follow RUN_ID --from-workspace OWNER retains a summary. Wait, inspect activity and control the run at OWNER using its original ID. See bl help agent start.",
+        "Choose a seat with bl agent catalog, then bl agent start --seat SEAT --cwd DIR --prompt TEXT and keep the id.",
+        `With Batteries, wait with bl await --query agent-run-settled --params '{"runId":"RUN_ID"}' --min-count 1.`,
+        "Check reason=satisfied, then read the outcome with bl agent show RUN_ID --show-result.",
+        "A wait timeout does not stop the run, and settlement does not close a served task.",
+        "Use activity peek for recent observations; the native transcript is the full record.",
       ].join(" "),
       input,
       output: jsonSchema,
@@ -137,7 +141,7 @@ export function registerAgent(ctx: Context, service: Agents): void {
           },
           show: {
             description:
-              "Show lifecycle, session and result/error availability; followed runs retain source provenance. Text and launch configuration are opt-in",
+              "Show lifecycle, session and result/error availability; followed runs retain source provenance",
             examples: ["bl agent show RUN_ID", "bl agent show RUN_ID --show-result"],
             positionals: [{ name: "id", type: "string", required: true }],
             flags: {
@@ -213,7 +217,7 @@ export function registerAgent(ctx: Context, service: Agents): void {
               },
               search: {
                 description:
-                  "Search retained message/tool excerpts as a phrase; returns stream, events and nextCursor (null when exhausted)",
+                  "Search retained message/tool excerpts as a phrase; returns stream, events and nextCursor",
                 examples: [
                   "bl agent activity search 'VPN access'",
                   "bl agent activity search access --target RUN_ID",
@@ -235,7 +239,7 @@ export function registerAgent(ctx: Context, service: Agents): void {
               },
               peek: {
                 description:
-                  "Preview recent events (160-character excerpts), outstanding tools and observed usage. Use activity list HANDLE to page all retained events; not liveness proof",
+                  "Preview recent event excerpts, outstanding tools and usage; activity list pages all retained events",
                 examples: ["bl agent activity peek RUN_ID", "bl agent activity peek IDENTITY"],
                 positionals: [
                   {
@@ -275,7 +279,7 @@ export function registerAgent(ctx: Context, service: Agents): void {
           },
           retry: {
             description:
-              "Retry a settled managed failure with no served target or request binding; returns { id, state, substatus, settled }",
+              "Retry a settled managed failure without a served target or request binding; returns run status",
             examples: ["bl agent retry RUN_ID"],
             positionals: [{ name: "id", type: "string", required: true }],
           },
@@ -302,11 +306,13 @@ export function registerAgent(ctx: Context, service: Agents): void {
             },
           },
           native: {
-            description:
-              "Record native session activity; run-id and invocation must be paired. Returns identity, nodeId, instruction, runId, external and systemPrompt",
+            description: [
+              "Record native session activity; pass run-id and invocation together.",
+              "Returns identity, nodeId, instruction, runId, external and systemPrompt",
+            ].join(" "),
             examples: [
               'bl agent native --provider pi --native-session-id SESSION_ID --cwd "$PWD" --event agent-end',
-              'bl agent native --provider codex --native-session-id SESSION_ID --cwd "$PWD" --run-id RUN_ID --invocation INVOCATION',
+              'bl agent native --provider codex --native-session-id ID --cwd "$PWD" --run-id RUN --invocation INVOCATION',
             ],
             flags: {
               provider: {
@@ -339,7 +345,7 @@ export function registerAgent(ctx: Context, service: Agents): void {
               audience: {
                 type: "string",
                 description:
-                  "Recipient: human, agent or unknown; omission uses BL_AUDIENCE (human/agent) or unknown; managed runs use agent",
+                  "Recipient: human, agent or unknown (default BL_AUDIENCE, else unknown; managed runs use agent)",
               },
               event: {
                 type: "string",
@@ -387,10 +393,10 @@ export function registerAgent(ctx: Context, service: Agents): void {
           },
           start: {
             description:
-              "Start a managed run owned by the selected lake, independently of cwd; returns { id, state, substatus, settled }",
+              "Start a managed run owned by the selected lake, independently of cwd; returns run status",
             examples: [
               `bl agent start --seat reviewer --cwd "$PWD" --prompt 'Review the change'`,
-              "bl --workspace OWNER agent start --seat reviewer --cwd /path/to/OTHER_REPO --target OWNER_TASK --prompt 'Review the other repo; report here'",
+              "bl --workspace OWNER agent start --seat reviewer --cwd /path/to/REPO --target TASK --prompt 'Review REPO'",
               "bl --workspace DEST agent start --seat reviewer --cwd /path/to/DEST --prompt 'Work and record in DEST'",
             ],
             flags: {
@@ -399,7 +405,7 @@ export function registerAgent(ctx: Context, service: Agents): void {
                 type: "string",
                 required: true,
                 description:
-                  'Execution directory only; the selected lake keeps custody, activity and BL_WORKSPACE. Pass an absolute path such as "$PWD"',
+                  'Absolute execution directory, such as "$PWD"; the selected lake keeps custody and BL_WORKSPACE',
               },
               prompt: { type: "string", required: true, description: "Instructions for this run" },
               model: {
@@ -430,7 +436,7 @@ export function registerAgent(ctx: Context, service: Agents): void {
               policy: {
                 type: "string",
                 description:
-                  "For a target: stop-on-complete (default; report only) or close-on-complete (agent closes it when satisfied)",
+                  "For a target: stop-on-complete (default; report only) or close-on-complete (close once outcome is met)",
               },
               context: {
                 type: "json",

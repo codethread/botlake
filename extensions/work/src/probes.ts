@@ -190,9 +190,17 @@ function gateOperation(probes: Map<string, ProbeDefinition>, service: GateServic
     input: gateInput,
     output: jsonSchema,
     jsonSchema: { input: gateInput, output: jsonSchema },
-    about: "Create and evaluate Work gates backed by trusted named probes.",
-    primer:
-      "Use a gate when work is blocked on a machine-checkable condition: `bl gate create TITLE --probe KEY --dependent TASK`. The dependent waits while the gate is open. Pending is due now, waiting has a retry scheduled, and exhausted needs retry, clear or dismissal. Cleared and dismissed are terminal closed outcomes; both satisfy readiness. Status explains evaluation and never affects readiness directly. Probe code is trusted configuration; inspect available probes with `bl gate probes`.",
+    about: [
+      "Gates are Work items evaluated by trusted named probes; probe code is configuration, not user input.",
+      "Pending is due now, waiting has a retry scheduled, and exhausted needs retry, clear or dismissal.",
+      "Cleared and dismissed are terminal closed outcomes, and both satisfy readiness.",
+      "Status explains evaluation and never affects readiness directly.",
+    ].join(" "),
+    primer: [
+      "When work is blocked on a machine-checkable condition, run bl gate create TITLE --probe KEY --dependent TASK.",
+      "Find probe keys with bl gate probes. The dependent waits while the gate is open.",
+      "An exhausted gate needs retry, clear or dismissal.",
+    ].join(" "),
     cli: {
       description: "Manage machine-checked Work gates",
       commands: {

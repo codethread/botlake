@@ -84,10 +84,15 @@ export function diary(): Extension {
           input: commandSchema,
           output: jsonSchema,
           jsonSchema: { input: commandSchema, output: jsonSchema },
-          about:
-            "Each registered identity has an implicit diary across tasks. Add/list default to the invocation caller. List returns oldest-first previews; pass nextCursor as --after until null, then show an entry for full text. Pages are not a shared snapshot. Entries are immutable; corrections are new entries.",
-          primer:
-            "Record useful experiments, intermediate findings and working history selectively. Promote conclusions into the task's current summary at handoff/completion. A diary is optional, not an automatic transcript or automatically evidence for every task its author touched.",
+          about: [
+            "Each registered identity has an implicit diary across tasks.",
+            "Entries are immutable; corrections are new entries. Pages are not a shared snapshot.",
+            "A diary is optional, not an automatic transcript or evidence for every task its author touched.",
+          ].join(" "),
+          primer: [
+            "Record useful experiments, intermediate findings and working history selectively.",
+            "Promote conclusions into the task's current summary at handoff or completion.",
+          ].join(" "),
           cli: {
             description: "Immutable working notes owned by native identity",
             examples: [
@@ -113,7 +118,7 @@ export function diary(): Extension {
               },
               list: {
                 description:
-                  "List oldest-first entries (id, at, preview); long previews are truncated. Continue at nextCursor via --after",
+                  "List oldest-first entries (id, at, preview); continue at nextCursor via --after",
                 examples: [
                   "bl diary list",
                   "bl diary list IDENTITY --limit 20",

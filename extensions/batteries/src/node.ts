@@ -82,10 +82,19 @@ export function registerNode(ctx: Context): void {
       input: inputSchema,
       output: jsonSchema,
       jsonSchema: { input: inputSchema, output: jsonSchema },
-      about:
-        "Nodes are graph records with hot and archived attributes. Read-only references expose source metadata separately from attributes; change their facts in the owning lake. Domain extensions own their protocols and guard protected data; changing a generic node state does not submit a workflow outcome.",
-      primer:
-        "Create, inspect, select and mutate graph nodes. List/ready return summary pages; follow nextOffset until null, and use show ID for attributes or --lean=false to expand page records. Pages are not snapshots. Named queries come from query NAME; ad hoc predicates use --input or botlake lake eval. Archived values do not participate in selection. Update merges objects recursively and null deletes keys; set-attributes preserves supplied values exactly. Omitted keys stay unchanged in both.",
+      about: [
+        "Nodes are graph records with hot and archived attributes; archived values do not participate in selection.",
+        "Read-only references expose source metadata separately from attributes; change their facts in the owning lake.",
+        "Domain extensions own their protocols and guard protected data.",
+        "Changing a generic node state does not submit a workflow outcome.",
+        "Pages are not snapshots. Ad hoc predicates use --input or botlake lake eval.",
+      ].join(" "),
+      primer: [
+        "List and ready return summary pages; follow nextOffset until null, and use show ID for attributes.",
+        "Select with named queries from bl query NAME.",
+        "Update merges objects recursively and null deletes keys; set-attributes preserves supplied values exactly.",
+        "Omitted keys stay unchanged in both.",
+      ].join(" "),
       cli: {
         description: "Create, inspect, select and mutate graph nodes",
         examples: [
@@ -106,14 +115,14 @@ export function registerNode(ctx: Context): void {
           },
           show: {
             description:
-              "Read a node with hot attributes; --include-archived adds archived values, --lean retains id, title, state and reference provenance",
+              "Read a node with hot attributes; --include-archived adds archived values, --lean keeps only the summary",
             examples: ["bl node show ID"],
             positionals: [{ name: "id", type: "string", required: true }],
             flags: readFlags,
           },
           update: {
             description:
-              "Merge-patch a node; objects merge recursively, null deletes keys, and omitted keys stay unchanged. Use --expected-revision to reject stale writes.",
+              "Merge-patch a node; null deletes keys. Use --expected-revision to reject stale writes.",
             examples: [
               'bl node update ID --expected-revision 2 --attributes \'{"priority":"p1"}\'',
             ],
@@ -134,7 +143,7 @@ export function registerNode(ctx: Context): void {
           },
           "set-attributes": {
             description:
-              "Replace supplied values exactly, including nested objects and nulls; omitted keys stay unchanged. Use update for merge patches or key deletion.",
+              "Replace supplied values exactly, including nested objects and nulls; use update to merge or delete keys",
             examples: ['bl node set-attributes ID --attributes \'{"context":{"answer":null}}\''],
             positionals: [{ name: "id", type: "string", required: true }],
             flags: {
@@ -153,7 +162,7 @@ export function registerNode(ctx: Context): void {
           },
           list: {
             description:
-              "List summary nodes, total and nextOffset (null when exhausted); all states by default. Use show ID for details.",
+              "List summary nodes, total and nextOffset (null when exhausted); all states by default",
             examples: ["bl node list --limit 20"],
             flags: {
               query: { type: "string", description: "Registered query name" },
@@ -174,7 +183,7 @@ export function registerNode(ctx: Context): void {
           },
           ready: {
             description:
-              "List locally owned active nodes with no active or unverified depends-on targets; returns nodes, total and nextOffset (null when exhausted).",
+              "Page locally owned active nodes with no active or unverified depends-on targets",
             examples: ["bl node ready --limit 20"],
             flags: {
               query: { type: "string", description: "Registered query name" },
@@ -195,7 +204,7 @@ export function registerNode(ctx: Context): void {
           },
           supersede: {
             description:
-              "Create the replacement first; marks the original replaced, preserves dependency attributes, and rejects cycles or an already-replaced original",
+              "Mark ID replaced by an existing REPLACEMENT, keeping dependency attributes; rejects cycles and re-replacement",
             examples: ["bl node supersede OLD_ID NEW_ID"],
             positionals: [
               { name: "id", type: "string", required: true },
@@ -204,13 +213,15 @@ export function registerNode(ctx: Context): void {
           },
           burn: {
             description:
-              "Delete owned nodes and incident edges while retaining tombstones; use reference forget for imported nodes; domain guards can reject protected evidence",
+              "Delete owned nodes and incident edges, retaining tombstones; imported nodes use reference forget",
             examples: ["bl node burn ID"],
             positionals: [{ name: "ids", type: "string", multiple: true, required: true }],
           },
           note: {
-            description:
-              "Attach an immutable note node connected by a notes edge; text and timestamp cannot change. Use --stdin and :stdin for multiline text.",
+            description: [
+              "Attach a note node via a notes edge; its text and timestamp cannot change.",
+              "Use --stdin and :stdin for multiline text.",
+            ].join(" "),
             examples: ["printf 'Investigation notes' | bl --stdin node note ID :stdin"],
             positionals: [
               { name: "id", type: "string", required: true },
@@ -220,7 +231,7 @@ export function registerNode(ctx: Context): void {
           },
           archive: {
             description:
-              "Hide keys from hot selection without deleting them; read retained values with --include-archived. Immutable note keys cannot be archived",
+              "Hide keys from hot selection without deleting them; note text cannot be archived. Read with --include-archived",
             examples: ["bl node archive ID KEY"],
             positionals: [
               { name: "id", type: "string", required: true },

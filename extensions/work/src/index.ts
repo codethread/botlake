@@ -92,6 +92,21 @@ export const brief = [
   "When work is blocked on a machine-checkable condition, create a gate with `bl gate create … --dependent TASK`.",
 ].join("\n");
 
+const about = [
+  "Tasks express work, groups supply shared context, and gates evaluate trusted configured probes.",
+  "Description is the brief, notes hold conclusions, and optional criteria constrain closure.",
+  "Only groups can be parents. Groups stay open until explicitly closed, which requires every descendant task to be closed.",
+  "Dependencies determine readiness and can target tasks, groups or gates; references only retain connections.",
+  "A dependency does not assert success: either closed gate outcome satisfies readiness, and gates never enter queues.",
+  "Remote prerequisites require a source-verified task, group or gate with a current closed observation.",
+  "Stale or missing observations wait.",
+  "Diagnosis follows recorded prerequisites, including closed historical work; cycles do not establish current blockedness.",
+  "Reopen only for recovery; prior resolutions stay intact until explicitly corrected or reopened.",
+  "Abandon is terminal withdrawal: it preserves completed history and cooperates with Workflow to stop pending actions.",
+  "Release requires the current assignment token, so stale observations cannot clear a newer owner.",
+  "List defaults to open work; search includes closed work.",
+].join(" ");
+
 const text = z.string().trim().min(1);
 const attribution = { by: text.optional() };
 const item = { id: text };
@@ -218,28 +233,15 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
           input,
           output: jsonSchema,
           jsonSchema: { input, output: jsonSchema },
-          about: [
-            "Tasks express work; groups supply shared context; gates evaluate trusted configured probes and record their results.",
-            "Dependencies determine readiness, references retain connections.",
-            "Remote prerequisites require source-verified tasks, groups or gates with a current closed observation; stale or missing observations wait.",
-            "Diagnosis follows recorded prerequisites, including closed historical work; cycles do not establish current blockedness.",
-            "Description is the brief; notes hold conclusions; optional criteria constrain closure.",
-          ].join(" "),
+          about,
           primer: [
-            "List --view available for ready unassigned AFK tasks, or --view human --assignee IDENTITY for ready HITL work.",
-            "Use `bl gate create … --dependent TASK` for machine-checkable blockers; open gates block work, and either closed outcome satisfies readiness.",
-            "Gates never enter queues.",
+            "Find ready unassigned AFK work with list --view available, or HITL work with --view human --assignee IDENTITY.",
             "Read the brief before acting: bl work show ID --show-description --show-context --show-criteria.",
-            "Claim reserves responsibility, not proof of execution; defaults to the invocation caller.",
-            "Groups stay open until explicitly closed; closing requires all descendant tasks to be closed.",
-            "Only groups can be parents.",
-            "Dependencies can target tasks, groups or gates and do not assert success.",
-            "New scope is new work.",
-            "Reopen only for recovery; prior resolutions stay intact until explicitly corrected/reopened.",
-            "Use work abandon ID --reason TEXT for terminal withdrawal, not success; it preserves completed history and cooperates with Workflow to stop pending actions.",
-            "Release requires the current assignment token so stale observations cannot clear a newer owner.",
-            "List defaults to open work; search includes closed work.",
-            "The Notes field is for recording a concise outcome before closing a task.",
+            "Claim before starting; a claim reserves responsibility, not proof of execution.",
+            "When blocked on a machine-checkable condition, create a gate with bl gate create … --dependent TASK.",
+            "New scope is new work, so create a task rather than widening the current one.",
+            "Record a concise outcome in notes. Close the task once its outcome is met, unless asked only to report.",
+            "Use work abandon ID --reason TEXT to withdraw work without claiming success.",
           ].join(" "),
           cli: {
             description: "Create, route, inspect and close tasks, context groups and gates",
@@ -304,7 +306,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
               },
               show: {
                 description:
-                  "Return metadata, counts and paged relationships. Prose, criteria and history are opt-in. References return an observed summary and owner",
+                  "Return metadata, counts and paged relationships; references return an observed summary and owner",
                 examples: [
                   "bl work show TASK --show-description --show-notes --show-criteria",
                   "bl work show GROUP --show-context --limit 50",
@@ -351,13 +353,13 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                   offset: {
                     type: "number",
                     description:
-                      "Zero-based index in each collection (default 0); continue at nextOffset until all three are exhausted. Pages are not snapshots",
+                      "Index into each collection (default 0); continue at nextOffset until all three are exhausted",
                   },
                 },
               },
               update: {
                 description:
-                  "Edit open items or replace notes on closed tasks; criteria use criterion commands. Returns id and revision",
+                  "Edit open items or replace notes on closed tasks (criteria use criterion); returns id and revision",
                 examples: ['bl work update TASK --notes "Findings and references"'],
                 positionals: [{ name: "id", type: "string", required: true }],
                 flags: {
@@ -377,7 +379,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
               },
               list: {
                 description:
-                  "Paged owned work and linked remote summaries; queue views are local-only. Returns items, total and nextOffset (null when exhausted)",
+                  "Page owned and linked work (queue views are local-only); returns items, total and nextOffset",
                 examples: [
                   "bl work list --view available",
                   "bl work list --view human --assignee IDENTITY",
@@ -385,7 +387,8 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                 flags: {
                   view: {
                     type: "string",
-                    description: "all (default), ready, available, assigned, waiting or human",
+                    description:
+                      "all (default), ready, available (ready unassigned AFK), assigned, waiting or human",
                   },
                   state: {
                     type: "string",
@@ -399,7 +402,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                   assignee: {
                     type: "string",
                     description:
-                      "Human view requires --assignee or caller identity; other views filter current assignment only when supplied",
+                      "Human view requires --assignee or caller identity; other views filter only when supplied",
                   },
                   audience: {
                     type: "string",
@@ -416,7 +419,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                   search: {
                     type: "string",
                     description:
-                      "Local title/description/notes and linked remote titles; view=all includes closed work by default",
+                      "Match local title, description and notes, and linked remote titles; view=all includes closed work",
                   },
                   limit: {
                     type: "number",
@@ -425,13 +428,13 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                   offset: {
                     type: "number",
                     description:
-                      "Zero-based nonnegative integer (default 0); continue at nextOffset, null when exhausted. Results can change between page requests.",
+                      "Start index (default 0); continue at nextOffset until null; pages are live, not snapshots",
                   },
                 },
               },
               tree: {
                 description:
-                  "Complete unpaged containment of matching work or ID's descendants (open by default): roots, summary nodes, edges, context, components and omittedLinks",
+                  "Unpaged containment of matching work or ID's descendants (open by default), with summary nodes and edges",
                 examples: ["bl work tree --lean", "bl work tree GROUP --state all -sd -ss"],
                 positionals: [
                   { name: "id", type: "string", description: "Optional work-item anchor" },
@@ -440,7 +443,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
               },
               graph: {
                 description:
-                  "Complete unpaged dependencies of matching work or transitive links from ID (open by default): summary nodes, edges, components and omittedLinks",
+                  "Unpaged dependencies of matching work or links from ID (open by default), with summary nodes and edges",
                 examples: ["bl work graph TASK", "bl work graph TASK --direction dependents"],
                 positionals: [
                   { name: "id", type: "string", description: "Optional dependency root" },
@@ -455,7 +458,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
               },
               diagnose: {
                 description:
-                  "Inspect recorded prerequisites through bounded live owner reads; cycles may include closed work. Returns paths, unavailable owners and explicit completeness",
+                  "Trace recorded prerequisites via bounded owner reads; returns paths, unavailable owners and completeness",
                 examples: [
                   "bl work diagnose TASK",
                   "bl work diagnose TASK --max-lakes 4 --max-nodes 200 --max-edges 1000",
@@ -489,7 +492,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
               },
               dependencies: {
                 description:
-                  "Read a page of direct, owner-qualified prerequisites without briefs or history; nextOffset=null means exhausted",
+                  "Page direct, owner-qualified prerequisites without briefs or history; continue at nextOffset until null",
                 positionals: [
                   {
                     name: "id",
@@ -509,7 +512,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
               },
               close: {
                 description:
-                  "Close a task after resolving its criteria, or a group after its contained tasks close; gates use gate clear",
+                  "Close a task once its criteria resolve, or a group once its tasks close; gates use gate clear",
                 examples: ["bl work close TASK"],
                 positionals: [{ name: "id", type: "string", required: true }],
                 flags: {
@@ -521,7 +524,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
               },
               abandon: {
                 description:
-                  "Terminally stop Work or a cooperating workflow, retaining completed history while closing only outstanding contained work",
+                  "Terminally stop work or a cooperating workflow, closing only outstanding contained work",
                 examples: ['bl work abandon ID --reason "No longer appropriate"'],
                 positionals: [
                   {
@@ -562,7 +565,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
               },
               claim: {
                 description:
-                  "Reserve ready work; competing owners must release first. Returns id and assignment; use assignment.id as --assignment-id to release",
+                  "Reserve ready work once any other owner releases it; returns id and assignment (id for --assignment-id)",
                 examples: ["bl work claim TASK", "bl work claim TASK --assignee IDENTITY"],
                 positionals: [{ name: "id", type: "string", required: true }],
                 flags: {
@@ -614,7 +617,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
               },
               link: {
                 description:
-                  "Add a prerequisite or reference; --to-workspace imports the remote endpoint and returns its local ID and provenance",
+                  "Add a prerequisite or reference; --to-workspace imports the remote endpoint and returns its local ID",
                 examples: [
                   "bl work link TASK BLOCKER --relation depends-on",
                   "bl work link UI_TASK API_TASK --to-workspace api --relation depends-on",
@@ -638,7 +641,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
               },
               unlink: {
                 description:
-                  "Remove a prerequisite or reference; remote endpoints use the retained local import without fetching source state",
+                  "Remove a prerequisite or reference; remote endpoints use the local import without fetching source",
                 examples: ["bl work unlink TASK BLOCKER --relation depends-on"],
                 positionals: [
                   { name: "from", type: "string", required: true },
