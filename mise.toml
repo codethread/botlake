@@ -2,10 +2,11 @@
 bun = "1.4.2"
 go = "1.26.8"
 rust = "1.100.1"
+"cargo:cargo-deny" = "0.22.3"
 
 # Repository bootstrap must not install unrelated global tools.
 [settings]
-enable_tools = ["bun", "go", "rust"]
+enable_tools = ["bun", "go", "rust", "cargo:cargo-deny"]
 
 [tasks.bootstrap]
 alias = "default"
@@ -43,7 +44,4 @@ run = "bun scripts/plugins.ts"
 [tasks."check:advisories"]
 description = "Check the locked Rust workspace for advisories, licenses, bans and sources (requires network)"
 dir = "cli"
-run = [
-  'cargo install --locked --version 0.22.3 --root ../out/cargo-deny cargo-deny',
-  '../out/cargo-deny/bin/cargo-deny --manifest-path Cargo.toml --config deny.toml --locked check',
-]
+run = "cargo-deny --manifest-path Cargo.toml --config deny.toml --locked check"

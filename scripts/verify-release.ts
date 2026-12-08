@@ -54,12 +54,15 @@ if (values.help) {
 Verify every public Botlake runtime package, its archive contents, a fresh consumer
 install and disposable SQLite operation. Default mode checks exact versions on npm
 before installing them. --packed installs the locally packed archives instead.
+Both modes require mise and network access to check the locked Rust workspace.
 
 Published mode reports all available and unavailable artifacts together, then exits
 without publishing or attempting duplicate publication when the release is partial.
 The archive directory defaults to dist/release.`);
   process.exit(0);
 }
+
+run("mise", ["run", "check:advisories"], root);
 
 const archives = resolve(root, values.archives);
 const license = await readFile(join(root, "LICENSE"), "utf8");
