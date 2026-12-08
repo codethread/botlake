@@ -15,36 +15,26 @@ import { runtimeScriptCandidates, runtimeScriptUnavailable } from "../domain/lak
 import { encodeValue } from "../domain/wire/encode.ts";
 import { Jobs, type JobExit, type JobSpec } from "../ports/jobs.ts";
 import { resolveLake, socketPath } from "./client.ts";
-import { parseFlags } from "./flags.ts";
-import { helpText, writeHelp } from "./help.ts";
 import { jsonFailure, printJsonResult, readStrictReply, replyFailure } from "./output.ts";
 import { callerCwd } from "./workspace.ts";
 
-export async function evaluate(args: string[]): Promise<void> {
-  const { values, rest, help } = (() => {
-    try {
-      return parseFlags(args, { workspace: "string", cwd: "string", timeout: "string" });
-    } catch (error) {
-      throw jsonFailure(error);
-    }
-  })();
-  if (help) {
-    writeHelp("lake eval");
-    return;
-  }
+export interface EvalInput {
+  readonly code: string;
+  readonly workspace: string | undefined;
+  readonly cwd: string | undefined;
+  readonly timeout: string | undefined;
+}
+
+/** Failures print as raw JSON, as in Go. */
+export async function evaluate(input: EvalInput): Promise<void> {
   try {
-    await run(rest, values);
+    await run(input);
   } catch (error) {
     throw jsonFailure(error);
   }
 }
 
-async function run(
-  rest: string[],
-  flags: { workspace?: string; cwd?: string; timeout?: string },
-): Promise<void> {
-  const [code] = rest;
-  if (code === undefined || rest.length !== 1) throw new Error(helpText("lake eval"));
+async function run({ code, ...flags }: EvalInput): Promise<void> {
   const native = loadNative();
   const timeoutMs = native.timeoutMs(flags.timeout ?? "30s");
   const cwd =

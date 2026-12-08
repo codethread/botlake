@@ -6,8 +6,6 @@ import { lookPath } from "../adapters/go-path.ts";
 import { goSignalText } from "../domain/go-signal.ts";
 import { compareBytes, encodeLine } from "../domain/wire/encode.ts";
 import { call } from "./client.ts";
-import { parseFlags } from "./flags.ts";
-import { helpPath } from "./help.ts";
 import { jsonFailure, printFailure, readReply, replyFailure } from "./output.ts";
 import { selectWorkspace } from "./workspace.ts";
 
@@ -24,60 +22,20 @@ interface Plan {
   readonly build: { readonly argv: readonly string[]; readonly cwd: string } | undefined;
 }
 
-const usage: Readonly<Record<Action, string>> = {
-  list: "usage: botlake bin list [--workspace PATH|NAME]",
-  build: "usage: botlake bin build [--workspace PATH|NAME] NAME",
-  run: "usage: botlake bin run [--workspace PATH|NAME] NAME [ARGS...]",
-};
-
-function isAction(value: string): value is Action {
-  return value === "list" || value === "build" || value === "run";
-}
-
-type Parsed =
-  | { readonly help: readonly string[] }
-  | { readonly action: Action; readonly args: string[]; readonly workspace: string | undefined };
-
-/** Help and help-topic errors print as usual; every other failure is raw JSON, as in Go. */
-export async function bin(args: string[]): Promise<void> {
-  let parsed: Parsed;
+/** Every failure prints as raw JSON, as in Go. */
+export async function bin(
+  action: Action,
+  args: readonly string[],
+  workspace: string | undefined,
+): Promise<void> {
   try {
-    parsed = parse(args);
-  } catch (error) {
-    throw jsonFailure(error);
-  }
-  if ("help" in parsed) {
-    helpPath(["bin", ...parsed.help]);
-    return;
-  }
-  try {
-    await perform(parsed.action, parsed.args, parsed.workspace);
+    await perform(action, args, workspace);
   } catch (error) {
     throw jsonFailure(error);
   }
 }
 
-function parse(args: string[]): Parsed {
-  const top = parseFlags(args, { workspace: "string" });
-  const [first, ...tail] = top.rest;
-  if (top.help || first === undefined) return { help: [] };
-  if (first === "help") return { help: tail };
-  if (!isAction(first)) throw new Error(`unknown bin command: ${first}`);
-  // Go parses the leaf with the same flag set, so a later --workspace replaces an earlier one.
-  const leaf = parseFlags(tail, { workspace: "string" });
-  if (leaf.help || (first === "list" && leaf.rest.length === 1 && leaf.rest[0] === "help"))
-    return { help: [first] };
-  const count = leaf.rest.length;
-  if (first === "list" ? count !== 0 : first === "build" ? count !== 1 : count === 0)
-    throw new Error(usage[first]);
-  return {
-    action: first,
-    args: leaf.rest,
-    workspace: leaf.values.workspace ?? top.values.workspace,
-  };
-}
-
-async function perform(action: Action, args: string[], explicit = ""): Promise<void> {
+async function perform(action: Action, args: readonly string[], explicit = ""): Promise<void> {
   const [name = "", ...passthrough] = args;
   const target = selectWorkspace(explicit);
   const input = action === "list" ? { command: "list" } : { command: "plan", name };

@@ -1,4 +1,3 @@
-/* oxlint-disable import/max-dependencies -- init writes config, runs Bun's install and reports Go's errors. */
 import { constants, promises as fs } from "node:fs";
 import { basename, join } from "node:path";
 
@@ -8,8 +7,6 @@ import { canonical, fileFailure, hasCode, lookPath } from "../adapters/go-path.t
 import { goSignalText } from "../domain/go-signal.ts";
 import { encodeLine, encodeValue } from "../domain/wire/encode.ts";
 import { decodeString, isNull, isString, scan, slice } from "../domain/wire/json.ts";
-import { parseFlags } from "./flags.ts";
-import { writeHelp } from "./help.ts";
 import { indentJSON } from "./output.ts";
 import { callerCwd, selectWorkspace } from "./workspace.ts";
 
@@ -29,14 +26,10 @@ minimumReleaseAgeExcludes = [
 `;
 const installCommand = "bun install --frozen-lockfile";
 
-export async function initWorkspace(args: string[]): Promise<void> {
-  const { values, rest, help } = parseFlags(args, { workspace: "string", name: "string" });
-  if (help || (rest.length === 1 && rest[0] === "help")) {
-    writeHelp("init");
-    return;
-  }
-  if (rest.length > 0) throw new Error("usage: botlake init [--workspace DIR] [--name NAME]");
-
+export async function initWorkspace(values: {
+  readonly workspace: string | undefined;
+  readonly name: string | undefined;
+}): Promise<void> {
   const workspace = canonical(selectWorkspace(values.workspace), callerCwd());
   const lock = await exists(join(workspace, "bun.lock"));
   const rootBunfig = await exists(join(workspace, "bunfig.toml"));

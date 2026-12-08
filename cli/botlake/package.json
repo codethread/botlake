@@ -7,6 +7,7 @@
     "test:contract": "cd test/contract && bun test"
   },
   "dependencies": {
+    "@effect/platform-bun": "4.2.0",
     "effect": "4.2.0",
     "xstate": "5.33.3"
   },

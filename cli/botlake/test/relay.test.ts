@@ -262,7 +262,7 @@ test("uses an absolute post-connect deadline, extended only for install, and wai
 test("CLI dispatch sends install options, full caller env and logical cwd, and relays inspect", async () => {
   const env = { BL_AUDIENCE: "", BL_WORKSPACE: "must-not-replace-explicit-target", CUSTOM: "<&>" };
   const install = await exchange('{"ok":true,"result":null}', {
-    args: ["lake", "start", "-install=TRUE", "-workspace", "my-lake"],
+    args: ["lake", "start", "--install", "--workspace", "my-lake"],
     env,
     logicalCwd: true,
   });

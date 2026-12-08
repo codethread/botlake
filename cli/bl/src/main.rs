@@ -22,6 +22,7 @@ const BUILD_ID: &str = git_version::git_version!(
 );
 const PROTOCOL: u8 = 1;
 const USAGE: &str = include_str!("usage.txt");
+const ZSH_COMPLETION: &str = include_str!("completions.zsh");
 
 fn main() -> ExitCode {
     let mut view = View::default();
@@ -48,6 +49,11 @@ fn run(view: &mut View) -> Result<()> {
             "{}",
             serde_json::json!({"cli_version": VERSION.trim(), "cli_build_id": BUILD_ID, "protocol_version": PROTOCOL})
         )?;
+        return Ok(());
+    }
+    if let Some(shell) = flags.completions {
+        ensure!(shell == "zsh", "unsupported shell {shell:?}; bl completes zsh only");
+        io::stdout().lock().write_all(ZSH_COMPLETION.as_bytes())?;
         return Ok(());
     }
     let Some(name) = name else {
