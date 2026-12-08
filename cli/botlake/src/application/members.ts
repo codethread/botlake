@@ -63,7 +63,7 @@ export interface Settled {
 
 type InvocationInspection = ReturnType<typeof invocationInspection>;
 
-export type Admission =
+type Admission =
   | {
       readonly admitted: true;
       readonly invocationId: string;

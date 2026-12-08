@@ -1,0 +1,52 @@
+{
+  "$schema": "./node_modules/knip/schema-jsonc.json",
+  "workspaces": {
+    ".": {
+      "entry": [
+        "scripts/*.ts",
+        "scripts/mail-graph/!({fixture,peers}).ts",
+        "scripts/profiling/ts-hotpaths.ts",
+        "cli/crates/custody/proof/{run,probe}.ts",
+        "skillbox/botlake/plugin-testing/git-http.ts",
+      ],
+      // Follow the same config as the Effect launcher, not just Knip's default Oxlint filename.
+      "oxlint": { "config": ".oxlintrc.effect.json" },
+      // Go is installed by mise, not Bun.
+      "ignoreBinaries": ["go"],
+      "ignoreDependencies": [
+        // The custody proof requires the Rust addon staged by its build.
+        "botlake-native.node",
+        // The Effect launcher resolves these tools from the install at runtime.
+        "oxlint",
+        "oxlint-tsgolint",
+      ],
+    },
+    ".botlake": { "entry": "lake.ts" },
+    // Package exports already supply the Core and extension entries loaded by external lakes.
+    "plugins/identity": { "entry": "hook.ts" },
+    "plugins/mail": {
+      "entry": ["hook.ts", "claude.ts"],
+      // Claude's hook engine provides this ambient module, not the npm registry.
+      "paths": { "claude-code": ["./claude-code.d.ts"] },
+    },
+    "plugins/paseo": { "entry": "index.{client.tsx,server.ts}" },
+    "plugins/paseo-mail": { "entry": "index.server.ts" },
+    // A Knip workspace only: the supervisor's Bun installation and lockfile stay independent.
+    "cli/botlake": {
+      "entry": [
+        "src/entrypoints/main.ts!",
+        "test/{install-capture-probe,native-probe,standalone-lake-host.contract}.ts",
+        "test/contract/custody/{run,probe,worker}.ts",
+        "test/contract/start/probe.ts",
+        "test/contract/transport/{lakes,saturation-probe}.ts",
+        "test/fixtures/lake-host/{fake-runner,lake}.ts",
+      ],
+      "ignoreDependencies": [
+        // The Rust build stages this N-API addon for Bun to embed.
+        "botlake-native.node",
+        // This tsconfig plugin name configures @effect/tsgo; it isn't an installed package.
+        "@effect/language-service",
+      ],
+    },
+  },
+}

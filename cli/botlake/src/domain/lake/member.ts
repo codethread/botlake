@@ -31,7 +31,7 @@ export interface ExitStatus {
   readonly signal: string | null;
 }
 
-export type Deadline = "startup" | "stop";
+type Deadline = "startup" | "stop";
 
 /** The lifecycle request a settle answers. A recovery has no caller, so its outcome is logged. */
 export type Operation = "start" | "restart" | "recovery" | "stop";
@@ -100,13 +100,13 @@ export type MemberCommand =
   /** Something the lake did that the protocol does not expect; log it. */
   | { readonly type: "anomaly"; readonly generation: string; readonly message: string };
 
-export interface Prepared {
+interface Prepared {
   readonly name: string;
   readonly coreVersion: string;
   readonly wireVersion: number;
 }
 
-export interface MemberContext {
+interface MemberContext {
   /** Canonical workspace path: the member's identity. */
   readonly path: string;
   /** Captured at start; a recovery replacement starts with it. */

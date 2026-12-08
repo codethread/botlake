@@ -4,7 +4,7 @@ import type { Json } from "effect/Schema";
 
 import type { EnvChange } from "./wire/client.ts";
 
-export type EnvAction = "add" | "remove";
+type EnvAction = "add" | "remove";
 
 export interface ValidEnvChange {
   readonly action: EnvAction;

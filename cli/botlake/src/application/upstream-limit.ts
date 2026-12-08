@@ -21,7 +21,7 @@ export class UpstreamSaturated extends Data.TaggedError("UpstreamSaturated")<{
 }
 
 /** What `inspect` reports for upstream exchanges. */
-export interface UpstreamGauge {
+interface UpstreamGauge {
   readonly open: number;
   readonly limit: number;
   /** Invocations refused at the limit since the supervisor started. */

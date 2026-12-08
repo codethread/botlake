@@ -8,7 +8,7 @@ import * as Result from "effect/Result";
 import { Jobs, type JobExit, type JobSpec } from "../ports/jobs.ts";
 
 /** Why the evaluator's process group was killed. */
-export type Kill = "deadline" | "interrupt";
+type Kill = "deadline" | "interrupt";
 
 /** How an evaluator run ended. */
 export type Ending =
