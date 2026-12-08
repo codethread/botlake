@@ -3,12 +3,11 @@ registry = "https://registry.npmjs.org"
 linker = "isolated"
 minimumReleaseAge = 604800 # 7 days
 minimumReleaseAgeExcludes = [
-  "@codethread/skillbox",
-  "@botlake/extension-ct-config",
   "@botlake/core",
   "@botlake/extension-agents",
   "@botlake/extension-batteries",
   "@botlake/extension-cron",
+  "@botlake/extension-ct-config",
   "@botlake/extension-diary",
   "@botlake/extension-flags",
   "@botlake/extension-identity",
@@ -22,4 +21,9 @@ minimumReleaseAgeExcludes = [
   "@botlake/extension-work-auto-bot",
   "@botlake/extension-workflow",
   "@botlake/native-session",
+  "@codethread/cli-changelog",
+  "@codethread/skillbox",
+  "@codethread/tstl-fn",
+  "@codethread/tstl-result",
+  "@codethread/tstl-validate",
 ]
