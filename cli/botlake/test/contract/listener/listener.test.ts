@@ -171,7 +171,7 @@ test("16 MiB replies stop at one frame until drain; a reset releases the writer 
     } else {
       const chunks: Buffer[] = [];
       for await (const chunk of client) {
-        if (!Buffer.isBuffer(chunk)) throw new Error("Expected bytes");
+        if (!Buffer.isBuffer(chunk)) throw new TypeError("Expected bytes");
         chunks.push(chunk);
       }
       expect(Bun.hash(Buffer.concat(chunks))).toBe(hash);

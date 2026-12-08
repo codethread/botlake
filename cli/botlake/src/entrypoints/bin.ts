@@ -116,7 +116,7 @@ function readPlan(raw: Uint8Array | undefined, name: string): Plan {
   const buildRecipe = record(plan["build"]);
   const text = (field: unknown, label: string): string => {
     if (field === undefined || field === null) return "";
-    if (typeof field !== "string") throw new Error(`json: bin plan ${label} must be a string`);
+    if (typeof field !== "string") throw new TypeError(`json: bin plan ${label} must be a string`);
     return field;
   };
   const operation = text(plan["operation"], "operation");
@@ -166,14 +166,14 @@ function readPlan(raw: Uint8Array | undefined, name: string): Plan {
 function record(value: unknown): Record<string, unknown> | undefined {
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "object" || Array.isArray(value))
-    throw new Error("json: bin plan field must be an object");
+    throw new TypeError("json: bin plan field must be an object");
   // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a parsed JSON object.
   return value as Record<string, unknown>;
 }
 
 function optionalBoolean(value: unknown): boolean | undefined {
   if (value === undefined || value === null) return undefined;
-  if (typeof value !== "boolean") throw new Error("json: bin plan runnable must be a boolean");
+  if (typeof value !== "boolean") throw new TypeError("json: bin plan runnable must be a boolean");
   return value;
 }
 

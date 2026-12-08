@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import assert from "node:assert/strict";
 
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -99,7 +100,7 @@ test("an unconfirmed exit is typed and observed once", async () => {
   );
   jobs.jobs[0]?.failWait("wait failed");
   const result = await run;
-  expect(result).toBeInstanceOf(UncertainJobExit);
+  assert.ok(result instanceof UncertainJobExit);
   expect(observed).toEqual([result]);
 });
 

@@ -21,13 +21,13 @@ export function frames(value: unknown): string[] {
 /** The control lines an observation recorded, as JSON values. */
 export function controls(value: Observation): unknown[] {
   const list = value["control"];
-  if (!Array.isArray(list)) throw new Error("control must be an array");
+  if (!Array.isArray(list)) throw new TypeError("control must be an array");
   return list;
 }
 
 export function wireReply(name: string): string {
   const reply = member(wireGo.find((entry) => entry.case === name)?.observation, "reply");
-  if (typeof reply !== "string") throw new Error(`missing wire case ${name}`);
+  if (typeof reply !== "string") throw new TypeError(`missing wire case ${name}`);
   return reply;
 }
 

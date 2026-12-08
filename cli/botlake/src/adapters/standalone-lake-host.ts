@@ -35,7 +35,8 @@ export function standaloneLakeHost({
     let draining = false;
     const channel = yield* io(() => {
       const fd = child.stdio[3];
-      if (typeof fd !== "number") throw new Error("runner reply descriptor missing after spawn");
+      if (typeof fd !== "number")
+        throw new TypeError("runner reply descriptor missing after spawn");
       return lakeReplies(fd, queue);
     }).pipe(
       Effect.onError(() => forceAndReap.pipe(Effect.andThen(Effect.sync(() => run.finish(true))))),
