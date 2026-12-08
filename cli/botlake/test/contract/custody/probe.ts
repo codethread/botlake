@@ -162,12 +162,14 @@ async function environment(dir: string, childPath: string, service: NativeCustod
   assert.deepEqual(terminal.exit, { code: 37, signal: null });
   assert.equal(await Bun.file(child.stdout).text(), `${dir}\nexplicit λ\nlaunch override\n`);
   assert.equal(await Bun.file(child.stderr).text(), "diagnostic\n");
+  const program = join(dir, "missing-program");
   const missing = record(
-    await request(service, "launch", launchPayload("missing", [join(dir, "missing-program")], dir)),
+    await request(service, "launch", launchPayload("missing", [program], dir)),
   );
   assert.equal(missing.phase, "terminal");
   assert.ok(isObject(missing.launchFailure));
-  assert.match(String(missing.launchFailure["message"]), /no such file or directory/u);
+  const message = missing.launchFailure["message"];
+  assert.ok(typeof message === "string" && message.includes(program));
 }
 
 function explicitEnv(childPath: string) {
