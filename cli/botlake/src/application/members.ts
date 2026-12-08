@@ -244,7 +244,8 @@ const makeMembers = Effect.gen(function* () {
   };
 
   /** Applies one event, logs a state change and executes the commands, without yielding. */
-  const applyEvent = (path: string, event: RegistryEvent): Step => {
+  const applyEvent = Effect.fn("members.event")(function* (path: string, event: RegistryEvent) {
+    yield* Effect.annotateCurrentSpan({ member: inspectPath(path), event: event.type });
     const before = registry.members.get(path);
     const applied = apply(registry, path, event);
     registry = applied.registry;
@@ -280,29 +281,29 @@ const makeMembers = Effect.gen(function* () {
       }
       histories.set(path, history);
     }
-    const pending = runtimes.get(path)?.pending;
-    if (changed)
-      log("info", "lake transition", {
-        request_id: pending?.requestId,
-        ...(pending?.trace === undefined ? {} : traceIds(pending.trace)),
-        member: path,
-        generation,
-        from,
-        to: after.value,
-        event: event.type,
-      });
-    for (const command of step.commands) {
-      const effect = execute(path, command, generation);
-      runSync(pending?.trace === undefined ? effect : Effect.withParentSpan(effect, pending.trace));
+    if (changed) {
+      yield* Effect.logInfo("lake transition").pipe(
+        Effect.annotateLogs({
+          request_id: runtimes.get(path)?.pending?.requestId,
+          member: path,
+          generation,
+          from,
+          to: after.value,
+          event: event.type,
+        }),
+      );
     }
+    for (const command of step.commands) yield* execute(path, command, generation);
     return step;
-  };
+  });
 
   // A defect during mutation can leave the registry and the running generation out of sync.
   // Events arrive from both request handlers and supervised fibers; fence either origin.
   const feed = (path: string, event: RegistryEvent): Step => {
     try {
-      return applyEvent(path, event);
+      const parent = runtimes.get(path)?.pending?.trace;
+      const effect = applyEvent(path, event);
+      return runSync(parent === undefined ? effect : Effect.withParentSpan(effect, parent));
     } catch (error) {
       fatal(Cause.die(error));
       throw error;
@@ -402,7 +403,7 @@ const makeMembers = Effect.gen(function* () {
             .pipe(
               Effect.catch((error) =>
                 Effect.logWarning("lake drain write failed", error).pipe(
-                  Effect.annotateLogs(fields),
+                  Effect.annotateLogs({ ...fields, ...correlation }),
                 ),
               ),
             ),
@@ -421,7 +422,7 @@ const makeMembers = Effect.gen(function* () {
         release(path, runtime, command.generation);
         break;
       case "settle":
-        settle(path, runtime, command.operation, command.outcome, current);
+        settle(path, runtime, command.operation, command.outcome, current, correlation);
         break;
       case "anomaly":
         log("warning", command.message, { ...fields, ...correlation });
@@ -570,6 +571,7 @@ const makeMembers = Effect.gen(function* () {
     operation: Operation,
     outcome: Outcome,
     generation: string | undefined,
+    correlation: Partial<ReturnType<typeof traceIds>>,
   ) => {
     const pending = runtime.pending;
     const fields = {
@@ -577,7 +579,7 @@ const makeMembers = Effect.gen(function* () {
       generation,
       operation,
       request_id: pending?.requestId,
-      ...(pending?.trace === undefined ? {} : traceIds(pending.trace)),
+      ...correlation,
     };
     if (outcome.ok) log("info", `lake ${operation} settled`, fields);
     else if (operation === "recovery" && registry.stopping)

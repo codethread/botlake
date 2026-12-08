@@ -3,7 +3,10 @@ import { expect, test } from "bun:test";
 import { Effect, Option, Tracer } from "effect";
 
 import { bytes } from "./lake/support.ts";
-import { frameLine, harness, run } from "./supervisor-harness.ts";
+import { crashed, frameLine, harness, run, until } from "./supervisor-harness.ts";
+
+const traceId: unknown = expect.stringMatching(/^[a-f0-9]{32}$/u);
+const spanId: unknown = expect.stringMatching(/^[a-f0-9]{16}$/u);
 
 test("dispatch and invoke spans end at the flushed opener, independent of item count", () => {
   const spans: Tracer.Span[] = [];
@@ -128,3 +131,73 @@ test("JSON request logs use IDs from the live request span", () => {
     }).pipe(Effect.provideService(Tracer.Tracer, tracer)),
   );
 });
+
+test("autonomous member exit and replacement events have their own log correlation", () =>
+  run((logs) =>
+    Effect.gen(function* () {
+      const h = yield* harness;
+      const runner = yield* h.start("/w/alpha");
+      const beforeCrash = logs.length;
+      yield* runner.exit(crashed);
+      yield* h.nextRunner;
+      yield* until(() =>
+        logs
+          .slice(beforeCrash)
+          .find(
+            (line) =>
+              typeof line === "object" &&
+              line !== null &&
+              "event" in line &&
+              line.event === "SPAWNED",
+          ),
+      );
+      for (const event of ["EXIT", "SPAWNED"])
+        expect(logs.slice(beforeCrash)).toContainEqual(
+          expect.objectContaining({
+            event,
+            message: "lake transition",
+            trace_id: traceId,
+            span_id: spanId,
+          }),
+        );
+    }),
+  ));
+
+test("a rejected opener write logs the admitted invocation rather than only the dispatch IDs", () =>
+  run((logs) =>
+    Effect.gen(function* () {
+      const h = yield* harness;
+      const runner = yield* h.start("/w/alpha");
+      const signal = yield* Effect.abortSignal;
+      const done = h.supervisor.handle(
+        bytes(
+          JSON.stringify({
+            protocol_version: 1,
+            request_id: "write-failure",
+            operation: "invoke",
+            workspace: "/w/alpha",
+            payload: {},
+          }),
+        ),
+        {
+          readEOF: signal,
+          disconnected: signal,
+          write: () => Promise.reject(new Error("closed")),
+        },
+      );
+      const lake = yield* h.exchange(0);
+      lake.push(frameLine({ kind: "stream", invocation_id: lake.invocationId }));
+      yield* Effect.promise(() => done);
+      expect(logs).toContainEqual(
+        expect.objectContaining({
+          message: "caller disconnected before the reply was written",
+          request_id: "write-failure",
+          member: "/w/alpha",
+          generation: runner.generation,
+          invocation_id: lake.invocationId,
+          trace_id: traceId,
+          span_id: spanId,
+        }),
+      );
+    }),
+  ));

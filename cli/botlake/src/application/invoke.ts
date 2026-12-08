@@ -213,5 +213,8 @@ export const invoke = Effect.fn("invoke.open")(function* (
       yield* writes(result.frames);
     }
   });
-  yield* Effect.raceFirst(open, callerGone).pipe(withLogContext(fields));
+  yield* Effect.raceFirst(open, callerGone).pipe(
+    Effect.catchCause(reportRequestFailure),
+    withLogContext(fields),
+  );
 });
