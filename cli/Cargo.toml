@@ -1,3 +1,6 @@
 [workspace]
 resolver = "3"
 members = ["bl", "crates/context", "crates/custody", "crates/node"]
+
+[workspace.package]
+license = "MIT"

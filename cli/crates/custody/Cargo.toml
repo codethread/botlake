@@ -3,6 +3,7 @@ name = "botlake-custody"
 version = "0.0.0"
 edition = "2024"
 publish = false
+license.workspace = true
 description = "Native child process custody for the Botlake supervisor"
 
 [dependencies]
