@@ -25,13 +25,13 @@ export const nativeLease: LeasePort = {
  * member custody: even a finalizer defect here cannot invalidate the wait result. */
 export const nativeLeaseLayer = Layer.succeed(Lease, nativeLease);
 
-export function probeLease(
+export const probeLease = Effect.fn("lease.probe")((
   lease: LeasePort,
   path: string,
-): Effect.Effect<Pick<MemberExit, "lease" | "leaseError">> {
+): Effect.Effect<Pick<MemberExit, "lease" | "leaseError">> => {
   return Effect.map(Effect.exit(Effect.scoped(lease.tryAcquire(path))), (result) =>
     Exit.isFailure(result)
       ? { lease: "unknown", leaseError: Cause.pretty(result.cause) }
       : { lease: result.value === null ? "busy" : "available" },
   );
-}
+});

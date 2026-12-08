@@ -44,13 +44,16 @@ export type RelayInput =
   /** The lake answered with a status other than 200: `lake rejected invocation: …`. */
   | { readonly type: "rejected"; readonly message: string };
 
-export interface RelayStep {
+export type RelayStep = {
   readonly state: RelayState;
-  /** Frames to write to the caller, in order. */
-  readonly frames: readonly Uint8Array[];
   /** Why the relay ended without a terminal frame; the caller then sees end-of-file. */
   readonly anomaly: string | undefined;
-}
+} &
+  /** The opener first, then any immediate terminal when admission drained before the reply. */
+  (
+    | { readonly opened: true; readonly frames: readonly [Uint8Array, ...Uint8Array[]] }
+    | { readonly opened?: never; readonly frames: readonly Uint8Array[] }
+  );
 
 export function openRelay(
   fields: Pick<RelayState, "requestId" | "invocationId" | "workspace">,
@@ -105,7 +108,10 @@ function translate(state: RelayState, line: Uint8Array): RelayStep {
       if (streaming) return abandon(state, "lake returned a duplicate stream opener");
       const opened = { ...state, phase: "streaming" as const };
       const opener = streamOpener(state.requestId);
-      return state.drain === undefined ? emit(opened, opener) : interrupted(opened, opener);
+      if (state.drain === undefined)
+        return { state: opened, frames: [opener], anomaly: undefined, opened: true };
+      const stopped = interrupted(opened);
+      return { ...stopped, frames: [opener, ...stopped.frames], opened: true };
     }
     case "item":
       if (!streaming || lake.value === undefined)
@@ -137,11 +143,10 @@ function lost(state: RelayState, reason: string): RelayStep {
 }
 
 /** The drain interrupted an admitted call: one `uncertain` terminal, after any opener. */
-function interrupted(state: RelayState, ...before: Uint8Array[]): RelayStep {
+function interrupted(state: RelayState): RelayStep {
   const error = lifecycleError(state.workspace, state.drain ?? "stop", "uncertain");
   return finish(
     state,
-    ...before,
     state.phase === "streaming" ? streamFailure(state.requestId, error) : failureFrame(error),
   );
 }

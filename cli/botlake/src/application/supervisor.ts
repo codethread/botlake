@@ -5,14 +5,13 @@
  */
 import { isAbsolute, join } from "node:path";
 
-import * as Cause from "effect/Cause";
+import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as RcMap from "effect/RcMap";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
@@ -43,12 +42,14 @@ import { ListenerInspection, type HandleRequest, type Reply } from "../ports/lis
 import { LogInspection } from "../ports/logging.ts";
 import { SupervisorEnv } from "../ports/supervisor-env.ts";
 import { SupervisorFacts, SupervisorMemory } from "../ports/supervisor-runtime.ts";
+import { TraceExport } from "../ports/tracing.ts";
 import { WorkspaceCustodies } from "../ports/workspace-custodies.ts";
 import { WorkspacePaths } from "../ports/workspace-paths.ts";
 import { restartHost } from "./host-operations.ts";
 import { buildInspectSnapshot } from "./inspect.ts";
+import { inspectIdentity, inspectPath } from "./inspection-limits.ts";
 import { Installer, installerLayer } from "./install.ts";
-import { invoke } from "./invoke.ts";
+import { invoke, type InvokeTail } from "./invoke.ts";
 import { withLogContext } from "./logging.ts";
 import {
   Members,
@@ -57,7 +58,7 @@ import {
   type LifecycleRequest,
   type Settled,
 } from "./members.ts";
-import { aborted, CallerGone, writer, type Writer } from "./reply.ts";
+import { aborted, reportRequestFailure, writer, type CallerGone, type Writer } from "./reply.ts";
 import { UpstreamLimit, countedTransport } from "./upstream-limit.ts";
 
 interface SupervisorOperations {
@@ -89,13 +90,15 @@ const makeSupervisor = Effect.gen(function* () {
   const facts = yield* SupervisorFacts;
   const listener = yield* ListenerInspection;
   const logging = yield* LogInspection;
+  const tracing = yield* TraceExport;
   const memory = yield* SupervisorMemory;
   const supervisorEnv = yield* SupervisorEnv;
   const members = yield* Members;
   const installer = yield* Installer;
   const fatal = yield* SupervisorFailure;
-  const canonicalPath = (path: string) =>
-    Effect.result(Effect.try({ try: () => canonical(path), catch: messageOf }));
+  const canonicalPath = Effect.fn("supervisor.canonicalPath")((path: string) =>
+    Effect.result(Effect.try({ try: () => canonical(path), catch: messageOf })),
+  );
   const startedAt = yield* Clock.monotonicTimeNanos;
   const stopRequested = Deferred.makeUnsafe<void>();
   const transport = countedTransport(yield* LakeTransport, yield* UpstreamLimit);
@@ -111,10 +114,10 @@ const makeSupervisor = Effect.gen(function* () {
 
   const shutdownDone = Deferred.makeUnsafe<void>();
   let shuttingDown = false;
-  const shutdown = Effect.suspend(() => {
-    if (shuttingDown) return Deferred.await(shutdownDone);
+  const shutdown = Effect.fn("supervisor.shutdown")(function* () {
+    if (shuttingDown) return yield* Deferred.await(shutdownDone);
     shuttingDown = true;
-    return Effect.gen(function* () {
+    yield* Effect.gen(function* () {
       yield* Effect.logInfo("supervisor stopping");
       members.beginShutdown();
       yield* Effect.all([installer.shutdown, members.locked(members.stopAll)], {
@@ -126,7 +129,11 @@ const makeSupervisor = Effect.gen(function* () {
     }).pipe(Effect.ensuring(Deferred.done(shutdownDone, Exit.void)));
   });
 
-  const dispatch = Effect.fnUntraced(function* (line: Uint8Array, reply: Reply) {
+  const dispatch = Effect.fn("supervisor.dispatch")(function* (
+    line: Uint8Array,
+    reply: Reply,
+    continueWith: (tail: InvokeTail) => void,
+  ) {
     const write = writer(reply);
     const decoded = decodeRequest(line);
     if (Result.isFailure(decoded)) {
@@ -136,10 +143,27 @@ const makeSupervisor = Effect.gen(function* () {
       return yield* write(errorFrame(decoded.failure.message));
     }
     const request = decoded.success;
-    yield* operate(request, reply, write).pipe(withLogContext({ request_id: request.requestId }));
+    yield* Effect.annotateCurrentSpan({
+      operation: inspectIdentity(request.operation),
+      request_id: inspectIdentity(request.requestId),
+    });
+    yield* (
+      request.operation === "invoke"
+        ? invoke(
+            { members, transport, resolve: resolveMember },
+            request,
+            reply,
+            write,
+            continueWith,
+          )
+        : operate(request, reply, write)
+    ).pipe(
+      Effect.catchCause(reportRequestFailure),
+      withLogContext({ request_id: request.requestId }),
+    );
   });
 
-  const operate = (
+  const operate = Effect.fn("supervisor.operate")((
     request: Request,
     reply: Reply,
     write: Writer,
@@ -159,8 +183,6 @@ const makeSupervisor = Effect.gen(function* () {
             Result.map((found) => memberResult(found)),
           ),
         );
-      case "invoke":
-        return invoke({ members, transport, resolve: resolveMember }, request, reply, write);
       case "lake-start":
       case "lake-install-start":
         return startLake(request, reply, write);
@@ -211,6 +233,7 @@ const makeSupervisor = Effect.gen(function* () {
                     transport,
                     listener,
                     logging: logging(),
+                    tracing: tracing.inspect(),
                     custody: snapshot,
                   })
                 : status(members.registry(), facts, snapshot);
@@ -224,34 +247,42 @@ const makeSupervisor = Effect.gen(function* () {
       default:
         return write(errorFrame(`unknown Botlake operation: ${operation}`));
     }
-  };
+  });
 
   /** Relayed to the workspace's custody as bytes; never waits on the lifecycle lock or a member. */
-  const processRequest = (request: Request, write: Writer) =>
-    Effect.gen(function* () {
-      const resolved = yield* canonicalPath(request.workspace);
-      if (Result.isFailure(resolved)) return yield* write(errorFrame(resolved.failure));
-      const path = resolved.success;
-      const result = yield* Effect.result(
-        custody.request(path, request.operation, request.payload),
-      );
-      if (Result.isFailure(result))
-        yield* Effect.logWarning("custody request failed").pipe(
-          Effect.annotateLogs({
-            member: path,
-            operation: request.operation,
-            error: result.failure.message,
-          }),
-        );
-      yield* write(
-        Result.isSuccess(result)
-          ? frame({ ok: true, result: result.success })
-          : errorFrame(result.failure.message),
-      );
+  const processRequest = Effect.fn("supervisor.processRequest")(function* (
+    request: Request,
+    write: Writer,
+  ) {
+    const resolved = yield* canonicalPath(request.workspace);
+    if (Result.isFailure(resolved)) return yield* write(errorFrame(resolved.failure));
+    const path = resolved.success;
+    yield* Effect.annotateCurrentSpan({
+      member: inspectPath(path),
+      operation: inspectIdentity(request.operation),
     });
+    const result = yield* Effect.result(custody.request(path, request.operation, request.payload));
+    if (Result.isFailure(result))
+      yield* Effect.logWarning("custody request failed").pipe(
+        Effect.annotateLogs({
+          member: path,
+          operation: request.operation,
+          error: result.failure.message,
+        }),
+      );
+    yield* write(
+      Result.isSuccess(result)
+        ? frame({ ok: true, result: result.success })
+        : errorFrame(result.failure.message),
+    );
+  });
 
   /** Go's `up`: an existing member is returned as it is, without installing. */
-  const startLake = (request: Request, reply: Reply, write: Writer) => {
+  const startLake = Effect.fn("supervisor.startLake")(function* (
+    request: Request,
+    reply: Reply,
+    write: Writer,
+  ) {
     const installing = request.operation === "lake-install-start";
     const signal = installing
       ? AbortSignal.any([reply.readEOF, reply.disconnected])
@@ -315,27 +346,26 @@ const makeSupervisor = Effect.gen(function* () {
           : errorFrame(result.failure, diagnostics),
       );
     });
-    return Effect.raceFirst(aborted(signal), start);
-  };
+    yield* Effect.raceFirst(aborted(signal), start);
+  });
 
-  const stopLake = (request: Request, restart: boolean) =>
-    Effect.gen(function* () {
-      const lakeOptions = decodeLakeOptions(request.payload);
-      if (Result.isFailure(lakeOptions)) return Result.fail(lakeOptions.failure.message);
-      return yield* members.locked(
-        Effect.gen(function* () {
-          const found = resolveMember(request.workspace, request.cwd);
-          if (Result.isFailure(found)) return Result.fail(found.failure);
-          const event: LifecycleRequest = restart
-            ? { type: "RESTART", env: lakeOptions.success.env ?? null }
-            : { type: "STOP", reason: "stop" };
-          const settled = yield* members.request(found.success.path, event, request.requestId);
-          if (!restart && settled?.outcome.ok === true)
-            return Result.succeed(memberResult(found.success));
-          return settledMember(found.success.path, settled, "lake is already draining");
-        }),
-      );
-    });
+  const stopLake = Effect.fn("supervisor.stopLake")(function* (request: Request, restart: boolean) {
+    const lakeOptions = decodeLakeOptions(request.payload);
+    if (Result.isFailure(lakeOptions)) return Result.fail(lakeOptions.failure.message);
+    return yield* members.locked(
+      Effect.gen(function* () {
+        const found = resolveMember(request.workspace, request.cwd);
+        if (Result.isFailure(found)) return Result.fail(found.failure);
+        const event: LifecycleRequest = restart
+          ? { type: "RESTART", env: lakeOptions.success.env ?? null }
+          : { type: "STOP", reason: "stop" };
+        const settled = yield* members.request(found.success.path, event, request.requestId);
+        if (!restart && settled?.outcome.ok === true)
+          return Result.succeed(memberResult(found.success));
+        return settledMember(found.success.path, settled, "lake is already draining");
+      }),
+    );
+  });
 
   const settledMember = (
     path: string,
@@ -354,15 +384,13 @@ const makeSupervisor = Effect.gen(function* () {
 
   const handle: HandleRequest = (line, reply) =>
     runPromise(
-      dispatch(line, reply).pipe(
-        Effect.catchCause((cause) => {
-          if (Cause.hasInterruptsOnly(cause)) return Effect.void;
-          const failure = Cause.findErrorOption(cause);
-          if (Option.isSome(failure) && failure.value instanceof CallerGone)
-            return Effect.logInfo("caller disconnected before the reply was written");
-          return Effect.logError("request failed", cause);
-        }),
-      ),
+      Effect.gen(function* () {
+        let tail: InvokeTail | undefined;
+        yield* dispatch(line, reply, (next) => {
+          tail = next;
+        });
+        if (tail !== undefined) yield* tail;
+      }).pipe(Effect.scoped, Effect.catchCause(reportRequestFailure)),
     );
 
   return {
@@ -371,7 +399,7 @@ const makeSupervisor = Effect.gen(function* () {
     fatal: Deferred.await(fatal),
     logLive: custody.logLive,
     refuseStarts: members.beginShutdown,
-    shutdown,
+    shutdown: shutdown(),
     describe: members.describe,
   } satisfies SupervisorOperations;
 });

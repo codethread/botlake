@@ -12,8 +12,9 @@ export function nativeCustodyLayer(home: string) {
   return Layer.succeed(Custody, nativeCustody(home));
 }
 
-const call = <A>(run: () => Promise<A>) =>
-  Effect.tryPromise({ try: run, catch: (cause) => new IoError(cause) });
+const call = Effect.fn("custody.call")(<A>(run: () => Promise<A>) =>
+  Effect.tryPromise({ try: run, catch: (cause) => new IoError(cause) }),
+);
 
 function custody(native: NativeCustody): CustodyHandle {
   return {

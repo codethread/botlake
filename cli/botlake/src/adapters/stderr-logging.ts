@@ -1,10 +1,14 @@
 import { fstatSync, write } from "node:fs";
 
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
+import * as Tracer from "effect/Tracer";
 
 import { LogInspection, type LogStats } from "../ports/logging.ts";
+import { traceIds } from "../ports/tracing.ts";
 
 const newline = Buffer.from("\n");
 const newlineByte = 0x0a;
@@ -69,7 +73,11 @@ function stderrWriter() {
 export const jsonLines = (writeLine: (line: string) => void): Logger.Logger<unknown, void> =>
   Logger.make((options) => {
     const { timestamp, level, message, annotations, cause } = Logger.formatStructured.log(options);
-    writeLine(`${JSON.stringify({ time: timestamp, level, message, ...annotations, cause })}\n`);
+    const span = Context.getOption(options.fiber.context, Tracer.ParentSpan);
+    const ids = Option.isSome(span) ? traceIds(span.value) : {};
+    writeLine(
+      `${JSON.stringify({ time: timestamp, level, message, ...annotations, ...ids, cause })}\n`,
+    );
   });
 
 interface Entry {

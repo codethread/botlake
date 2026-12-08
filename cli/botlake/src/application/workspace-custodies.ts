@@ -46,23 +46,25 @@ const makeWorkspaceCustodies = Effect.gen(function* () {
 
   return {
     // Starts and recoveries hold the lifecycle lock until their spawn settles.
-    open: (workspace) =>
-      Effect.gen(function* () {
-        if (sealed) return yield* refusing();
-        if (custodies.has(workspace)) return;
-        const custody = yield* port.open(workspace);
-        if (sealed) return yield* refusing();
-        custodies.set(workspace, custody);
-      }),
-    request: (workspace, operation, payload) =>
-      Effect.gen(function* () {
-        if (sealed && operation === "process.launch") return yield* refusing();
-        const custody = custodies.get(workspace);
-        if (custody === undefined)
-          return yield* Effect.fail(new CustodyUnavailable("workspace has no process custody"));
-        const env = operation === "process.launch" ? environment.snapshot() : {};
-        return yield* custody.request(operation, payload ?? new Uint8Array(), env);
-      }),
+    open: Effect.fn("workspaceCustodies.open")(function* (workspace: string) {
+      if (sealed) return yield* refusing();
+      if (custodies.has(workspace)) return;
+      const custody = yield* port.open(workspace);
+      if (sealed) return yield* refusing();
+      custodies.set(workspace, custody);
+    }),
+    request: Effect.fn("workspaceCustodies.request")(function* (
+      workspace: string,
+      operation: string,
+      payload: Uint8Array | undefined,
+    ) {
+      if (sealed && operation === "process.launch") return yield* refusing();
+      const custody = custodies.get(workspace);
+      if (custody === undefined)
+        return yield* Effect.fail(new CustodyUnavailable("workspace has no process custody"));
+      const env = operation === "process.launch" ? environment.snapshot() : {};
+      return yield* custody.request(operation, payload ?? new Uint8Array(), env);
+    }),
     snapshot,
     logLive: Effect.suspend(() => {
       // Freeze admission before yielding. Native sealing orders each census against launches

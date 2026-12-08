@@ -48,7 +48,11 @@ export function createRun(home: string, workspace: string, nextId: () => string)
     rmSync(runDir, { recursive: true });
     return path;
   }
-  function spawn(lease: LeasePort, env: Env, childEnv: () => Readonly<Record<string, string>>) {
+  const spawn = Effect.fn("lakeRun.spawn")((
+    lease: LeasePort,
+    env: Env,
+    childEnv: () => Readonly<Record<string, string>>,
+  ) => {
     // The process exists before Effect closes the parent log and lease. Keep its handle
     // through that handoff, even if a close fails and the scoped effect cannot return it.
     let child: Bun.Subprocess<"pipe", number, number> | undefined;
@@ -99,7 +103,7 @@ export function createRun(home: string, workspace: string, nextId: () => string)
         }),
       ),
     );
-  }
+  });
   return { generation, socket, lock, spawn, finish };
 }
 

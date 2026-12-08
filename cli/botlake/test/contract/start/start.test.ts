@@ -70,7 +70,9 @@ async function probe(
         },
       });
     }
+    const began = performance.now();
     const code = await child.exited;
+    const waitedMs = performance.now() - began;
     expect(live.exitCode).toBeNull();
     expect(live.signalCode).toBeNull();
     const logs: unknown[] = (await stderr)
@@ -78,7 +80,7 @@ async function probe(
       .split("\n")
       .map((line): unknown => JSON.parse(line));
     const trace = (await readFile(tracePath, "utf8")).trim().split("\n").filter(Boolean);
-    return { code, home, logs, livePid: live.pid, trace, socketLeft: existsSync(socket) };
+    return { code, home, logs, livePid: live.pid, trace, waitedMs, socketLeft: existsSync(socket) };
   } finally {
     clearTimeout(watchdog);
     child.kill("SIGKILL");
@@ -233,6 +235,36 @@ test("a second signal fences even a drain released while its diagnostic is flush
       members: [{ state: "draining" }],
     }),
   );
+});
+
+test("orderly exit gives a blocked exporter and stderr one shared deadline", async () => {
+  const result = await probe("trace-flush", async ({ signal, waitFor }) => {
+    signal("SIGTERM");
+    await waitFor("trace flush");
+  });
+  expect(result.code).toBe(0);
+  expect(result.socketLeft).toBe(false);
+  expect(result.trace).toEqual([
+    "shutdown",
+    "listener close",
+    "lock close",
+    "trace flush",
+    "trace scope close",
+  ]);
+  expect(result.waitedMs).toBeGreaterThan(1_700);
+  // Allow event loop jitter without allowing a fresh two seconds after the 200 ms trace wait.
+  expect(result.waitedMs).toBeLessThan(2_150);
+});
+
+test("second signal takes exit ownership while the exporter is flushing", async () => {
+  const result = await probe("trace-flush", async ({ signal, waitFor }) => {
+    signal("SIGTERM");
+    await waitFor("trace flush");
+    signal("SIGINT");
+  });
+  expect(result.code).toBe(1);
+  expect(result.trace).toEqual(["shutdown", "listener close", "lock close", "trace flush"]);
+  expect(result.waitedMs).toBeLessThan(200);
 });
 
 // Any value refuses, including the ones Bun may read as off: the supervisor does not guess.

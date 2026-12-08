@@ -6,11 +6,11 @@ import { hostRestartMembers } from "../domain/lake/registry.ts";
 import type { MemberOperations } from "./members.ts";
 
 /** Drain the whole snapshot before restoring any lake, under one lifecycle lock. */
-export function restartHost(
+export const restartHost = Effect.fn("hostOperations.restartHost")(function* (
   members: Pick<MemberOperations, "registry" | "locked" | "request">,
   requestId: string,
-): Effect.Effect<Result.Result<Json, string>> {
-  return members.locked(
+): Effect.fn.Return<Result.Result<Json, string>> {
+  return yield* members.locked(
     Effect.gen(function* () {
       const registry = members.registry();
       if (registry.stopping) return Result.fail("supervisor is stopping");
@@ -47,4 +47,4 @@ export function restartHost(
         : Result.succeed({ ready: true });
     }),
   );
-}
+});

@@ -185,6 +185,7 @@ test("inspect limits invocation and custody samples without losing totals or exp
     stdout: "private-output",
   }));
   const snapshot = buildInspectSnapshot({
+    tracing: { enabled: false, droppedSpans: 0, failedHttpAttempts: 0, lastFailure: null },
     logging: { bufferedBytes: 0, droppedLines: 0, lastWriteError: null },
     facts: {
       pid: 7,

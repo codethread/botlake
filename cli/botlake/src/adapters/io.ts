@@ -19,5 +19,6 @@ export function asError(cause: unknown): Error {
 }
 
 /** Import a throwing runtime API at the adapter boundary without losing its diagnostic. */
-export const io = <A>(read: () => A) =>
-  Effect.try({ try: read, catch: (cause) => new IoError(cause) });
+export const io = Effect.fn("io.read")(<A>(read: () => A) =>
+  Effect.try({ try: read, catch: (cause) => new IoError(cause) }),
+);

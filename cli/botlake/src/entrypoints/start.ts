@@ -30,12 +30,14 @@ import { Supervisor, supervisorLayer } from "../application/supervisor.ts";
 import { workspaceCustodiesLayer } from "../application/workspace-custodies.ts";
 import { Lease } from "../ports/lease.ts";
 import { Listener, ListenerInspection, type BoundListener } from "../ports/listener.ts";
+import { TraceExport } from "../ports/tracing.ts";
 import {
   audienceConfig,
   errorFormatConfig,
   homeConfig,
   noOrphansConfig,
   readConfig,
+  traceEndpointConfig,
 } from "./config.ts";
 import { audienceWarning, printFailure } from "./output.ts";
 import { cliBuildId, cliVersion } from "./version.ts";
@@ -69,8 +71,13 @@ export async function start(): Promise<number> {
       ),
       Layer.provide(adapters),
     );
+    const endpoint = readConfig(traceEndpointConfig);
+    const tracing =
+      endpoint === null
+        ? undefined
+        : (await import("../adapters/trace-export.ts")).traceExportLayer(endpoint, cliVersion);
     return await Effect.runPromise(
-      runSupervisor(home, application, logging).pipe(
+      runSupervisor(home, application, logging, tracing).pipe(
         Effect.provide(Layer.merge(nativeLeaseLayer, unixListenerLayer)),
       ),
     );
@@ -89,6 +96,7 @@ export async function start(): Promise<number> {
 // Leave a short tail of the fatal budget for the final (possibly timeout) diagnostic.
 const exitBudgetMs = 2000;
 const finalWriteMs = 100;
+const traceFlushMs = 200;
 const exitImmediately = Effect.sync(() => process.exit(1));
 
 type Flush = () => Promise<void>;
@@ -104,23 +112,23 @@ async function flushAtExit(flush: Flush, budgetMs: number, onTimeout: () => neve
 }
 
 /** Hard exit leaves native custody trees alone and closes runners' control input via the OS. */
-const abandon = (
-  cause: Cause.Cause<unknown>,
-  logLive: Effect.Effect<void>,
-  logging: ReturnType<typeof stderrLogging>,
-  deadline: number,
-) =>
-  Effect.gen(function* () {
+const abandon = Effect.fn("start.abandon")(
+  function* (
+    cause: Cause.Cause<unknown>,
+    logLive: Effect.Effect<void>,
+    logging: ReturnType<typeof stderrLogging>,
+    deadline: number,
+  ) {
     yield* Effect.logFatal("supervisor failed; exiting without draining lakes", cause);
     yield* logLive.pipe(
       Effect.timeout(Math.max(0, deadline - performance.now() - finalWriteMs)),
       Effect.catchCause((error) => Effect.logError("could not report live custody", error)),
     );
     yield* Effect.promise(logging.flush);
-  }).pipe(
-    Effect.onError(() => exitImmediately),
-    Effect.andThen(exitImmediately),
-  );
+  },
+  Effect.onError(() => exitImmediately),
+  Effect.andThen(exitImmediately),
+);
 
 class SupervisorAlreadyRunning extends Error {
   readonly _tag = "SupervisorAlreadyRunning";
@@ -131,6 +139,7 @@ export function runSupervisor(
   home: string,
   application: Layer.Layer<Supervisor, never, typeof ListenerInspection.Identifier>,
   logging = stderrLogging(),
+  tracing?: Layer.Layer<never>,
 ) {
   let phase: "binding" | "serving" | "abandoning" = "binding";
   let watchingLock = true;
@@ -163,78 +172,77 @@ export function runSupervisor(
       cleanup();
       return Effect.void;
     });
-  const prepare = (signalScope: Scope.Scope, resources: Scope.Scope) =>
-    Effect.gen(function* () {
-      const lease = yield* Lease;
-      const listen = yield* Listener;
-      yield* io(() => mkdirSync(home, { recursive: true, mode: 0o700 }));
-      const lockPath = join(home, "botlake.lock");
-      const lock = yield* lease.tryAcquire(lockPath);
-      if (lock === null)
-        return yield* Effect.fail(new SupervisorAlreadyRunning("Botlake is already running"));
-      // LIFO: disarm the watchdog just before the lease's own release, after socket cleanup.
-      yield* Effect.addFinalizer(() =>
-        unlessAbandoning(() => {
-          watchingLock = false;
-        }),
-      );
-      const checkLock = yield* io(() => instanceLockCheck(lockPath, lock));
-      const socket = join(home, "botlake.sock");
-      // Only the lock holder may remove a socket left by a supervisor that died.
-      yield* io(() => {
-        checkLock();
-        rmSync(socket, { force: true });
-      });
-      let listener: BoundListener;
-      const context = yield* Layer.buildWithScope(
-        application.pipe(
-          Layer.provide(Layer.succeed(ListenerInspection, () => listener.inspect())),
-        ),
-        resources,
-      );
-      const supervisor = Context.get(context, Supervisor);
-      const listenerFailed = Deferred.makeUnsafe<Cause.Cause<unknown>>();
-      listener = yield* Effect.acquireRelease(
-        Effect.tryPromise({
-          try: () =>
-            listen(
-              socket,
-              (line, reply) =>
-                phase === "serving" ? supervisor.handle(line, reply) : Promise.resolve(),
-              (error) => {
-                Deferred.doneUnsafe(listenerFailed, Effect.succeed(Cause.die(error)));
-              },
-            ),
-          catch: (cause) => new IoError(cause),
-        }),
-        (bound) =>
-          Effect.suspend(() => {
-            if (phase === "abandoning") return Effect.never;
-            return Effect.promise(async () => {
-              checkLock();
-              await bound.close();
-            });
-          }).pipe(
-            Effect.andThen(
-              unlessAbandoning(() => {
-                checkLock();
-                rmSync(socket, { force: true });
-              }),
-            ),
-            // A lost lock makes it unsafe to close/unlink even before ready. Do not return
-            // with a bound listener holding the process open.
-            Effect.catchCause((cause) => fail(cause, supervisor)),
-          ),
-      );
-
-      // Keep the signal handler installed even while orderly socket and lease cleanup runs.
-      const signalled = yield* Scope.provide(signalScope)(
-        terminationSignals(supervisor, logging, seizeExit),
-      );
-      return { supervisor, listenerFailed, signalled, checkLock };
+  // The application captures this context for every request and member fiber.
+  // As with the serve loop, do not install a parent span during scope wiring.
+  const prepare = Effect.fnUntraced(function* (signalScope: Scope.Scope, resources: Scope.Scope) {
+    const lease = yield* Lease;
+    const listen = yield* Listener;
+    yield* io(() => mkdirSync(home, { recursive: true, mode: 0o700 }));
+    const lockPath = join(home, "botlake.lock");
+    const lock = yield* lease.tryAcquire(lockPath);
+    if (lock === null)
+      return yield* Effect.fail(new SupervisorAlreadyRunning("Botlake is already running"));
+    // LIFO: disarm the watchdog just before the lease's own release, after socket cleanup.
+    yield* Effect.addFinalizer(() =>
+      unlessAbandoning(() => {
+        watchingLock = false;
+      }),
+    );
+    const checkLock = yield* io(() => instanceLockCheck(lockPath, lock));
+    const socket = join(home, "botlake.sock");
+    // Only the lock holder may remove a socket left by a supervisor that died.
+    yield* io(() => {
+      checkLock();
+      rmSync(socket, { force: true });
     });
+    let listener: BoundListener;
+    const context = yield* Layer.buildWithScope(
+      application.pipe(Layer.provide(Layer.succeed(ListenerInspection, () => listener.inspect()))),
+      resources,
+    );
+    const supervisor = Context.get(context, Supervisor);
+    const listenerFailed = Deferred.makeUnsafe<Cause.Cause<unknown>>();
+    listener = yield* Effect.acquireRelease(
+      Effect.tryPromise({
+        try: () =>
+          listen(
+            socket,
+            (line, reply) =>
+              phase === "serving" ? supervisor.handle(line, reply) : Promise.resolve(),
+            (error) => {
+              Deferred.doneUnsafe(listenerFailed, Effect.succeed(Cause.die(error)));
+            },
+          ),
+        catch: (cause) => new IoError(cause),
+      }),
+      (bound) =>
+        Effect.suspend(() => {
+          if (phase === "abandoning") return Effect.never;
+          return Effect.promise(async () => {
+            checkLock();
+            await bound.close();
+          });
+        }).pipe(
+          Effect.andThen(
+            unlessAbandoning(() => {
+              checkLock();
+              rmSync(socket, { force: true });
+            }),
+          ),
+          // A lost lock makes it unsafe to close/unlink even before ready. Do not return
+          // with a bound listener holding the process open.
+          Effect.catchCause((cause) => fail(cause, supervisor)),
+        ),
+    );
 
-  const program = Effect.gen(function* () {
+    // Keep the signal handler installed even while orderly socket and lease cleanup runs.
+    const signalled = yield* Scope.provide(signalScope)(
+      terminationSignals(supervisor, logging, seizeExit),
+    );
+    return { supervisor, listenerFailed, signalled, checkLock };
+  });
+
+  const serve = Effect.fnUntraced(function* (traceScope: Scope.Closeable) {
     const signalScope = yield* Effect.scope;
     const resources = yield* Scope.make();
     const { supervisor, listenerFailed, signalled, checkLock } = yield* prepare(
@@ -290,6 +298,30 @@ export function runSupervisor(
         );
         yield* supervisor.shutdown.pipe(logging.exitLogs);
         yield* Scope.close(resources, Exit.void);
+        // One hard deadline covers exporter flush, exporter scope close and the stderr tail.
+        // Keep the signal handlers and fatal watcher alive throughout this phase.
+        const deadline = performance.now() + exitBudgetMs;
+        const watchdog = setTimeout(
+          () => process.exit(phase === "abandoning" ? 1 : 0),
+          Math.max(0, deadline - performance.now()),
+        );
+        yield* Effect.gen(function* () {
+          const { flush } = yield* TraceExport;
+          yield* flush.pipe(
+            Effect.timeoutOption(
+              Math.max(0, Math.min(traceFlushMs, deadline - performance.now() - finalWriteMs)),
+            ),
+            logging.exitLogs,
+          );
+          yield* Scope.close(traceScope, Exit.void);
+          yield* Effect.promise(logging.flush);
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              clearTimeout(watchdog);
+            }),
+          ),
+        );
       });
 
       // Watch through socket teardown. A fatal notification must not join the orderly fiber
@@ -305,17 +337,14 @@ export function runSupervisor(
       return 0;
     }).pipe(Effect.catchCause((cause) => fail(cause, supervisor)));
   });
-  return program.pipe(
-    Effect.tap((code) =>
-      Effect.promise(() =>
-        flushAtExit(logging.flush, exitBudgetMs, () =>
-          process.exit(phase === "abandoning" ? 1 : code),
-        ),
-      ),
-    ),
-    Effect.scoped,
-    Effect.provide(logging.layer),
-  );
+  return Effect.gen(function* () {
+    const traceScope = yield* Scope.make();
+    return yield* Effect.gen(function* () {
+      if (tracing === undefined) return yield* serve(traceScope);
+      const context = yield* Layer.buildWithScope(tracing, traceScope);
+      return yield* serve(traceScope).pipe(Effect.provideContext(context));
+    }).pipe(Effect.onError((cause) => Scope.close(traceScope, Exit.failCause(cause))));
+  }).pipe(Effect.scoped, Effect.provide(logging.layer));
 }
 
 /** A flock belongs to the open inode, not its name. An unlinked/replaced path no longer fences a

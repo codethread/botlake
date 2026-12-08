@@ -34,15 +34,17 @@ export class HandlerFailure extends Error {
 }
 
 /** Preserve the command's original failure for the renderer. */
-const commandEffect = (run: () => Promise<void>) =>
-  Effect.tryPromise({ try: run, catch: (cause) => new HandlerFailure(cause) });
+const commandEffect = Effect.fn("cli.command")((run: () => Promise<void>) =>
+  Effect.tryPromise({ try: run, catch: (cause) => new HandlerFailure(cause) }),
+);
 
 /** A malformed BL_ERROR_FORMAT fails the command before it acts. */
-const attempt = (run: () => Promise<void>) =>
+const attempt = Effect.fn("cli.attempt")((run: () => Promise<void>) =>
   commandEffect(async () => {
     readConfig(errorFormatConfig);
     await run();
-  });
+  }),
+);
 
 const optional = (flag: Flag.Flag<string>) =>
   flag.pipe(
@@ -154,7 +156,7 @@ const inspect = admin(
   "inspect",
   "Show a diagnostic snapshot of the supervisor",
   `Show a read-only diagnostic snapshot of the running supervisor, its members, in-flight
-invocations, connections, buffers and process custody. ${home}`,
+invocations, connections, buffers, trace export and process custody. ${home}`,
 ).pipe(Command.unlisted);
 
 const envChanges = `Changes apply to future supervisor-launched processes that inherit its environment. Running

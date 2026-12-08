@@ -61,7 +61,7 @@ export function nativeJobs(
   load: () => Pick<Native, "newJobCancel" | "runOwnedJob"> = loadNative,
 ): JobsPort {
   return {
-    run: (spec, observeUncertainExit) =>
+    run: Effect.fn("jobs.run")((spec: JobSpec, observeUncertainExit?: ObserveUncertainExit) =>
       Effect.acquireUseRelease(
         Effect.try({ try: () => start(load(), spec, observeUncertainExit), catch: jobFailure }),
         (job) => Effect.tryPromise({ try: () => job.exit, catch: jobFailure }),
@@ -72,6 +72,7 @@ export function nativeJobs(
             ? Effect.tryPromise({ try: () => job.stop(), catch: jobFailure })
             : Effect.void,
       ),
+    ),
   };
 }
 

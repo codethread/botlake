@@ -17,9 +17,11 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as Tracer from "effect/Tracer";
 
 import {
   admittance,
@@ -45,6 +47,7 @@ import {
 import type { DrainReason } from "../domain/wire/client.ts";
 import { LakeHost, type HostedMember } from "../ports/lake-host.ts";
 import { SupervisorIds } from "../ports/supervisor-runtime.ts";
+import { traceIds } from "../ports/tracing.ts";
 import { WorkspaceCustodies } from "../ports/workspace-custodies.ts";
 import { inspectIdentity, inspectPath, inspectionSampleLimit } from "./inspection-limits.ts";
 import { invocationInspection } from "./invocation-inspection.ts";
@@ -160,7 +163,11 @@ interface Runtime {
   released: Effect.Effect<void>;
   /** The lifecycle request in progress, answered by the machine's settle command. */
   pending:
-    | { readonly verdict: Deferred.Deferred<Settled>; readonly requestId?: string }
+    | {
+        readonly verdict: Deferred.Deferred<Settled>;
+        readonly requestId?: string;
+        readonly trace?: Tracer.ExternalSpan;
+      }
     | undefined;
   /**
    * Relays admitted to the current generation, by invocation ID. Admission is a read of the
@@ -273,16 +280,21 @@ const makeMembers = Effect.gen(function* () {
       }
       histories.set(path, history);
     }
+    const pending = runtimes.get(path)?.pending;
     if (changed)
       log("info", "lake transition", {
-        request_id: runtimes.get(path)?.pending?.requestId,
+        request_id: pending?.requestId,
+        ...(pending?.trace === undefined ? {} : traceIds(pending.trace)),
         member: path,
         generation,
         from,
         to: after.value,
         event: event.type,
       });
-    for (const command of step.commands) execute(path, command, generation);
+    for (const command of step.commands) {
+      const effect = execute(path, command, generation);
+      runSync(pending?.trace === undefined ? effect : Effect.withParentSpan(effect, pending.trace));
+    }
     return step;
   };
 
@@ -306,13 +318,24 @@ const makeMembers = Effect.gen(function* () {
   const live = (runtime: Runtime, generation: string) =>
     runtime.current?.id === generation ? runtime.current : undefined;
 
-  const execute = (path: string, command: MemberCommand, current: string | undefined): void => {
+  const execute = Effect.fn("members.command")(function* (
+    path: string,
+    command: MemberCommand,
+    current: string | undefined,
+  ) {
     const runtime = runtimeOf(path);
     const fields = {
       request_id: runtime.pending?.requestId,
       member: path,
       generation: "generation" in command ? command.generation : current,
     };
+    yield* Effect.annotateCurrentSpan({
+      member: inspectPath(path),
+      command: command.type,
+      generation: fields.generation,
+    });
+    const span = yield* Effect.option(Effect.currentSpan);
+    const correlation = Option.isSome(span) ? traceIds(span.value) : {};
     switch (command.type) {
       case "spawn":
         spawn(path, runtime, command.env, command.operation);
@@ -360,10 +383,10 @@ const makeMembers = Effect.gen(function* () {
         break;
       }
       case "publish":
-        log("info", "lake published", fields);
+        log("info", "lake published", { ...fields, ...correlation });
         break;
       case "withdraw":
-        log("info", "lake withdrawn", fields);
+        log("info", "lake withdrawn", { ...fields, ...correlation });
         break;
       case "closeAdmission":
         for (const onDrain of runtime.relays.values()) onDrain(command.reason);
@@ -401,10 +424,10 @@ const makeMembers = Effect.gen(function* () {
         settle(path, runtime, command.operation, command.outcome, current);
         break;
       case "anomaly":
-        log("warning", command.message, fields);
+        log("warning", command.message, { ...fields, ...correlation });
         break;
     }
-  };
+  });
 
   const spawn = (path: string, runtime: Runtime, env: Env, operation: Operation) => {
     const previous = runtime.released;
@@ -548,11 +571,13 @@ const makeMembers = Effect.gen(function* () {
     outcome: Outcome,
     generation: string | undefined,
   ) => {
+    const pending = runtime.pending;
     const fields = {
       member: path,
       generation,
       operation,
-      request_id: runtime.pending?.requestId,
+      request_id: pending?.requestId,
+      ...(pending?.trace === undefined ? {} : traceIds(pending.trace)),
     };
     if (outcome.ok) log("info", `lake ${operation} settled`, fields);
     else if (operation === "recovery" && registry.stopping)
@@ -560,7 +585,6 @@ const makeMembers = Effect.gen(function* () {
     else if (operation === "recovery")
       log("error", `Lake recovery failed for ${path}: ${outcome.message}`, fields);
     else log("warning", `lake ${operation} failed: ${outcome.message}`, fields);
-    const pending = runtime.pending;
     runtime.pending = undefined;
     if (pending !== undefined)
       Deferred.doneUnsafe(
@@ -569,16 +593,32 @@ const makeMembers = Effect.gen(function* () {
       );
   };
 
-  const request = (path: string, event: LifecycleRequest, requestId?: string) =>
-    Effect.suspend(() => {
-      const runtime = runtimeOf(path);
-      const pending = Deferred.makeUnsafe<Settled>();
-      runtime.pending =
-        requestId === undefined ? { verdict: pending } : { verdict: pending, requestId };
-      if (feed(path, event).accepted) return Deferred.await(pending);
-      runtime.pending = undefined;
-      return Effect.undefined;
-    });
+  const request = Effect.fn("members.request")(function* (
+    path: string,
+    event: LifecycleRequest,
+    requestId?: string,
+  ) {
+    yield* Effect.annotateCurrentSpan({ member: inspectPath(path), operation: event.type });
+    const span = yield* Effect.option(Effect.currentSpan);
+    const runtime = runtimeOf(path);
+    const pending = Deferred.makeUnsafe<Settled>();
+    runtime.pending = {
+      verdict: pending,
+      ...(requestId === undefined ? {} : { requestId }),
+      ...(Option.isNone(span)
+        ? {}
+        : {
+            trace: Tracer.externalSpan({
+              traceId: span.value.traceId,
+              spanId: span.value.spanId,
+              sampled: span.value.sampled,
+            }),
+          }),
+    };
+    if (feed(path, event).accepted) return yield* Deferred.await(pending);
+    runtime.pending = undefined;
+    return yield* Effect.undefined;
+  });
 
   const members: MemberOperations = {
     registry: () => registry,

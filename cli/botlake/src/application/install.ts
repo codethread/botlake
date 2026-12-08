@@ -29,7 +29,7 @@ const makeInstaller = Effect.gen(function* () {
   const scope = yield* Scope.fork(yield* Effect.scope);
   const active = yield* Scope.provide(scope)(FiberSet.make<Result.Result<string, string>>());
   const fenced = new Map<string, string>();
-  const install = Effect.fnUntraced(function* (
+  const install = Effect.fn("installer.install")(function* (
     path: string,
     env: Readonly<Record<string, string>>,
     requestedAt: bigint,
@@ -71,7 +71,7 @@ const makeInstaller = Effect.gen(function* () {
 
 export const installerLayer = Layer.effect(Installer, makeInstaller);
 
-const installLake = Effect.fnUntraced(function* (
+const installLake = Effect.fn("installer.installLake")(function* (
   jobs: CapturedJobsPort,
   path: string,
   env: Readonly<Record<string, string>>,

@@ -4,6 +4,7 @@
     ".": {
       "entry": [
         "scripts/*.ts",
+        "scripts/oxlint-supervisor.mjs",
         "scripts/mail-graph/!({fixture,peers}).ts",
         "scripts/profiling/ts-hotpaths.ts",
         "cli/crates/custody/proof/{run,probe}.ts",

@@ -48,6 +48,22 @@ export const noColorConfig = defined("NO_COLOR");
 export const audienceConfig = defined("BL_AUDIENCE");
 export const noOrphansConfig = defined("BUN_FEATURE_FLAG_NO_ORPHANS");
 
+/** Only start reads the full collector URL; absence disables export. */
+export const traceEndpointConfig = Config.String("BL_OTLP_ENDPOINT").pipe(
+  Config.option,
+  Config.mapEffect(
+    Option.match({
+      onNone: () => Effect.succeed(null),
+      onSome: (value) => {
+        const url = URL.parse(value);
+        return url !== null && (url.protocol === "http:" || url.protocol === "https:")
+          ? Effect.succeed(url.href)
+          : Effect.fail(invalid("BL_OTLP_ENDPOINT must be an HTTP(S) URL"));
+      },
+    }),
+  ),
+);
+
 /** The caller's whole environment, to seed a child's. */
 export function callerEnv(): Record<string, string> {
   return Object.fromEntries(

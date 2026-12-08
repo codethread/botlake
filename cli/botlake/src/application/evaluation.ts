@@ -27,30 +27,33 @@ export type Ending =
  * natively. An interrupt kills the group and waits for the leader; as in Go's context, an interrupt
  * at or after `deadlineAt` still reports the deadline.
  */
-export const runEvaluator = (spec: JobSpec, deadlineAt: number, interrupted: Promise<number>) =>
-  Effect.gen(function* () {
-    const jobs = yield* Jobs;
-    const job = yield* Effect.forkChild(jobs.run(spec));
-    const first = yield* Effect.raceFirst(
-      Fiber.await(job).pipe(Effect.map((exit) => ({ exit }))),
-      Effect.promise(() => interrupted).pipe(Effect.map((at) => ({ at }))),
-    );
-    if ("exit" in first)
-      return Exit.match(first.exit, {
-        onSuccess: (exit): Ending => (exit.killed ? { kind: "deadline" } : { kind: "exit", exit }),
-        onFailure: (cause): Ending => ({ kind: "failed", error: errorOf(cause) }),
-      });
-    const reason: Kill = first.at >= deadlineAt ? "deadline" : "interrupt";
-    yield* Fiber.interrupt(job);
-    const stopped = yield* Fiber.await(job);
-    // The port joins a failed wait for the leader to the interruption's cause.
-    const failure = Exit.isFailure(stopped) ? Cause.findError(stopped.cause) : undefined;
-    if (failure !== undefined && Result.isSuccess(failure))
-      return { kind: "stop-failed", reason, error: failure.success } satisfies Ending;
-    return reason === "deadline"
-      ? ({ kind: "deadline" } satisfies Ending)
-      : ({ kind: "interrupt" } satisfies Ending);
-  });
+export const runEvaluator = Effect.fn("evaluation.runEvaluator")(function* (
+  spec: JobSpec,
+  deadlineAt: number,
+  interrupted: Promise<number>,
+) {
+  const jobs = yield* Jobs;
+  const job = yield* Effect.forkChild(jobs.run(spec));
+  const first = yield* Effect.raceFirst(
+    Fiber.await(job).pipe(Effect.map((exit) => ({ exit }))),
+    Effect.promise(() => interrupted).pipe(Effect.map((at) => ({ at }))),
+  );
+  if ("exit" in first)
+    return Exit.match(first.exit, {
+      onSuccess: (exit): Ending => (exit.killed ? { kind: "deadline" } : { kind: "exit", exit }),
+      onFailure: (cause): Ending => ({ kind: "failed", error: errorOf(cause) }),
+    });
+  const reason: Kill = first.at >= deadlineAt ? "deadline" : "interrupt";
+  yield* Fiber.interrupt(job);
+  const stopped = yield* Fiber.await(job);
+  // The port joins a failed wait for the leader to the interruption's cause.
+  const failure = Exit.isFailure(stopped) ? Cause.findError(stopped.cause) : undefined;
+  if (failure !== undefined && Result.isSuccess(failure))
+    return { kind: "stop-failed", reason, error: failure.success } satisfies Ending;
+  return reason === "deadline"
+    ? ({ kind: "deadline" } satisfies Ending)
+    : ({ kind: "interrupt" } satisfies Ending);
+});
 
 function errorOf(cause: Cause.Cause<Error>): Error {
   const error = Cause.findError(cause);

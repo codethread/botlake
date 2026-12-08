@@ -19,72 +19,76 @@ const rejectedReplyLimit = 4 * 1024 * 1024 + 1;
  * caller; `node:http` has no such queue. See test/contract/transport/saturation-probe.ts.
  */
 export const nodeHttpTransport: LakeTransportPort = {
-  post: (socket, body, observeBuffer) =>
-    Effect.gen(function* () {
-      let incoming: IncomingMessage | undefined;
-      let rejectedBytes = 0;
-      let call: ClientRequest | undefined;
-      const cancel = Effect.sync(() => {
-        call?.destroy();
-      });
-      yield* Effect.addFinalizer(() => cancel);
-      const reply = yield* Effect.callback<IncomingMessage, LakeRequestFailed>((resume) => {
-        const req = request(
-          {
-            socketPath: socket,
-            path: "/v1/invoke",
-            method: "POST",
-            agent: false,
-            headers: { "content-type": "application/json", "content-length": body.byteLength },
-          },
-          (response) => {
-            incoming = response;
-            resume(Effect.succeed(response));
-          },
+  // The exchange is already covered by invoke.open; the scope lives through the relay.
+  post: Effect.fnUntraced(function* (
+    socket: string,
+    body: Uint8Array,
+    observeBuffer?: (read: () => number) => void,
+  ) {
+    let incoming: IncomingMessage | undefined;
+    let rejectedBytes = 0;
+    let call: ClientRequest | undefined;
+    const cancel = Effect.sync(() => {
+      call?.destroy();
+    });
+    yield* Effect.addFinalizer(() => cancel);
+    const reply = yield* Effect.callback<IncomingMessage, LakeRequestFailed>((resume) => {
+      const req = request(
+        {
+          socketPath: socket,
+          path: "/v1/invoke",
+          method: "POST",
+          agent: false,
+          headers: { "content-type": "application/json", "content-length": body.byteLength },
+        },
+        (response) => {
+          incoming = response;
+          resume(Effect.succeed(response));
+        },
+      );
+      call = req;
+      observeBuffer?.(() => req.writableLength + (incoming?.readableLength ?? 0) + rejectedBytes);
+      const fail = (cause: unknown) => {
+        resume(
+          Effect.fail(
+            new LakeRequestFailed({ message: `lake request failed: ${String(cause)}`, cause }),
+          ),
         );
-        call = req;
-        observeBuffer?.(() => req.writableLength + (incoming?.readableLength ?? 0) + rejectedBytes);
-        const fail = (cause: unknown) => {
-          resume(
-            Effect.fail(
-              new LakeRequestFailed({ message: `lake request failed: ${String(cause)}`, cause }),
-            ),
-          );
-        };
-        req.on("error", fail);
-        // A lake never upgrades; the request would otherwise wait for a response that never comes.
-        req.on("upgrade", (response, connection) => {
-          connection.destroy();
-          resume(
-            Effect.fail(
-              new LakeRequestFailed({
-                message: `lake rejected invocation: unexpected ${response.statusCode ?? 0} upgrade`,
-                status: response.statusCode ?? 0,
-              }),
-            ),
-          );
-        });
-        // A normal close after headers already settled the request; only a missing reply is a failure.
-        req.on("close", () => {
-          if (incoming === undefined) fail("connection closed before a reply");
-        });
-        req.end(body);
-        return cancel;
-      });
-      if (reply.statusCode !== 200) {
-        const raw = yield* Effect.promise(() =>
-          readAtMost(reply, rejectedReplyLimit, (length) => {
-            rejectedBytes = length;
-          }),
+      };
+      req.on("error", fail);
+      // A lake never upgrades; the request would otherwise wait for a response that never comes.
+      req.on("upgrade", (response, connection) => {
+        connection.destroy();
+        resume(
+          Effect.fail(
+            new LakeRequestFailed({
+              message: `lake rejected invocation: unexpected ${response.statusCode ?? 0} upgrade`,
+              status: response.statusCode ?? 0,
+            }),
+          ),
         );
-        rejectedBytes = 0;
-        return yield* new LakeRequestFailed({
-          message: `lake rejected invocation: ${raw.trim()}`,
-          status: reply.statusCode ?? 0,
-        });
-      }
-      return Stream.fromAsyncIterable(chunks(reply), (cause) => new LakeStreamLost({ cause }));
-    }),
+      });
+      // A normal close after headers already settled the request; only a missing reply is a failure.
+      req.on("close", () => {
+        if (incoming === undefined) fail("connection closed before a reply");
+      });
+      req.end(body);
+      return cancel;
+    });
+    if (reply.statusCode !== 200) {
+      const raw = yield* Effect.promise(() =>
+        readAtMost(reply, rejectedReplyLimit, (length) => {
+          rejectedBytes = length;
+        }),
+      );
+      rejectedBytes = 0;
+      return yield* new LakeRequestFailed({
+        message: `lake rejected invocation: ${raw.trim()}`,
+        status: reply.statusCode ?? 0,
+      });
+    }
+    return Stream.fromAsyncIterable(chunks(reply), (cause) => new LakeStreamLost({ cause }));
+  }),
 };
 
 /**

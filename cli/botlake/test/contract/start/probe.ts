@@ -3,13 +3,13 @@ import { join } from "node:path";
 
 import { Cause, Deferred, Effect, Layer } from "effect";
 
-import { io } from "../../../src/adapters/io.ts";
 import { listenUnix } from "../../../src/adapters/listener.ts";
 import { stderrLogging } from "../../../src/adapters/stderr-logging.ts";
 import { Supervisor } from "../../../src/application/supervisor.ts";
 import { runSupervisor } from "../../../src/entrypoints/start.ts";
 import { Lease } from "../../../src/ports/lease.ts";
 import { Listener } from "../../../src/ports/listener.ts";
+import { TraceExport } from "../../../src/ports/tracing.ts";
 
 const home = process.env["BL_HOME"];
 if (home === undefined) throw new Error("probe requires a disposable BL_HOME");
@@ -97,7 +97,7 @@ const supervisor = Layer.succeed(Supervisor, {
 const lease = Layer.succeed(Lease, {
   tryAcquire: (path) =>
     Effect.acquireRelease(
-      io(() => openSync(path, "wx")),
+      Effect.sync(() => openSync(path, "wx")),
       (fd) =>
         Effect.gen(function* () {
           record("lock close");
@@ -125,15 +125,38 @@ const listenerLayer = Layer.succeed(Listener, async (path, handle, onFailure) =>
   };
 });
 
+const traceFlush = mode === "trace-flush";
 const logging =
-  heldSecondSignal || mode === "wedged-report"
+  heldSecondSignal || mode === "wedged-report" || traceFlush
     ? stderrLogging(async (line) => {
         if (line.includes("second termination signal")) await Bun.sleep(25);
         writeSync(2, line);
-        if (mode === "wedged-report") await new Promise<void>(() => {});
+        if (mode === "wedged-report" || traceFlush) await new Promise<void>(() => {});
       })
     : undefined;
 
+const tracing = traceFlush
+  ? Layer.effect(
+      TraceExport,
+      Effect.gen(function* () {
+        const defaults = yield* TraceExport;
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            record("trace scope close");
+          }),
+        );
+        return {
+          ...defaults,
+          flush: Effect.sync(() => {
+            record("trace flush");
+          }).pipe(Effect.andThen(Effect.never)),
+        };
+      }),
+    )
+  : undefined;
+
 process.exitCode = await Effect.runPromise(
-  runSupervisor(home, supervisor, logging).pipe(Effect.provide(Layer.merge(lease, listenerLayer))),
+  runSupervisor(home, supervisor, logging, tracing).pipe(
+    Effect.provide(Layer.merge(lease, listenerLayer)),
+  ),
 );

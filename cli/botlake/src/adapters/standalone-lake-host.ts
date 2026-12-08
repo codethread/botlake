@@ -18,6 +18,7 @@ export function standaloneLakeHostLayer(home: string, exitGraceMs = 2_000) {
     const lease = yield* Lease;
     const env = yield* SupervisorEnv;
     const nextId = yield* SupervisorIds;
+    // The member-scoped observer and exit finalizers outlive the start request.
     const start = Effect.fnUntraced(function* (workspace: string, launchEnv: Env) {
       const queue = yield* makeReplyQueue;
       const run = yield* io(() => createRun(home, workspace, nextId));
@@ -120,11 +121,12 @@ export function standaloneLakeHostLayer(home: string, exitGraceMs = 2_000) {
         nextReply: channel.next,
         kill,
         activate: write(encodeActivate(generation), false),
-        drain: (reason, finishMs) =>
-          Effect.suspend(() => {
+        drain: Effect.fn("lakeHost.drain")(
+          (reason: Parameters<HostedMember["drain"]>[0], finishMs: number) => {
             draining = true;
             return write(encodeDrain(generation, reason, finishMs), true);
-          }),
+          },
+        ),
       } satisfies HostedMember;
     }, Effect.uninterruptible);
     return { start };
