@@ -2,7 +2,7 @@
 //! `cli/botlake/test/vectors/custody/` for shared behavior.
 #![cfg(any(target_os = "macos", target_os = "linux"))]
 
-use botlake_custody::ledger::{Custody, Env, Reply, SystemClock};
+use botlake_custody::ledger::{Custody, Env, Error, ErrorKind, Reply, SystemClock};
 use botlake_custody::platform::Native;
 use futures_executor::{ThreadPool, block_on};
 use serde_json::{Value, json};
@@ -70,30 +70,16 @@ impl Replay {
     }
 
     fn wire(&mut self, operation: &str, payload: Value) -> Value {
-        let mut frame = self.raw(operation, payload);
-        match frame.get_mut("result") {
-            Some(Value::Array(records)) => {
-                for record in records {
-                    self.normalise_record(record);
+        match self.request(operation, payload) {
+            Ok(mut result) => {
+                match &mut result {
+                    Value::Array(records) => {
+                        for record in records {
+                            self.normalise_record(record);
+                        }
+                    }
+                    record => self.normalise_record(record),
                 }
-            }
-            Some(result) => self.normalise_record(result),
-            None => {}
-        }
-        frame
-    }
-
-    fn raw(&self, operation: &str, payload: Value) -> Value {
-        let reply = self
-            .custody
-            .request(operation, payload.to_string().as_bytes(), &self.env);
-        let result = match reply {
-            Reply::Ready(result) => result,
-            Reply::Later(pending) => block_on(pending),
-        };
-        match result {
-            Ok(bytes) => {
-                let result: Value = serde_json::from_slice(&bytes).unwrap();
                 json!({ "ok": true, "result": result })
             }
             Err(error) => json!({
@@ -101,6 +87,17 @@ impl Replay {
                 "error": { "code": "botlake", "type": "error", "message": error.message }
             }),
         }
+    }
+
+    fn request(&self, operation: &str, payload: Value) -> Result<Value, Error> {
+        let reply = self
+            .custody
+            .request(operation, payload.to_string().as_bytes(), &self.env);
+        let bytes = match reply {
+            Reply::Ready(result) => result,
+            Reply::Later(pending) => block_on(pending),
+        }?;
+        Ok(serde_json::from_slice(&bytes).unwrap())
     }
 
     fn normalise_record(&mut self, record: &mut Value) {
@@ -349,8 +346,15 @@ fn replays_recorded_custody_traces() {
     let key = "missing-versus-empty-env";
     let (launch, before, handle) =
         r.running(key, PARKED, Some(json!({ "BOTLAKE_CUSTODY_PARITY_A": "" })));
-    let retry = r.launch(key, PARKED, Some(json!({ "BOTLAKE_CUSTODY_PARITY_B": "" })));
-    assert_eq!(retry["ok"], false, "{retry}");
+    let retry = r.request(
+        "process.launch",
+        json!({
+            "owner": OWNER,
+            "key": key,
+            "launch_spec": r.spec(PARKED, Some(json!({ "BOTLAKE_CUSTODY_PARITY_B": "" })))
+        }),
+    );
+    assert_eq!(retry.unwrap_err().kind, ErrorKind::Conflict);
     let retained = r.get(&handle);
     let cancel = r.cancel(&handle, OWNER);
     r.expect(
@@ -483,12 +487,14 @@ fn replays_recorded_custody_traces() {
         &["/bin/true"],
         Some(json!({ "BOTLAKE_CUSTODY_PROBE=suffix": "value" })),
     );
-    let refused = r.raw(
-        "process.launch",
-        json!({ "owner": OWNER, "key": key, "launch_spec": spec }),
-    );
-    assert_eq!(refused["result"]["phase"], "terminal");
-    assert!(refused["result"]["launch_failure"]["message"].is_string());
+    let refused = r
+        .request(
+            "process.launch",
+            json!({ "owner": OWNER, "key": key, "launch_spec": spec }),
+        )
+        .unwrap();
+    assert_eq!(refused["phase"], "terminal");
+    assert!(refused["launch_failure"]["message"].is_string());
 
     let key = "env-value-with-nul";
     let launch = r.launch(
@@ -529,5 +535,9 @@ fn replays_recorded_custody_traces() {
             "observed_exit": { "code": 37, "signal": null }
         })
     );
-    assert_eq!(r.launch("late", PARKED, None)["ok"], false);
+    let late = r.request(
+        "process.launch",
+        json!({ "owner": OWNER, "key": "late", "launch_spec": r.spec(PARKED, None) }),
+    );
+    assert_eq!(late.unwrap_err().kind, ErrorKind::Closed);
 }

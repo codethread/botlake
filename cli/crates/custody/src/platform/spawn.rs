@@ -270,4 +270,23 @@ mod tests {
             entries[2].join(command).as_os_str().as_bytes()
         );
     }
+
+    #[test]
+    fn lookup_does_not_lexically_clean_path_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        fs::create_dir_all(target.join("nested")).unwrap();
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(target.join("nested"), &link).unwrap();
+        let program = target.join("tool");
+        fs::write(&program, b"#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(program, Permissions::from_mode(0o700)).unwrap();
+        let entry = link.join("..");
+        assert_eq!(
+            resolve(OsStr::new("tool"), Some(entry.as_os_str()))
+                .unwrap()
+                .as_bytes(),
+            entry.join("tool").as_os_str().as_bytes()
+        );
+    }
 }

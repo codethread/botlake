@@ -162,7 +162,7 @@ async function environment(dir: string, childPath: string, service: NativeCustod
   assert.deepEqual(terminal.exit, { code: 37, signal: null });
   assert.equal(await Bun.file(child.stdout).text(), `${dir}\nexplicit λ\nlaunch override\n`);
   assert.equal(await Bun.file(child.stderr).text(), "diagnostic\n");
-  const program = join(dir, "missing-program");
+  const program = "./missing-program";
   const missing = record(
     await request(service, "launch", launchPayload("missing", [program], dir)),
   );

@@ -319,7 +319,7 @@ The Go supervisor is not an oracle: nothing compares bytes or error prose agains
 | Shared custody observer exit | Waiters are per child; a panic exits the supervisor | A failed shared observer is visible on each custody and new launches are refused; existing waits retain their anchors | The shared backend fault must not masquerade as healthy per-workspace custody |
 | Lost custody wait status | Escalation continues and the stop reflects the group scan | The handle is fenced from signals and the stop is uncertain | Nothing proves which process a later signal would reach |
 | Panic in custody | The supervisor exits | That workspace's custody refuses launches and reports the fault | The failure stays in the smallest safe scope |
-| Custody command lookup | Lexically cleans `PATH` entries and tests non-directory entries | Resolves entries as written and accepts executable regular files only | Lookup matches what the OS can execute |
+| Custody command lookup | Lexically cleans `PATH` entries and tests non-directory entries | Resolves entries as written and accepts executable regular files only | Respect the filesystem’s path resolution and skip special files |
 | Child environment entries | A NUL byte fails the start with `exec`'s message; a name containing `=` is passed through | Either is a launch failure from the spawn layer | Neither entry has one faithful meaning |
 | Missing admin home (`BL_HOME` and `HOME` empty) | Panics | Reports a local CLI error and exits 1, without connecting | Invalid caller configuration is not a supervisor failure |
 | Inspection | None | `inspect` operation and command | Diagnosis |
