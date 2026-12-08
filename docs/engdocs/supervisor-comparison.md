@@ -1,6 +1,6 @@
 # Compare the Go and Bun supervisors
 
-Both supervisors speak protocol version 1, so `bl` and either admin CLI work against either supervisor. Give each its own `BL_HOME` and its own copy of the lake: one database cannot be live under two supervisors. Never point either at `~/.botlake` or at a lake the host supervisor is serving.
+Both supervisors speak protocol version 1 and can be queried with `bl`. Use each supervisor’s own admin CLI to manage it. The Bun admin also works against the Go supervisor for shared commands such as `status`, but the Bun supervisor rejects the Go admin’s explicit `"payload": null` on commands such as `status` and `stop`. Give each its own `BL_HOME` and its own copy of the lake: one database cannot be live under two supervisors. Never point either at `~/.botlake` or at a lake the host supervisor is serving.
 
 ## Build both
 
@@ -51,20 +51,28 @@ To try a mixed pairing, run the other admin against the same home, for example `
 
 The Bun supervisor logs JSON lines on stderr and keeps the three most recent crash logs in `$BL_HOME/lake-crashes/`. Go deletes a crashed lake's log. The [supervisor design](prd/bun-daemon.md#differences-from-the-go-supervisor) lists the intended differences.
 
-Stop both with `botlake stop` against each home, then remove `$cmp`.
+Stop each with its own admin, then wait for both `start` processes to exit. The stop reply acknowledges the request before teardown completes:
+
+```sh
+BL_HOME="$cmp/go-home" "$out/botlake-go" stop
+BL_HOME="$cmp/bun-home" "$out/botlake" stop
+```
+
+After both supervisors have exited, remove the disposable directory with `rm -r "$cmp"`.
 
 ## Read `botlake inspect`
 
-`botlake inspect` is a read-only snapshot of a running Bun supervisor. It is not listed in `botlake -h`, which matches Go's help. Go has no such operation: the Go supervisor answers `unknown Botlake operation: inspect`, and the Go CLI rejects the command before connecting.
+`botlake inspect` is a read-only snapshot of a running Bun supervisor. Run `botlake inspect --help` for help; it is not listed at the top level. The Go supervisor and admin do not implement it.
 
 | Field | Shows |
 | --- | --- |
-| `runtime`, `runtimeVersion`, `supervisorBuildId`, `addonPath`, `pid`, `uptimeMs` | Which build is running and where its addon was extracted |
+| `runtime`, `runtimeVersion`, `botlakeVersion`, `supervisorBuildId`, `addonPath`, `pid`, `uptimeMs` | Which build is running and where its addon was extracted |
 | `members[]` | Per lake: `state`, `generation`, `pid` (null once reaped), `recoveries`, `lastExit` and up to 16 `transitions` |
 | `invocations` | `inFlight` total; a sample with `ageMs`, `phase`, `streaming` and `blockedOnReader` per call |
-| `listener`, `upstream` | Open connections; lake exchanges `open` against `limit` (1,024) and `refused`; `bufferedBytes` queued in userspace |
+| `listener`, `upstream` | Open connections and handlers; lake exchanges `open` against `limit` (1,024) and `refused`; `bufferedBytes` queued in userspace |
 | `custody` | `activeProcesses`, `faultedWorkspaces` and a sample of each |
 | `logging` | `droppedLines`, `lastWriteError`, `bufferedBytes` for stderr |
+| `tracing`, `native` | Export queue drops and failed HTTP attempts; caught addon panics and detached cleanup faults |
 | `memory` | `rss`, `heapUsed`, `external`, `arrayBuffers` in bytes; they overlap, so do not add them |
 
 Samples hold at most 64 entries. Members, invocations and custody processes report an omitted count, and faulted workspaces a total, so truncation is visible.
@@ -73,6 +81,6 @@ Samples hold at most 64 entries. Members, invocations and custody processes repo
 
 Run `bun run test:compat` to verify the Bun supervisor against released `bl` and Core, not against Go. It uses disposable lakes to check invocation, streams and drain, lifecycle and recovery, custody, and lake-to-supervisor requests. See [development verification](development.md#verify) for prerequisites.
 
-For manual investigation with the blackbox tests, select a supervisor and admin independently: `BOTLAKE_SUPERVISOR=go BOTLAKE_ADMIN=bun bun run test`. Both default to Bun.
+For manual investigation with the blackbox tests, select a supervisor and admin independently: `BOTLAKE_SUPERVISOR=go BOTLAKE_ADMIN=bun bun run test`. Both default to Bun. The selectors are for diagnosis, not a required mixed-pairing pass.
 
-`bun scripts/admin-benchmark.ts > /tmp/admin-benchmark.json` times `botlake status` from both executables against one Go supervisor and checks that both print the same bytes.
+`bun scripts/admin-benchmark.ts > /tmp/admin-benchmark.json` times `botlake status` from both executables against one Go supervisor and checks that both print the same bytes in that benchmark. It exits nonzero after writing results if Bun p50 exceeds 15 ms. This benchmark does not enforce the wire contract or reproduce the broader [startup measurements](LIMITS.md#measurements).

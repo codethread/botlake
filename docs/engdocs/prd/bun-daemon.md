@@ -12,7 +12,7 @@ Design rules:
 
 Out of scope: lake pools, a custody broker that outlives the supervisor, and any change to `runner.ts`, the lake wire protocol or `cli/bl`. The first two have [seams](#seams-kept-for-later).
 
-The first implementation was a byte-for-byte port of Go. The [Effect-native rework](#effect-native-rework) lists where the code still differs from this document.
+The first implementation was a byte-for-byte port of Go. The [Effect-native rework](#effect-native-rework) replaces Go parity with released-peer compatibility and lists the remaining qualification and release decisions.
 
 ## Evidence behind the design
 
@@ -148,7 +148,7 @@ Each connection gets an absolute 10 s deadline and a 4 MiB cap for its request l
 
 LF or peer EOF can complete a line. The initial deadline discards any partial line without dispatch; expiry is not peer EOF.
 
-A read end-of-file counts as a caller disconnect for `invoke` and `lake-install-start` only, as in Go. A write error is a disconnect for every operation. A disconnect abandons the reply, never a custody reservation or its cleanup.
+A read end-of-file counts as a caller disconnect for `invoke` and `lake-install-start` only. Unlike Go, the Bun relay notices that disconnect even before upstream headers arrive, and an install-and-start request can stop waiting for admission. A write error is a disconnect for every operation. A disconnect abandons the reply, never an admitted custody reservation or its cleanup.
 
 The socket is bound under a `0177` umask, restored before the ready line, so there is no window where the socket is world-accessible. A final frame still being flushed to a slow reader arrives whole; at shutdown a connection whose reader has stopped is destroyed, not waited for.
 
@@ -300,13 +300,13 @@ Where an Effect module almost fits but a contract property would need a workarou
 
 ## Differences from the Go supervisor
 
-The Go supervisor is not an oracle: nothing compares bytes or error prose against it. These are the differences in behaviour that someone comparing the two by hand will notice. The section goes when Go does, and its content moves to that release's changelog.
+The Go supervisor is not the compatibility oracle: the compatibility suite does not compare its bytes or error prose. These are the differences in behaviour that someone comparing the two by hand will notice. The section goes when Go does, and its content moves to that release's changelog.
 
 | Area | Go | Bun | Why |
 | --- | --- | --- | --- |
 | Request-line deadline | The scanner emits pending bytes on read timeout as if at EOF | Close without dispatch | A paused sender has not finished the command |
 | Invocation payload | Decoded and re-encoded, rounding integers beyond 2^53 | Forwarded as received with the injected keys replaced | Faithful to the caller |
-| Caller disconnect | A quiet upstream is not aborted until its next frame | Aborted promptly | Frees lake work nobody is waiting for |
+| Caller disconnect | Starts watching the caller only after a 200 response opens; does not cancel a pending upstream open or rejection read | Aborts a quiet or pending exchange promptly | Frees lake work nobody is waiting for |
 | Exit after `stopped` | Unbounded wait | Bounded, then kill and reap | A hung runner cannot pin the lease |
 | Crashed lake logs | Deleted on exit | Last few kept; every unintentional exit logged | Diagnosis |
 | Unconfirmed install exit | No workspace fence | Refuse further starts on that workspace for this supervisor’s lifetime | A rejected wait is not proof the installer stopped changing the workspace |
@@ -331,6 +331,7 @@ The Go supervisor is not an oracle: nothing compares bytes or error prose agains
 | Inspection | None | `inspect` operation and command | Diagnosis |
 | Eval group stop failure | Reports the interrupt or deadline | Reports that stopping the evaluator's process group failed, with the reason | The group's state is unknown |
 | Bin plan member names | Matched case-insensitively | Matched exactly; a differently cased member leaves the plan malformed | An ambiguous plan fails loudly |
+| Explicit `null` request payload | The Go admin sends it for no-argument requests such as `status` and `stop` | Refused; the Bun admin uses `{}` | Released `bl` and Core do not need the Go admin encoding; old-admin compatibility remains an owner decision |
 | Member names in strictly decoded JSON (request envelope, typed payloads, lake replies, invocation frames) | Matched case-insensitively; a repeated member keeps the last value | Matched exactly; a repeated member is refused | No consumer relies on either; an ambiguous message fails loudly |
 | Malformed UTF-8 inside a JSON string | Replaced with U+FFFD | Refused as malformed JSON | Raw values are forwarded, so they must be valid as received |
 | Legacy host | Dead code remains | Not ported | Unreachable since the standalone cutover |
@@ -339,7 +340,7 @@ The Go supervisor is not an oracle: nothing compares bytes or error prose agains
 | Invalid stop reply, or a reply read error during a stop | Returns without waiting for the runner | Kills and reaps, then reports | A runner left behind keeps the lease |
 | Unexpected reply while ready | Reported by the next stop | Logged on arrival. An unsolicited `stopped` or `failed` also starts the bounded wait for exit: a runner still alive after it is killed and reaped, and the exit is handled as unintentional | The next stop is unrelated, and a runner that says it stopped is no longer serving |
 | Start during shutdown | Waits on the lifecycle lock, then races supervisor exit; a lake started in this window is abandoned | Refused with `supervisor is stopping` | Nothing may start once teardown begins |
-| Exited member routing | Routable until recovery holds the lifecycle lock | Withdrawn when the exit is observed | Requests do not meet a dead socket |
+| Exited member routing | Routable until recovery holds the lifecycle lock | Withdrawn when exit handling publishes the exit, after reply grace and artifact and lease checks but before taking the recovery lock | Reduces the window for requests to meet a dead socket |
 | Second termination signal | Ignored until shutdown finishes | Fences further teardown, logs member state and exits 1 with at most 100 ms for the final write | An operator can always stop a stuck shutdown |
 
 ## Tests
@@ -362,16 +363,9 @@ A soak passes on conditions fixed before it starts: no lost event or handle, no 
 
 ## Effect-native rework
 
-The first implementation ported Go byte for byte and was verified that way: every suite and contract, a parity tool against Go, the installed-artifact smoke and hour-long soaks on macOS arm64, and a subset on Linux arm64. That candidate is superseded. Until the rework lands, the code differs from this document as follows.
+The first implementation was verified against Go transcripts, along with the suites, adapter contracts, installed-artifact smoke, short soaks on macOS arm64 and a subset on Linux arm64. That candidate is superseded; its measurements and soak reports do not qualify this one.
 
-| This document says | The code still has | Order |
-| --- | --- | --- |
-| Scanner, then `Schema`; frames from `JSON.stringify` | A hand-written field decoder and a Go-compatible encoder, Go value printing and signal spellings | 2 |
-| Ports are services with Layers; `Config`; `RcMap` | An options bag of ports; direct `process.env` reads; a hand-written lock map | 3 |
-| Named spans, trace IDs in logs, optional export | No spans | 4 |
-| Listener by contract on `effect/socket` or `node:net`; `effect/socket` admin client; replies and reply bodies as `Stream` | Event-emitter adapters with abort signals and a bounded reply queue | 5 |
-
-Each row is one task; rows with the same order can proceed together. A task that finds evidence against this document changes the document in the same commits.
+The rework uses the span scanner and Effect Schema for wire validation, Effect services and Layers for the daemon, and bounded request spans with optional trace export. The listener remains on `node:net` after the stalled-write checks; the admin client uses Effect Socket, and the lake reply and HTTP body adapters expose Effect Streams. Filesystem checks run off the JavaScript thread except for the launch and socket operations described above. The adapter contracts verify these choices; the released `bl` and Core compatibility suite replaces Go transcript comparison.
 
 Before the release decision:
 

@@ -59,14 +59,20 @@ Blackbox fixtures build `botlake-go` with `-trimpath`, `bl` and the addon with `
 
 ### Supervisor checks outside the suites
 
-No suite above runs these. Run them by name when you change the supervisor, its adapters or the Rust crates, and before a release. Run the heavy ones under the CPU lock.
+Run these separately when changing the supervisor, its adapters or the Rust crates, and before a release. The blackbox suite already includes the compiled supervisor’s refused/stalled trace-export check; the adapter suite below also checks filesystem stalls and the export/shutdown deadline.
 
 ```sh
-(cd cli/botlake && bun run test:contract) # Listener, transport and start against real sockets and processes
+(cd cli/botlake && bun run test:contract) # Listener, transport, filesystem and start; quiet stream opt-in
 bash cli/botlake/test/standalone-lake-host-contract.sh # Lake host with real runners: handshake, lease, bounded exit, crash logs, child descriptors and mask
 bun cli/botlake/test/contract/custody/run.ts # Custody bridge, from source and embedded
 bun cli/crates/custody/proof/run.ts # Custody wait ownership under Bun child churn
 (cd cli/botlake/test/contract && BOTLAKE_QUIET_CONTRACT=1 bun test transport/quiet.test.ts) # 310 s quiet stream
 ```
 
-On Linux, run the custody contracts and the wait proof in a non-root container with a reaping init. The saturation probe that chose the lake transport, `cli/botlake/test/contract/transport/saturation-probe.ts`, documents its arguments in its header. `bun scripts/supervisor-soak.ts SUPERVISOR ADMIN SECONDS REPORT.json` soaks built executables; its header gives the durations and the pass conditions.
+On Linux arm64, use a non-root container with a reaping init. Run both custody commands above, `bun run test:botlake`, `(cd cli/botlake/test/contract && bun test listener)` and the blackbox subset:
+
+```sh
+bun test tests/blackbox/{custody,lifecycle,listener-clients,events}.test.ts
+```
+
+Run the installed-artifact smoke with the [archive build procedure](cli-release.md) on each platform. The saturation probe that selected the lake transport, `cli/botlake/test/contract/transport/saturation-probe.ts`, documents its arguments in its header. `bun scripts/supervisor-soak.ts SUPERVISOR ADMIN SECONDS REPORT.json` soaks built executables: run with `3600` to qualify the hour, then `86400` for the release soak. Put the matching `bl` beside `ADMIN` and use a fresh report path. The final report and command exit status, not elapsed time or a live sample journal, give the verdict.
