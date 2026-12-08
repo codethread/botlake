@@ -191,12 +191,16 @@ impl Replay {
         json!({ "stdout": read("stdout"), "stderr": read("stderr") })
     }
 
-    fn expect(&self, case: &str, observed: &[(&str, Value)]) {
-        let expected = &self
+    fn observation(&self, case: &str) -> &Value {
+        &self
             .trace
             .iter()
             .find(|entry| entry["case"] == case)
-            .unwrap_or_else(|| panic!("no Go trace for {case}"))["observation"];
+            .unwrap_or_else(|| panic!("no trace for {case}"))["observation"]
+    }
+
+    fn expect(&self, case: &str, observed: &[(&str, Value)]) {
+        let expected = self.observation(case);
         for (field, value) in observed {
             assert_eq!(value, &expected[field], "{case}/{field}");
         }
@@ -474,15 +478,10 @@ fn replays_the_go_custody_traces() {
         Some(json!({ "BOTLAKE_CUSTODY_PROBE": "with\0nul" })),
     );
     let handle = r.handle(&launch);
-    let reply: Value = serde_json::from_str(&launch).unwrap();
-    assert_eq!(reply["ok"], true);
-    let result = &reply["result"];
-    assert_eq!(result["phase"], "terminal");
-    assert_eq!(
-        result["launch_failure"]["message"],
-        "data provided contains a nul byte"
-    );
-    assert!(result.get("exit").is_none());
+    let mut expected: Value =
+        serde_json::from_str(r.observation(key)["launch"].as_str().unwrap()).unwrap();
+    expected["result"]["launch_failure"]["message"] = json!("data provided contains a nul byte");
+    assert_eq!(serde_json::from_str::<Value>(&launch).unwrap(), expected);
     r.expect(key, &[("output", r.output(&handle))]);
 
     let pid_file = Path::new(&r.root).join("shutdown.pid");

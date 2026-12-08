@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
-import { type Supervisor, system } from "./fixtures/system.ts";
+import { compatBinEnv, releasedCoreVersion, type Supervisor, system } from "./fixtures/system.ts";
 
 async function run(
   binary: string,
@@ -56,6 +56,8 @@ test("standalone lake publishes only after readiness and reports packed provenan
       configPath: join(await realpath(workspace), ".botlake/lake.ts"),
       packageJson: join(await realpath(workspace), ".botlake/package.json"),
     });
+    if (process.env[compatBinEnv] !== undefined)
+      expect(info).toHaveProperty("coreVersion", releasedCoreVersion);
     expect(info.extensions).toHaveLength(1);
     const extension = info.extensions[0];
     if (extension === undefined) throw new Error("Expected Batteries provenance");
