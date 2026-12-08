@@ -437,7 +437,7 @@ export const workAutoBot = createWorkAutoBot({agents, work});
   assert.equal(acknowledged["status"], "acknowledged");
   const uiHelp = run(
     join(bin, "botlake"),
-    ["bin", "run", "--workspace", workspace, "ui", "--help"],
+    ["bin", "run", "--workspace", workspace, "ui", "--", "--help"],
     workspace,
     env,
   );

@@ -52,7 +52,10 @@ fn run(view: &mut View) -> Result<()> {
         return Ok(());
     }
     if let Some(shell) = flags.completions {
-        ensure!(shell == "zsh", "unsupported shell {shell:?}; bl completes zsh only");
+        ensure!(
+            shell == "zsh",
+            "unsupported shell {shell:?}; bl completes zsh only"
+        );
         io::stdout().lock().write_all(ZSH_COMPLETION.as_bytes())?;
         return Ok(());
     }

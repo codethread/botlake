@@ -180,22 +180,15 @@ async function auditOfflineHelp(): Promise<void> {
     ["stop"],
     ["restart-host"],
     ["host-status"],
-    ["completions"],
-    ["completions", "zsh"],
+    ["env"],
+    ["env", "add"],
+    ["env", "remove"],
     ["lake"],
-    ...["start", "restart", "stop", "status", "list", "eval"].map((name) => ["lake", name]),
+    ...["start", "restart", "stop", "status", "info", "list", "eval"].map((name) => ["lake", name]),
     ["bin"],
     ...["list", "build", "run"].map((name) => ["bin", name]),
   ];
-  const commands = [
-    ["--help"],
-    ["help"],
-    ["bin", "--help", "build", "never-execute"],
-    ...paths.flatMap((path) => [
-      [...path, "--help"],
-      ["help", ...path],
-    ]),
-  ];
+  const commands = [["--help"], ...paths.map((path) => [...path, "--help"])];
   for (const args of commands) {
     const process = Bun.spawn([host.adminBin, ...args], {
       env: { ...host.env, BL_HOME: join(host.dir, "offline") },
@@ -208,7 +201,7 @@ async function auditOfflineHelp(): Promise<void> {
       new Response(process.stderr).text(),
     ]);
     assert.equal(code, 0, `${args.join(" ")}: ${stderr}`);
-    assert.ok(stdout.includes("Usage:"));
+    assert.match(stdout, /^USAGE:?$/imu);
     assert.equal(stderr, "");
   }
   measurements["offlineHelpPaths"] = commands.length;

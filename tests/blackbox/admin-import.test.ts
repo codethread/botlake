@@ -50,11 +50,11 @@ test("compiled admin commands leave the supervisor graph unevaluated", async () 
     });
 
     const offline = join(host.dir, "offline");
-    for (const args of [[], ["help", "start"], ["--version"]]) {
-      const expected = await run(host.supervisorBin, args, offline);
-      expect(expected.code).toBe(0);
-      expect(await run(probe, args, offline)).toEqual(expected);
-    }
+    const help = await run(probe, ["start", "--help"], offline);
+    expect(help).toMatchObject({ code: 0, stderr: "" });
+    expect(help.stdout).toContain("botlake start");
+    expect(help.stdout).toContain("Run the supervisor in the foreground");
+    expect(await run(probe, ["--version"], offline)).toEqual(version);
     const workspace = await host.workspace("import-probe", []);
     await Bun.write(join(workspace, ".git/HEAD"), "ref: refs/heads/main\n");
     await host.botlake(["lake", "start", "--workspace", workspace]);
