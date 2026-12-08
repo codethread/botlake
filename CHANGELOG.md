@@ -2,7 +2,7 @@
 
 This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.md) is separate.
 
-## 0.7.6 — Unreleased
+## 0.7.6 — Work Auto Bot preset and focused operation primers
 
 `@botlake/extension-ct-config` now exports a configured `workAutoBot` descriptor and supplies `@botlake/extension-work-auto-bot` as a dependency. Importing the preset still activates nothing. To adopt auto-run, update the matching runtime packages and make one explicit selection:
 

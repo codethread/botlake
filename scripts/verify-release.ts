@@ -355,11 +355,12 @@ export const workAutoBot = createWorkAutoBot({agents, work});
     info.extensions.length,
     packages.filter(({ directory }) => directory.startsWith("extensions/")).length,
   );
-  assert.equal(
-    info.extensions.filter(({ source, packageJson }) => source === null && packageJson === null)
-      .length,
-    1,
-    "The configured ct-config UI descriptor is the only extension without direct package provenance",
+  assert.deepEqual(
+    info.extensions
+      .filter(({ name, packageJson }) => name !== "ui" && packageJson === null)
+      .map(({ name }) => name),
+    [],
+    "Only the external UI descriptor may lack direct package provenance",
   );
   for (const extension of info.extensions) {
     assert.equal(extension.specifier, null);
@@ -538,6 +539,7 @@ function registryMetadata(value: unknown): RegistryMetadata {
 function lakeInfo(value: unknown): {
   packageJson: string;
   extensions: Array<{
+    name: string;
     specifier: null;
     module: null;
     source: string | null;
@@ -553,16 +555,18 @@ function lakeInfo(value: unknown): {
     packageJson,
     extensions: extensions.map((extension) => {
       assertRecord(extension, "lake extension");
+      const name = extension["name"];
       const specifier = extension["specifier"];
       const module = extension["module"];
       const source = extension["source"];
       const extensionPackageJson = extension["packageJson"];
+      assertNonEmptyString(name, "extension name");
       assert.equal(specifier, null);
       assert.equal(module, null);
       if (source !== null) assertNonEmptyString(source, "extension source");
       if (extensionPackageJson !== null)
         assertNonEmptyString(extensionPackageJson, "extension packageJson");
-      return { specifier, module, source, packageJson: extensionPackageJson };
+      return { name, specifier, module, source, packageJson: extensionPackageJson };
     }),
   };
 }
