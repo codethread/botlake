@@ -6,6 +6,18 @@ import { UncertainJobExit } from "../ports/uncertain-job-exit.ts";
 import { asError } from "./io.ts";
 import { type Native, loadNative } from "./native.ts";
 
+class NativeJobFailure extends Error {
+  readonly _tag = "NativeJobFailure";
+
+  constructor(cause: unknown) {
+    super(asError(cause).message, { cause });
+  }
+}
+
+function jobFailure(cause: unknown): UncertainJobExit | NativeJobFailure {
+  return cause instanceof UncertainJobExit ? cause : new NativeJobFailure(cause);
+}
+
 function start(
   native: Pick<Native, "newJobCancel" | "runOwnedJob">,
   spec: JobSpec,
@@ -50,13 +62,13 @@ export function nativeJobs(
   return {
     run: (spec, observeUncertainExit) =>
       Effect.acquireUseRelease(
-        Effect.try({ try: () => start(load(), spec, observeUncertainExit), catch: asError }),
-        (job) => Effect.tryPromise({ try: () => job.exit, catch: asError }),
+        Effect.try({ try: () => start(load(), spec, observeUncertainExit), catch: jobFailure }),
+        (job) => Effect.tryPromise({ try: () => job.exit, catch: jobFailure }),
         // Uninterruptible. A job that completed or failed on its own has nothing left to stop and
         // already reported; an interrupted one must be killed and its failure to stop reported.
         (job, exit) =>
           Exit.hasInterrupts(exit)
-            ? Effect.tryPromise({ try: () => job.stop(), catch: asError })
+            ? Effect.tryPromise({ try: () => job.stop(), catch: jobFailure })
             : Effect.void,
       ),
   };

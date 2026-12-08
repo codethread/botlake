@@ -7,6 +7,7 @@ import type { Env, ExitStatus } from "../../src/domain/lake/member.ts";
 import type { DrainReason } from "../../src/domain/wire/client.ts";
 import type { LakeReply } from "../../src/domain/wire/lake.ts";
 import type { LakeHostPort, MemberExit } from "../../src/ports/lake-host.ts";
+import { TestFailure } from "./failure.ts";
 
 type Control = { kind: "activate" } | { kind: "drain"; reason: DrainReason; finishMs: number };
 
@@ -63,7 +64,7 @@ export const makeFakeLakeHost = Effect.gen(function* () {
         const send = (command: Control) =>
           Queue.offer(controls, command).pipe(
             Effect.flatMap((sent) =>
-              sent ? Effect.void : Effect.fail(new Error("member control input closed")),
+              sent ? Effect.void : Effect.fail(new TestFailure("member control input closed")),
             ),
           );
         return {

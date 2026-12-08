@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "format:check": "oxfmt --check .",
-    "lint": "oxlint --deny-warnings .",
+    "lint": "effect-tsgo oxlint -c ../.oxlintrc.effect.json --deny-warnings .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "check": "bun run format:check && bun run lint && bun run typecheck"
   },

@@ -4,10 +4,11 @@ import { join } from "node:path";
 import * as Effect from "effect/Effect";
 
 import type { Custody, CustodyPort } from "../ports/custody.ts";
-import { asError } from "./io.ts";
+import { IoError } from "./io.ts";
 import { type Native, type NativeCustody, loadNative } from "./native.ts";
 
-const call = <A>(run: () => Promise<A>) => Effect.tryPromise({ try: run, catch: asError });
+const call = <A>(run: () => Promise<A>) =>
+  Effect.tryPromise({ try: run, catch: (cause) => new IoError(cause) });
 
 function custody(native: NativeCustody): Custody {
   return {

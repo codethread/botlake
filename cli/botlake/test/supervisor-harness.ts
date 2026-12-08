@@ -8,6 +8,7 @@ import { randomBytes } from "node:crypto";
 import { basename } from "node:path";
 
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import type * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
@@ -17,6 +18,7 @@ import { supervisorEnv } from "../src/adapters/supervisor-env.ts";
 import { makeSupervisor, type SupervisorOptions } from "../src/application/supervisor.ts";
 import type { MemberExit } from "../src/ports/lake-host.ts";
 import type { WorkspaceCustodies } from "../src/ports/workspace-custodies.ts";
+import { TestFailure } from "./fakes/failure.ts";
 import { makeFakeLakeHost } from "./fakes/lake-host.ts";
 import { fakeLakeTransport, type FakeExchange } from "./fakes/lake-transport.ts";
 import { memoryListener } from "./fakes/memory-listener.ts";
@@ -72,7 +74,7 @@ export const makeHarness = (options: Partial<SupervisorOptions> = {}) =>
               custodyEvents.push(`${operation} ${workspace}`);
               return bytes('{"processes":[]}');
             })
-          : Effect.fail(new Error("workspace has no process custody")),
+          : Effect.fail(new TestFailure("workspace has no process custody")),
       snapshot: Effect.succeed({ activeProcesses: {}, custodyFaults: {} }),
       logLive: Effect.void,
       shutdown: Effect.sync(() => {
@@ -85,7 +87,7 @@ export const makeHarness = (options: Partial<SupervisorOptions> = {}) =>
       env,
       logging: () => ({ bufferedBytes: 0, droppedLines: 0, lastWriteError: null }),
       listener: () => listener.inspect(),
-      jobs: { run: () => Effect.fail(new Error("unexpected install")) },
+      jobs: { run: () => Effect.fail(new TestFailure("unexpected install")) },
       host,
       transport,
       custody,
@@ -242,13 +244,15 @@ export function run(body: (logs: unknown[]) => Effect.Effect<void, unknown, Scop
   return Effect.runPromise(
     body(logs).pipe(
       Effect.scoped,
-      Effect.provide(TestClock.layer()),
       Effect.provide(
-        Logger.layer([
-          jsonLines((line) => {
-            logs.push(JSON.parse(line));
-          }),
-        ]),
+        Layer.merge(
+          TestClock.layer(),
+          Logger.layer([
+            jsonLines((line) => {
+              logs.push(JSON.parse(line));
+            }),
+          ]),
+        ),
       ),
     ),
   );

@@ -117,10 +117,10 @@ describe("client protocol against Go", () => {
         path: Schema.String,
         name: Schema.String,
         coreVersion: Schema.String,
-        lakeWireVersion: Schema.Number,
+        lakeWireVersion: Schema.Finite,
       }),
     });
-    const { result } = Schema.decodeUnknownSync(Schema.fromJsonString(Member))(reply("lake-start"));
+    const { result } = Schema.decodeSync(Schema.fromJsonString(Member))(reply("lake-start"));
     // Member is a Go struct: declaration order, not sorted.
     expect(text(frame({ ok: true, result: new Struct({ ...result }) }))).toBe(reply("lake-start"));
   });

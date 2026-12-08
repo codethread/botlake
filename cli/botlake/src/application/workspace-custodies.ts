@@ -4,6 +4,10 @@ import * as Result from "effect/Result";
 import type { ActiveProcess, Custody, CustodyPort } from "../ports/custody.ts";
 import type { WorkspaceCustodies } from "../ports/workspace-custodies.ts";
 
+class CustodyUnavailable extends Error {
+  readonly _tag = "CustodyUnavailable";
+}
+
 /** The supervisor owns each workspace's custody, not the individual lake generations. */
 export function workspaceCustodies(
   port: CustodyPort,
@@ -11,7 +15,7 @@ export function workspaceCustodies(
 ): WorkspaceCustodies {
   const custodies = new Map<string, Custody>();
   let sealed = false;
-  const refusing = () => Effect.fail(new Error("supervisor is exiting"));
+  const refusing = () => Effect.fail(new CustodyUnavailable("supervisor is exiting"));
   const parallel = { concurrency: "unbounded", discard: true } as const;
 
   // A failed native inspection is a diagnostic about that workspace, never evidence that
@@ -54,7 +58,7 @@ export function workspaceCustodies(
         if (sealed && operation === "process.launch") return yield* refusing();
         const custody = custodies.get(workspace);
         if (custody === undefined)
-          return yield* Effect.fail(new Error("workspace has no process custody"));
+          return yield* Effect.fail(new CustodyUnavailable("workspace has no process custody"));
         const env = operation === "process.launch" ? environment() : {};
         return yield* custody.request(operation, payload ?? new Uint8Array(), env);
       }),

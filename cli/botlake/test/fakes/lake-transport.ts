@@ -1,4 +1,4 @@
-import type * as Cause from "effect/Cause";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -46,13 +46,13 @@ export function fakeLakeTransport(
             return closed;
           },
           push(chunk) {
-            Effect.runSync(Queue.offer(queue, encoder.encode(chunk)));
+            Queue.offerUnsafe(queue, encoder.encode(chunk));
           },
           end() {
-            Effect.runSync(Queue.end(queue));
+            Queue.endUnsafe(queue);
           },
           lose(cause = "lake exited") {
-            Effect.runSync(Queue.fail(queue, new LakeStreamLost({ cause })));
+            Queue.failCauseUnsafe(queue, Cause.fail(new LakeStreamLost({ cause })));
           },
         };
         exchanges.push(exchange);

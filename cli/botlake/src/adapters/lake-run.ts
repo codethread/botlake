@@ -23,6 +23,10 @@ import { lookPath } from "./go-path.ts";
 import { io } from "./io.ts";
 import { runnerExit } from "./runner-exit.ts";
 
+class LakeAlreadyOwned extends Error {
+  readonly _tag = "LakeAlreadyOwned";
+}
+
 export function createRun(home: string, workspace: string) {
   const cwd = realpathSync(join(workspace, ".botlake"));
   const generation = randomBytes(16).toString("hex");
@@ -54,7 +58,7 @@ export function createRun(home: string, workspace: string) {
       const fd = yield* lease.tryAcquire(lock);
       if (fd === null)
         return yield* Effect.fail(
-          new Error("lake database is already owned by another supervisor"),
+          new LakeAlreadyOwned("lake database is already owned by another supervisor"),
         );
       const output = yield* Effect.acquireRelease(
         io(() => openSync(log, "ax", 0o600)),

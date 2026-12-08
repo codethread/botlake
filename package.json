@@ -12,12 +12,10 @@
   "scripts": {
     "format": "oxfmt --write . .botlake",
     "format:check": "oxfmt --check . .botlake",
-    "lint": "oxlint --deny-warnings . .botlake",
-    "lint:fix": "oxlint --fix --deny-warnings . .botlake",
-    "lint:effect": "effect-tsgo oxlint -c .oxlintrc.effect.json --deny-warnings . .botlake",
+    "lint": "effect-tsgo oxlint -c .oxlintrc.effect.json --deny-warnings . .botlake",
+    "lint:fix": "effect-tsgo oxlint -c .oxlintrc.effect.json --fix --deny-warnings . .botlake",
     "typecheck": "tsc --noEmit && tsc -p plugins/paseo/tsconfig.json && tsc -p cli/botlake/tsconfig.json",
-    "check:effect": "effect-tsgo diagnostics --project cli/botlake/tsconfig.json --severity error",
-    "check": "bun run changelog:check && bun run typecheck && bun run lint && bun run check:effect && bun run format:check",
+    "check": "bun run changelog:check && bun run typecheck && bun run lint && bun run format:check",
     "changelog": "bun scripts/changelog.ts query",
     "changelog:generate": "bun scripts/changelog.ts generate",
     "changelog:check": "bun scripts/changelog.ts check",
@@ -69,7 +67,7 @@
   },
   "lint-staged": {
     "*.{ts,tsx,mts,cts,js,mjs,cjs}": [
-      "oxlint --fix --deny-warnings",
+      "effect-tsgo oxlint -c .oxlintrc.effect.json --fix --deny-warnings",
       "oxfmt --write"
     ],
     "*.{json,jsonc,json5,md,markdown,mdx,yml,yaml,toml}": "oxfmt --write"

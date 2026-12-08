@@ -7,7 +7,7 @@ import * as Result from "effect/Result";
 import type { CapturedJobsPort, JobsPort } from "../ports/jobs.ts";
 import { lookPath } from "./go-path.ts";
 import { openInstallOutput } from "./install-output.ts";
-import { asError, io } from "./io.ts";
+import { IoError, io } from "./io.ts";
 import { nativeJobs } from "./jobs.ts";
 
 /** Go looks up Bun in the supervisor's PATH, but passes only the caller's environment to it. */
@@ -21,6 +21,10 @@ export function installJobs(path: () => string | undefined): CapturedJobsPort {
         ),
       ),
   });
+}
+
+class InstallOutputTimeout extends Error {
+  readonly _tag = "InstallOutputTimeout";
 }
 
 /** Both child descriptors write to one pipe, so the reader never has to merge two streams. */
@@ -71,18 +75,24 @@ function captureJobs(jobs: JobsPort): CapturedJobsPort {
             if (Option.isSome(finished)) return { exit, output: finished.value };
             // Like Go's WaitDelay: a descendant may still own a writer. Preserve an earlier
             // process failure, but don't report a successful install if I/O had to be cut off.
-            yield* Effect.tryPromise({ try: capture.stopReading, catch: asError });
+            yield* Effect.tryPromise({
+              try: capture.stopReading,
+              catch: (cause) => new IoError(cause),
+            });
             const partial = yield* output;
             return {
               exit:
                 Result.isSuccess(exit) && exit.success.code === 0 && !exit.success.killed
-                  ? Result.fail(new Error("exec: WaitDelay expired before I/O complete"))
+                  ? Result.fail(
+                      new InstallOutputTimeout("exec: WaitDelay expired before I/O complete"),
+                    )
                   : exit,
               output: partial,
             };
           });
         },
-        (capture) => Effect.tryPromise({ try: capture.close, catch: asError }),
+        (capture) =>
+          Effect.tryPromise({ try: capture.close, catch: (cause) => new IoError(cause) }),
       ),
   };
 }

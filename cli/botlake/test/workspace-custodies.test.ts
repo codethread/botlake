@@ -6,6 +6,7 @@ import * as Logger from "effect/Logger";
 import { jsonLines } from "../src/adapters/stderr-logging.ts";
 import { workspaceCustodies } from "../src/application/workspace-custodies.ts";
 import { fakeCustody } from "./fakes/custody.ts";
+import { TestFailure } from "./fakes/failure.ts";
 
 const alpha = "/workspace/alpha";
 const beta = "/workspace/beta";
@@ -134,8 +135,8 @@ test("one failed native inspection or shutdown does not skip a sibling", async (
           path === alpha
             ? {
                 ...opened,
-                activeProcesses: Effect.fail(new Error("ledger unreadable")),
-                shutdown: Effect.fail(new Error("uncertain tree cleanup")),
+                activeProcesses: Effect.fail(new TestFailure("ledger unreadable")),
+                shutdown: Effect.fail(new TestFailure("uncertain tree cleanup")),
               }
             : { ...opened, activeProcesses: Effect.succeed(rows) },
         ),

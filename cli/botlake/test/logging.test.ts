@@ -4,6 +4,7 @@ import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Logger from "effect/Logger";
 
+import { io } from "../src/adapters/io.ts";
 import { jsonLines, stderrLogging, WriteFailure } from "../src/adapters/stderr-logging.ts";
 import { withLogContext } from "../src/application/logging.ts";
 
@@ -38,6 +39,23 @@ test("logs are one JSON object per line carrying the correlation fields and caus
     invocation_id: "i",
   });
   expect(lines[0]).toContain("Refused: not yet");
+});
+
+test("logging a tagged I/O failure keeps the underlying OS diagnostics", async () => {
+  const lines: string[] = [];
+  const error = Object.assign(new Error("broken pipe"), { code: "EPIPE", errno: -32 });
+  await Effect.runPromise(
+    io(() => {
+      throw error;
+    }).pipe(
+      Effect.catch((failure) => Effect.logWarning("lake drain write failed", failure)),
+      Effect.provide(Logger.layer([jsonLines((line) => void lines.push(line))])),
+    ),
+  );
+  expect(lines).toHaveLength(1);
+  expect(JSON.parse(lines[0] ?? "") as unknown).toMatchObject({
+    message: ["lake drain write failed", { code: "EPIPE", errno: -32 }],
+  });
 });
 
 test("write failures are counted once per source line; recovery reports only unreported loss", async () => {

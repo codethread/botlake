@@ -74,6 +74,10 @@ export type Admission =
 
 const transitionLimit = 16;
 
+class SupervisorStopping extends Error {
+  readonly _tag = "SupervisorStopping";
+}
+
 type Transition = {
   readonly at: number;
   readonly generation: string | null;
@@ -415,7 +419,7 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
       // Checked at the handoff: shutdown may have begun while the predecessor was released.
       if (registry.stopping) {
         yield* Scope.close(scope, Exit.void);
-        return yield* Effect.fail(new Error("supervisor is stopping"));
+        return yield* Effect.fail(new SupervisorStopping("supervisor is stopping"));
       }
       const started = yield* Effect.exit(Scope.provide(scope)(host.start(path, env)));
       if (Exit.isFailure(started)) {
@@ -505,7 +509,10 @@ export const makeMembers = Effect.fnUntraced(function* (options: MembersOptions)
       "lake exit",
       hosted.exited.pipe(
         Effect.tap(() =>
-          Effect.raceFirst(Deferred.await(repliesEnded), Effect.sleep(exitReplyGraceMs)),
+          Effect.timeoutOrElse(Deferred.await(repliesEnded), {
+            duration: exitReplyGraceMs,
+            orElse: () => Effect.void,
+          }),
         ),
         Effect.flatMap((exit) =>
           Effect.sync(() => {

@@ -87,6 +87,8 @@ export interface Supervisor {
 
 export const makeSupervisor = Effect.fnUntraced(function* (options: SupervisorOptions) {
   const { custody, canonical, facts } = options;
+  const canonicalPath = (path: string) =>
+    Effect.result(Effect.try({ try: () => canonical(path), catch: messageOf }));
   const startedAt = yield* Clock.monotonicTimeNanos;
   const fatal = Deferred.makeUnsafe<Cause.Cause<unknown>>();
   const stopRequested = Deferred.makeUnsafe<void>();
@@ -232,12 +234,9 @@ export const makeSupervisor = Effect.fnUntraced(function* (options: SupervisorOp
   /** Relayed to the workspace's custody as bytes; never waits on the lifecycle lock or a member. */
   const processRequest = (request: Request, write: Writer) =>
     Effect.gen(function* () {
-      let path: string;
-      try {
-        path = canonical(request.workspace);
-      } catch (error) {
-        return yield* write(errorFrame(messageOf(error)));
-      }
+      const resolved = yield* canonicalPath(request.workspace);
+      if (Result.isFailure(resolved)) return yield* write(errorFrame(resolved.failure));
+      const path = resolved.success;
       const result = yield* Effect.result(
         custody.request(path, request.operation, request.payload),
       );
@@ -270,12 +269,9 @@ export const makeSupervisor = Effect.fnUntraced(function* (options: SupervisorOp
       const named = resolveMember(request.workspace, request.cwd);
       let target = Result.isSuccess(named) ? named.success.path : request.workspace;
       if (!isAbsolute(target) && request.cwd !== "") target = join(request.cwd, target);
-      let path: string;
-      try {
-        path = canonical(target);
-      } catch (error) {
-        return yield* write(errorFrame(messageOf(error)));
-      }
+      const resolved = yield* canonicalPath(target);
+      if (Result.isFailure(resolved)) return yield* write(errorFrame(resolved.failure));
+      const path = resolved.success;
       const env = lakeOptions.success.env ?? null;
       // Only consult these states while holding the lifecycle lock.
       const existing = (): Result.Result<GoJson, string> | undefined => {

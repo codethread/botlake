@@ -12,7 +12,7 @@ import * as Scope from "effect/Scope";
 import { nativeCustody } from "../adapters/custody.ts";
 import { canonical } from "../adapters/go-path.ts";
 import { installJobs } from "../adapters/install-jobs.ts";
-import { asError, io } from "../adapters/io.ts";
+import { IoError, io } from "../adapters/io.ts";
 import { nativeLease } from "../adapters/lease.ts";
 import { listenUnix } from "../adapters/listener.ts";
 import { addonPath } from "../adapters/native.ts";
@@ -120,6 +120,10 @@ const abandon = (
     Effect.andThen(exitImmediately),
   );
 
+class SupervisorAlreadyRunning extends Error {
+  readonly _tag = "SupervisorAlreadyRunning";
+}
+
 type MakeSupervisor = (
   home: string,
   listenerStats: () => ListenerStats,
@@ -177,7 +181,8 @@ export function runSupervisor(
       yield* io(() => mkdirSync(home, { recursive: true, mode: 0o700 }));
       const lockPath = join(home, "botlake.lock");
       const lock = yield* lease.tryAcquire(lockPath);
-      if (lock === null) return yield* Effect.fail(new Error("Botlake is already running"));
+      if (lock === null)
+        return yield* Effect.fail(new SupervisorAlreadyRunning("Botlake is already running"));
       // LIFO: disarm the watchdog just before the lease's own release, after socket cleanup.
       yield* Effect.addFinalizer(() =>
         unlessAbandoning(() => {
@@ -205,7 +210,7 @@ export function runSupervisor(
                 Deferred.doneUnsafe(listenerFailed, Effect.succeed(Cause.die(error)));
               },
             ),
-          catch: asError,
+          catch: (cause) => new IoError(cause),
         }),
         (bound) =>
           Effect.suspend(() => {

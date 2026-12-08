@@ -5,7 +5,7 @@ import * as Result from "effect/Result";
 import { encodeActivate, encodeDrain } from "../domain/wire/lake.ts";
 import type { Env, HostedMember, LakeHostPort, MemberExit } from "../ports/lake-host.ts";
 import type { LeasePort } from "../ports/lease.ts";
-import { io, asError } from "./io.ts";
+import { IoError, io } from "./io.ts";
 import { lakeReplies, makeReplyQueue } from "./lake-replies.ts";
 import { createRun } from "./lake-run.ts";
 import { nativeLease, probeLease } from "./lease.ts";
@@ -109,7 +109,7 @@ export function standaloneLakeHost({
           if (end) await child.stdin.end();
           else await child.stdin.flush();
         },
-        catch: asError,
+        catch: (cause) => new IoError(cause),
       });
     return {
       generation,

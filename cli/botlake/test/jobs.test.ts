@@ -8,6 +8,7 @@ import * as Fiber from "effect/Fiber";
 import { nativeJobs } from "../src/adapters/jobs.ts";
 import type { JobSpec } from "../src/ports/jobs.ts";
 import { UncertainJobExit } from "../src/ports/uncertain-job-exit.ts";
+import { TestFailure } from "./fakes/failure.ts";
 import { fakeJobs } from "./fakes/jobs.ts";
 
 const spec: JobSpec = {
@@ -109,7 +110,7 @@ test("the adapter preserves spawn and validation errors", async () => {
   const run = Effect.runPromise(
     Effect.flip(
       jobs.run(spec, () => {
-        throw new Error("unexpected observer call");
+        throw new TestFailure("unexpected observer call");
       }),
     ),
   );

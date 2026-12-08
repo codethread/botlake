@@ -30,7 +30,7 @@ const Control = Schema.fromJsonString(
       kind: Schema.Literal("drain"),
       generation: Schema.String,
       reason: Schema.Literals(["stop", "restart"]),
-      finish_ms: Schema.Number,
+      finish_ms: Schema.Finite,
     }),
   ]),
 );
@@ -47,7 +47,7 @@ function frames(value: unknown): string[] {
 describe("lake wire against Go", () => {
   test("launch values", () => {
     for (const { env, value } of lifecycleCodec.launches) {
-      const launch = Schema.decodeUnknownSync(Launch)(value);
+      const launch = Schema.decodeSync(Launch)(value);
       expect(encodeLaunch({ ...launch, env })).toBe(value);
       // Go writes a nil map, from a request without env, as null.
       expect(encodeLaunch({ ...launch, env: null })).toContain(',"env":null,');
@@ -56,7 +56,7 @@ describe("lake wire against Go", () => {
 
   test("control lines", () => {
     for (const line of lifecycleCodec.controls) {
-      const control = Schema.decodeUnknownSync(Control)(line);
+      const control = Schema.decodeSync(Control)(line);
       const encoded =
         control.kind === "activate"
           ? encodeActivate(control.generation)

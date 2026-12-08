@@ -6,7 +6,7 @@ import * as GlobalFlag from "effect/cli/GlobalFlag";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-import { botlake } from "./cli.ts";
+import { botlake, HandlerFailure } from "./cli.ts";
 import { printFailure } from "./output.ts";
 
 // botlake declares its own --version; wizard and log-level have no use here.
@@ -18,7 +18,8 @@ const cli = Layer.mergeAll(
 /** effect/cli has already presented usage errors alongside help. */
 const report = (error: unknown) =>
   Effect.sync(() => {
-    if (!CliError.isCliError(error)) printFailure(error);
+    const failure = error instanceof HandlerFailure ? error.cause : error;
+    if (!CliError.isCliError(failure)) printFailure(failure);
     process.exitCode = 1;
   });
 

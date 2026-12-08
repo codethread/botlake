@@ -21,8 +21,17 @@ by linked worktrees). Outside Git, set BL_WORKSPACE or pass --workspace.`;
 /** The default formatter indents only the first line of a description. */
 const describe = (text: string) => Command.withDescription(text.replaceAll("\n", "\n  "));
 
-/** Handler failures stay as thrown, so the entrypoint presents them as before. */
-const attempt = (run: () => Promise<void>) => Effect.tryPromise({ try: run, catch: (e) => e });
+/** Keep the original thrown value for the entrypoint's error renderer. */
+export class HandlerFailure extends Error {
+  readonly _tag = "HandlerFailure";
+
+  constructor(cause: unknown) {
+    super("admin command failed", { cause });
+  }
+}
+
+const attempt = (run: () => Promise<void>) =>
+  Effect.tryPromise({ try: run, catch: (cause) => new HandlerFailure(cause) });
 
 const optional = (flag: Flag.Flag<string>) =>
   flag.pipe(

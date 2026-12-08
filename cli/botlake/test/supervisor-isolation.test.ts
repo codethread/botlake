@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 
 import * as Effect from "effect/Effect";
 
+import { TestFailure } from "./fakes/failure.ts";
 import { bytes, reply } from "./lake/support.ts";
 import { botlakeError, clean, makeHarness, messages, run } from "./supervisor-harness.ts";
 
@@ -15,9 +16,9 @@ test("request, handle and workspace faults leave a sibling routable and inspect 
           logLive: Effect.void,
           request: (workspace, op) => {
             if (workspace === "/w/alpha" && op === "process.cancel")
-              return Effect.fail(new Error("handle stop uncertain"));
+              return Effect.fail(new TestFailure("handle stop uncertain"));
             if (workspace === "/w/alpha" && op === "process.launch")
-              return Effect.fail(new Error("ledger faulted"));
+              return Effect.fail(new TestFailure("ledger faulted"));
             return Effect.succeed(bytes('{"ok":true}'));
           },
           snapshot: Effect.succeed({

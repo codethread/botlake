@@ -2,12 +2,20 @@
   "$schema": "./node_modules/@effect/tsgo/oxlint-schema.json",
   "extends": ["./.oxlintrc.json", "./node_modules/@effect/tsgo/oxlint-presets/recommended.json"],
   "plugins": ["eslint", "typescript", "unicorn", "oxc", "import", "promise", "effecttsgo"],
-  "rules": { "effecttsgo/unstable-api-usage": "error" },
+  "rules": {
+    "effecttsgo/unstable-api-usage": "error",
+    "effecttsgo/any-unknown-in-error-context": "off",
+    "effecttsgo/effect-try-without-catch": "off",
+    "effecttsgo/strict-effect-provide": "off",
+    "effecttsgo/unsafe-effect-type-assertion": "off"
+  },
   "ignorePatterns": ["node_modules/", "dist/", "out/", "coverage/"],
   "overrides": [
     {
       "files": ["cli/botlake/src/adapters/**", "cli/botlake/src/entrypoints/**"],
-      "rules": { "effecttsgo/unstable-api-usage": "off" }
+      "rules": {
+        "effecttsgo/unstable-api-usage": "off"
+      }
     }
   ]
 }
