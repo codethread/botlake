@@ -104,17 +104,16 @@ const start = Command.make("start", {}, () =>
   }),
 ).pipe(
   Command.withShortDescription("Run the foreground supervisor"),
-  describe(`Run the supervisor in the foreground and start its Bun host. Keep this process running
-while using lakes. ${home}
-BL_CORE can select the core package (default: this checkout).`),
+  describe(`Run the supervisor in the foreground. Keep this process running while using lakes; each
+lake runs in its own runner process. ${home}`),
 );
 
 const status = admin(
   "status",
   "Show supervisor and active-lake status",
-  `Show the running botlakeVersion, supervisorBuildId, protocolVersion, Bun host readiness and
-registered members ({path,name,coreVersion,lakeWireVersion}). Each member reports its own
-loaded Core version and lake wire protocol version. protocolVersion describes CLI-supervisor
+  `Show the running botlakeVersion, supervisorBuildId, protocolVersion and registered members
+({path,name,coreVersion,lakeWireVersion}). Each member reports its own loaded Core version and
+lake wire protocol version. protocolVersion describes CLI-supervisor
 communication. activeProcesses maps canonical lake paths to nonterminal supervisor-owned
 processes ({handle, owner, key}), including custody retained for stopped lakes. owner/key are
 opaque consumer identifiers for further inspection. Lakes with no active custody records are
@@ -130,15 +129,16 @@ const stop = admin(
 
 const restartHost = admin(
   "restart-host",
-  "Restart the Bun host and restore active lakes",
-  `Restart the Bun host and restore currently active lakes from their workspace configuration.
-${home}`,
+  "Restart all active lakes",
+  `Stop every active lake, then restore each from its workspace configuration. The name is kept
+from the retired Bun host. ${home}`,
 );
 
 const hostStatus = admin(
   "host-status",
-  "Inspect the Bun host",
-  `Inspect Bun host readiness, loaded core version and runtime status. ${home}`,
+  "Count active lakes and report a Core version",
+  `Report {coreVersion,members}: the number of active lakes and the Core version of one of them
+(empty when none). The name is kept from the retired Bun host. ${home}`,
 );
 
 const inspect = admin(
@@ -213,12 +213,12 @@ New lakes require a path; published names select active lakes.`),
       },
       (input) =>
         attempt(() => {
+          // Select first: a selection failure prints only its error, as in Go.
+          const target = selectWorkspace(input.workspace);
           warnAudience();
-          return relay(
-            input.install ? "lake-install-start" : "lake-start",
-            selectWorkspace(input.workspace),
-            { env: callerEnv() },
-          );
+          return relay(input.install ? "lake-install-start" : "lake-start", target, {
+            env: callerEnv(),
+          });
         }),
     ).pipe(
       Command.withShortDescription("Start a workspace lake"),
@@ -228,8 +228,9 @@ ${selection}`),
     ),
     Command.make("restart", { workspace }, (input) =>
       attempt(() => {
+        const target = selectWorkspace(input.workspace);
         warnAudience();
-        return relay("lake-restart", selectWorkspace(input.workspace), { env: callerEnv() });
+        return relay("lake-restart", target, { env: callerEnv() });
       }),
     ).pipe(
       Command.withShortDescription("Reload its configuration and restart it"),
