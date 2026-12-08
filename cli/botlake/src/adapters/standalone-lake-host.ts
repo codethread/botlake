@@ -1,17 +1,27 @@
-import { Effect, Fiber, Layer, Result } from "effect";
+import { Effect, Fiber, Layer, Option, Result } from "effect";
 
 import { encodeActivate, encodeDrain } from "../domain/wire/lake.ts";
-import { LakeHost, type Env, type HostedMember, type MemberExit } from "../ports/lake-host.ts";
+import {
+  exitReplyGraceMs,
+  LakeHost,
+  type Env,
+  type HostedMember,
+  type MemberExit,
+} from "../ports/lake-host.ts";
 import { Lease } from "../ports/lease.ts";
 import { SupervisorEnv } from "../ports/supervisor-env.ts";
 import { SupervisorIds } from "../ports/supervisor-runtime.ts";
 import { IoError, io } from "./io.ts";
-import { lakeReplies, makeReplyQueue } from "./lake-replies.ts";
+import { lakeReplies } from "./lake-replies.ts";
 import { createRun } from "./lake-run.ts";
 import { probeLease } from "./lease.ts";
 
 /** Exit grace is separate from the machine's deadline for receiving the stop reply. */
-export function standaloneLakeHostLayer(home: string, exitGraceMs = 2_000) {
+export function standaloneLakeHostLayer(
+  home: string,
+  exitGraceMs = 2_000,
+  observeReplyBuffer?: (read: () => number) => void,
+) {
   if (!Number.isSafeInteger(exitGraceMs) || exitGraceMs < 0)
     throw new Error("invalid lake exit grace");
   const host = Effect.gen(function* () {
@@ -20,22 +30,23 @@ export function standaloneLakeHostLayer(home: string, exitGraceMs = 2_000) {
     const nextId = yield* SupervisorIds;
     // The member-scoped observer and exit finalizers outlive the start request.
     const start = Effect.fnUntraced(function* (workspace: string, launchEnv: Env) {
-      const queue = yield* makeReplyQueue;
       const run = yield* io(() => createRun(home, workspace, nextId));
       const { child, process } = yield* run.spawn(lease, launchEnv, env.snapshot);
       const { generation, socket } = run;
       const { wait, forceAndReap, kill } = process;
       let draining = false;
-      const channel = yield* io(() => {
+      const channel = yield* Effect.gen(function* () {
         const fd = child.stdio[3];
         if (typeof fd !== "number")
-          throw new TypeError("runner reply descriptor missing after spawn");
-        return lakeReplies(fd, queue);
+          return yield* Effect.fail(new IoError("runner reply descriptor missing after spawn"));
+        return yield* lakeReplies(fd);
       }).pipe(
         Effect.onError(() =>
           forceAndReap.pipe(Effect.andThen(Effect.sync(() => run.finish(true)))),
         ),
       );
+
+      observeReplyBuffer?.(channel.buffered);
 
       // Observe exit eagerly, including when no lifecycle request is in progress. The
       // terminal clock races *observation*, not a cached PID or publication of a replacement.
@@ -48,12 +59,17 @@ export function standaloneLakeHostLayer(home: string, exitGraceMs = 2_000) {
             Effect.andThen(forceAndReap),
           ),
         );
+        // A clean process exit is not a successful stop if a failed reply is still buffered.
+        // Use the same window as the interpreter; keep the log if no verdict can be read in time.
+        const terminal = yield* Effect.timeoutOption(channel.terminal, exitReplyGraceMs);
+        const replyGraceExpired = Option.isNone(terminal);
         const { forced } = process;
         const phase = channel.phase;
         const unexpected =
           !draining ||
           forced ||
           child.exitCode !== 0 ||
+          replyGraceExpired ||
           phase === "failed" ||
           phase === "reply-error";
         const ownership = yield* probeLease(lease, run.lock);
@@ -72,7 +88,11 @@ export function standaloneLakeHostLayer(home: string, exitGraceMs = 2_000) {
             ? Effect.logError
             : Effect.logInfo
         )("lake member exited").pipe(
-          Effect.annotateLogs({ ...exit, uptimeMs: performance.now() - startedAt }),
+          Effect.annotateLogs({
+            ...exit,
+            ...(replyGraceExpired ? { replyGraceExpired } : {}),
+            uptimeMs: performance.now() - startedAt,
+          }),
         );
         return exit;
       }).pipe(
@@ -82,15 +102,7 @@ export function standaloneLakeHostLayer(home: string, exitGraceMs = 2_000) {
       // The member scope, not the starting request, owns the observer. Its sole
       // finalizer kills and joins even in a scope with parallel finalizers.
       const monitor = yield* Effect.acquireRelease(Effect.forkDetach(observe), (fiber) =>
-        forceAndReap.pipe(
-          Effect.andThen(Fiber.join(fiber)),
-          Effect.orDie,
-          Effect.ensuring(
-            Effect.sync(() => {
-              channel.close();
-            }),
-          ),
-        ),
+        forceAndReap.pipe(Effect.andThen(Fiber.join(fiber)), Effect.orDie),
       );
       let inputEnded = false;
       const write = (line: Uint8Array, end: boolean) =>
@@ -110,6 +122,7 @@ export function standaloneLakeHostLayer(home: string, exitGraceMs = 2_000) {
         generation,
         socket,
         pid: child.pid,
+        awaitReaped: Effect.asVoid(wait),
         exited: Fiber.join(monitor),
         reaped: () =>
           child.exitCode === null && child.signalCode === null

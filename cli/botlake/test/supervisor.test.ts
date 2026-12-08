@@ -88,6 +88,32 @@ describe("requests", () => {
     ));
 });
 
+test("a ready member's reply-channel warning carries member, generation and error", () =>
+  run((logs) =>
+    Effect.gen(function* () {
+      const h = yield* harness;
+      const member = yield* h.start("/w/alpha");
+      yield* member.failReplies(new Error("reply descriptor failed"));
+      const message = "lake reply channel failed while ready";
+      yield* until(() => (messages(logs).includes(message) ? true : undefined));
+      expect(
+        logs.filter(
+          (entry) =>
+            typeof entry === "object" &&
+            entry !== null &&
+            "message" in entry &&
+            entry.message === message,
+        ),
+      ).toEqual([
+        expect.objectContaining({
+          member: "/w/alpha",
+          generation: member.generation,
+          error: "reply descriptor failed",
+        }),
+      ]);
+    }),
+  ));
+
 describe("deadlines", () => {
   test("one 15 s budget covers prepared and ready", () =>
     run(() =>

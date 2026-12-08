@@ -45,7 +45,7 @@ import {
   type RegistryEvent,
 } from "../domain/lake/registry.ts";
 import type { DrainReason } from "../domain/wire/client.ts";
-import { LakeHost, type HostedMember } from "../ports/lake-host.ts";
+import { exitReplyGraceMs, LakeHost, type HostedMember } from "../ports/lake-host.ts";
 import { SupervisorIds } from "../ports/supervisor-runtime.ts";
 import { traceIds } from "../ports/tracing.ts";
 import { WorkspaceCustodies } from "../ports/workspace-custodies.ts";
@@ -176,9 +176,6 @@ interface Runtime {
    */
   readonly relays: Map<string, (reason: DrainReason) => void>;
 }
-
-/** How long an observed exit waits for replies the runner wrote before it. */
-const exitReplyGraceMs = 1000;
 
 export const Members = Context.Service<MemberOperations>("botlake/Members");
 
@@ -425,7 +422,7 @@ const makeMembers = Effect.gen(function* () {
         settle(path, runtime, command.operation, command.outcome, current, correlation);
         break;
       case "anomaly":
-        log("warning", command.message, { ...fields, ...correlation });
+        log("warning", command.message, { ...fields, ...correlation, error: command.error });
         break;
     }
   });
@@ -528,14 +525,16 @@ const makeMembers = Effect.gen(function* () {
     // inherited it, so the wait is bounded.
     fork(
       "lake exit",
-      hosted.exited.pipe(
-        Effect.tap(() =>
-          Effect.timeoutOrElse(Deferred.await(repliesEnded), {
-            duration: exitReplyGraceMs,
-            orElse: () => Effect.void,
-          }),
-        ),
-        Effect.flatMap((exit) =>
+      Effect.all(
+        [
+          hosted.exited,
+          hosted.awaitReaped.pipe(
+            Effect.andThen(Effect.timeoutOption(Deferred.await(repliesEnded), exitReplyGraceMs)),
+          ),
+        ],
+        { concurrency: 2 },
+      ).pipe(
+        Effect.flatMap(([exit]) =>
           Effect.sync(() => {
             feedExit(path, generation, { code: exit.code, signal: exit.signal });
           }),

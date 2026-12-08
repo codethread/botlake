@@ -1,9 +1,9 @@
 import { closeSync } from "node:fs";
 import { setImmediate } from "node:timers/promises";
 
-import * as Result from "effect/Result";
+import { Cause, Effect, Stream } from "effect";
 
-import { asError } from "./io.ts";
+import { IoError } from "./io.ts";
 import { loadNative } from "./native.ts";
 
 const limit = 1024 * 1024;
@@ -35,14 +35,9 @@ export function openInstallOutput() {
     closeSync(writeFd);
   };
   let reading = true;
-  const output = readOutput(reader)
-    .then(
-      (text) => Result.succeed(text),
-      (error) => Result.fail(asError(error)),
-    )
-    .finally(() => {
-      reading = false;
-    });
+  const output = Effect.runPromise(Effect.result(readOutput(reader))).finally(() => {
+    reading = false;
+  });
   let cancelled: Promise<void> | undefined;
   const stopReading = async () => {
     if (reading) cancelled ??= reader.cancel();
@@ -68,7 +63,7 @@ export function openInstallOutput() {
   };
 }
 
-async function readOutput(reader: PipeReader): Promise<string> {
+const readOutput = Effect.fn("install.capture")(function* (reader: PipeReader) {
   const bytes = Buffer.allocUnsafe(limit);
   const head = bytes.subarray(0, headLimit);
   const tail = bytes.subarray(headLimit);
@@ -89,17 +84,22 @@ async function readOutput(reader: PipeReader): Promise<string> {
     tail.set(suffix.subarray(first));
     end = (end + suffix.length) % tail.length;
   };
-  while (true) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    append(encoder.encode(decoder.decode(chunk.value, { stream: true })));
-    sinceYield += chunk.value.length;
-    if (sinceYield >= limit) {
+  // Cancel the Bun reader rather than interrupting a Stream.fromReadableStream consumer:
+  // an already-fulfilled read still belongs in the partial diagnostic at the cutoff.
+  const read = Effect.tryPromise({
+    try: () => reader.read(),
+    catch: (error) => new IoError(error),
+  }).pipe(Effect.flatMap((chunk) => (chunk.done ? Cause.done() : Effect.succeed(chunk.value))));
+  yield* Stream.runForEach(Stream.fromEffectRepeat(read), (chunk) =>
+    Effect.suspend(() => {
+      append(encoder.encode(decoder.decode(chunk, { stream: true })));
+      sinceYield += chunk.length;
+      if (sinceYield < limit) return Effect.void;
       // Keep serving timers and other requests even when the writer never goes quiet.
       sinceYield = 0;
-      await setImmediate();
-    }
-  }
+      return Effect.promise(() => setImmediate());
+    }),
+  );
   append(encoder.encode(decoder.decode()));
   if (size <= limit) return bytes.toString("utf8", 0, size);
 
@@ -118,4 +118,4 @@ async function readOutput(reader: PipeReader): Promise<string> {
         decoder.decode(tail.subarray(0, end));
   const omitted = size - Buffer.byteLength(prefix) - kept;
   return `${prefix}\n[botlake: install output truncated; omitted ${omitted} bytes]\n${suffix}`;
-}
+});

@@ -29,13 +29,15 @@ const core = resolve(import.meta.dirname, "../../../packages/core");
 const captured = { LAKE_HOST_CONTRACT_VALUE: "captured", PATH: "/not-the-supervisors-path" };
 const leasePath = (workspace: string) => join(workspace, ".botlake/world.db.botlake.lock");
 // Built per launch: scenarios change process.env, which the supervisor environment copies.
-function host(home: string) {
+function host(home: string, observeReplyBuffer?: (read: () => number) => void) {
   const adapters = Layer.mergeAll(
     nativeLeaseLayer,
     supervisorEnvLayer(process.env),
     supervisorIdsLayer,
   );
-  const layer = standaloneLakeHostLayer(home, 150).pipe(Layer.provide(adapters));
+  const layer = standaloneLakeHostLayer(home, 150, observeReplyBuffer).pipe(
+    Layer.provide(adapters),
+  );
   return Effect.runSync(Effect.provide(LakeHost, layer));
 }
 const native = loadNative();
@@ -227,6 +229,68 @@ function lineCap(home: string, workspace: string) {
       const error = yield* member.nextReply.pipe(Effect.flip, Effect.timeout("2 seconds"));
       assert.match(error.message, /line exceeds 1048576 bytes/u);
       yield* assertForcedExit(member, workspace, "reply-error");
+    }),
+  );
+}
+
+function replyBurst(home: string, workspace: string) {
+  let readBuffer: (() => number) | undefined;
+  return runScoped(
+    Effect.gen(function* () {
+      const member = yield* host(home, (read) => {
+        readBuffer = read;
+      }).start(workspace, captured);
+      const read = readBuffer;
+      assert.ok(read !== undefined);
+      yield* next(member, "prepared");
+      yield* member.activate;
+      const marker = (name: string) => existsSync(join(workspace, ".botlake", name));
+      yield* Effect.promise(() =>
+        waitFor("burst to reach the socket", () => marker("burst-started") && read() > 0),
+      );
+      let peak = 0;
+      for (let pause = 0; pause < 10; ++pause) {
+        peak = Math.max(peak, read());
+        yield* Effect.sleep("20 millis");
+      }
+      assert.equal(marker("burst-finished"), false, "runner did not backpressure with no reader");
+      const decoder = new TextDecoder();
+      const padding = "x".repeat(2048);
+      for (let index = 0; index < 10_000; ++index) {
+        const reply = yield* member.nextReply;
+        assert.equal(reply?.kind, "ready");
+        assert.equal(reply.generation, member.generation);
+        assert.equal(decoder.decode(reply.info), JSON.stringify({ index, padding }));
+        peak = Math.max(peak, read());
+      }
+      assert.equal(yield* member.nextReply, null);
+      assert.equal(marker("burst-finished"), true);
+      const exit = yield* member.exited;
+      assert.equal(exit.forced, false);
+      assert.ok(peak < 2 * 1024 * 1024, `supervisor reply bytes peaked at ${peak}`);
+      console.log(`reply burst: 10,000 lines, peak ${peak} buffered bytes`);
+    }),
+  );
+}
+
+function drainExitBeforePull(home: string, workspace: string, pull: boolean) {
+  return runScoped(
+    Effect.gen(function* () {
+      const member = yield* launch(home, workspace);
+      yield* next(member, "prepared");
+      yield* member.activate;
+      yield* next(member, "ready");
+      yield* member.drain("restart", 17);
+      yield* member.awaitReaped;
+      assert.deepEqual(member.reaped(), { code: 0, signal: null });
+      if (pull) yield* next(member, "failed");
+      // With no reader the same bounded grace expires, but uncertainty must not discard the log.
+      const exit = yield* member.exited.pipe(Effect.timeout("2 seconds"));
+      assert.equal(exit.phase, pull ? "failed" : "ready");
+      assert.equal(exit.forced, false);
+      assert.ok(exit.logPath !== null);
+      assert.match(readFileSync(exit.logPath, "utf8"), /^drain failure witness$/mu);
+      if (!pull) yield* next(member, "failed");
     }),
   );
 }
@@ -455,6 +519,15 @@ if (arg === "--parent") {
   }
   process.env["LAKE_HOST_CONTRACT_MODE"] = "line-cap";
   await scenario("line-cap", "fake", lineCap);
+  process.env["LAKE_HOST_CONTRACT_MODE"] = "burst";
+  await scenario("paused-reply-burst", "fake", replyBurst);
+  process.env["LAKE_HOST_CONTRACT_MODE"] = "failed-drain-exit";
+  await scenario("exit-before-reply-pull", "fake", (home, workspace) =>
+    drainExitBeforePull(home, workspace, true),
+  );
+  await scenario("exit-while-replies-unread", "fake", (home, workspace) =>
+    drainExitBeforePull(home, workspace, false),
+  );
   process.env["LAKE_HOST_CONTRACT_MODE"] = "scope-close";
   await scenario("scope-close", "fake", scopeClose);
   process.env["LAKE_HOST_CONTRACT_MODE"] = "crash";

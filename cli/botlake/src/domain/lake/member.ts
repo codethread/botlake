@@ -98,7 +98,12 @@ export type MemberCommand =
   /** Answer the lifecycle request in progress. */
   | { readonly type: "settle"; readonly operation: Operation; readonly outcome: Outcome }
   /** Something the lake did that the protocol does not expect; log it. */
-  | { readonly type: "anomaly"; readonly generation: string; readonly message: string };
+  | {
+      readonly type: "anomaly";
+      readonly generation: string;
+      readonly message: string;
+      readonly error?: string | undefined;
+    };
 
 interface Prepared {
   readonly name: string;
@@ -225,6 +230,9 @@ const failWith = (message: (args: Args) => string) =>
 const recordExit = assign({
   lastExit: ({ event }: Args) => as(event, "EXIT").status,
   exit: ({ event }: Args) => as(event, "EXIT").status,
+});
+const rememberReplyEnd = assign({
+  replyEnded: ({ event }: Args) => ({ error: as(event, "REPLY_END").error }),
 });
 const stopOperation = assign({ operation: "stop" as const });
 
@@ -453,11 +461,25 @@ const machine = machineSetup.createMachine({
           { target: "stopped", actions: [recordExit, withdraw, discard, fresh("stop")] },
         ],
         REPLY: { actions: unexpectedReply },
-        REPLY_END: {
-          actions: assign({
-            replyEnded: ({ event }: Args) => ({ error: as(event, "REPLY_END").error }),
-          }),
-        },
+        REPLY_END: [
+          {
+            guard: ({ context, event }) =>
+              context.replyEnded === undefined && event.error !== undefined,
+            actions: [
+              rememberReplyEnd,
+              command(({ context, event }) => ({
+                type: "anomaly",
+                generation: context.generation,
+                message: "lake reply channel failed while ready",
+                error: as(event, "REPLY_END").error,
+              })),
+            ],
+          },
+          {
+            guard: ({ context }) => context.replyEnded === undefined,
+            actions: rememberReplyEnd,
+          },
+        ],
       },
     },
     draining: {

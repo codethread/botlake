@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { closeSync, writeSync } from "node:fs";
+import { closeSync, writeFileSync, writeSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const launch: unknown = JSON.parse(process.env["BOTLAKE_LAUNCH"] ?? "");
@@ -57,12 +57,33 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
       await output.flush();
       break;
     }
-    assert.equal(mode, "stopped");
+    if (mode === "burst") {
+      hang();
+      const output = Bun.file(3).writer();
+      const padding = "x".repeat(2048);
+      writeFileSync("burst-started", "");
+      for (let index = 0; index < 10_000; ++index) {
+        const frame = `${JSON.stringify({ v: 1, kind: "ready", generation, info: { index, padding } })}\n`;
+        assert.equal(await output.write(frame), frame.length);
+        await output.flush();
+      }
+      writeFileSync("burst-finished", "");
+      closeSync(3);
+      process.exit(0);
+    }
+    assert.ok(mode === "stopped" || mode === "failed-drain-exit");
     reply("ready", { info: {} });
   } else {
     assert.equal(controls, 2);
     assert.deepEqual(control, drain);
   }
+}
+
+if (mode === "failed-drain-exit") {
+  assert.equal(controls, 2);
+  writeSync(2, "drain failure witness\n");
+  reply("failed", { phase: "drain", error: { message: "fixture drain failure" } });
+  process.exit(0);
 }
 
 if (mode === "stopped") {

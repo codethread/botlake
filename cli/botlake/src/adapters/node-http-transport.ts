@@ -1,5 +1,6 @@
 import { type ClientRequest, type IncomingMessage, request } from "node:http";
 
+import * as NodeStream from "@effect/platform-bun/BunStream";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -75,83 +76,32 @@ export const nodeHttpTransport: LakeTransportPort = {
       req.end(body);
       return cancel;
     });
-    if (reply.statusCode !== 200) {
-      const raw = yield* Effect.promise(() =>
-        readAtMost(reply, rejectedReplyLimit, (length) => {
-          rejectedBytes = length;
-        }),
-      );
-      rejectedBytes = 0;
-      return yield* new LakeRequestFailed({
-        message: `lake rejected invocation: ${raw.trim()}`,
-        status: reply.statusCode ?? 0,
-      });
-    }
-    return Stream.fromAsyncIterable(chunks(reply), (cause) => new LakeStreamLost({ cause }));
+    const bytes = NodeStream.fromReadable({
+      evaluate: () => reply,
+      onError: (cause) => new LakeStreamLost({ cause }),
+      chunkSize: 1,
+    });
+    if (reply.statusCode === 200) return bytes;
+
+    const read: Uint8Array[] = [];
+    yield* Stream.runForEachWhile(bytes, (chunk) =>
+      Effect.sync(() => {
+        const prefix = chunk.subarray(0, rejectedReplyLimit - rejectedBytes);
+        read.push(prefix);
+        rejectedBytes += prefix.byteLength;
+        return rejectedBytes < rejectedReplyLimit;
+      }),
+    ).pipe(
+      // A reply cut short still names what arrived; Go ignores this read's error too.
+      Effect.ignore,
+    );
+    const raw = Buffer.concat(read, rejectedBytes).toString("utf8");
+    rejectedBytes = 0;
+    return yield* new LakeRequestFailed({
+      message: `lake rejected invocation: ${raw.trim()}`,
+      status: reply.statusCode ?? 0,
+    });
   }),
 };
-
-/**
- * The reply's bytes, pulled one buffered chunk at a time so a slow reader leaves backpressure on
- * the socket. A failure is raised only once every byte that arrived before it has been yielded.
- * Listeners attach now, so an end or failure before the first pull is not missed.
- */
-function chunks(reply: IncomingMessage): AsyncGenerator<Uint8Array> {
-  let ended = false as boolean;
-  let failure: Error | undefined;
-  let wake: (() => void) | undefined;
-  const notify = () => {
-    wake?.();
-    wake = undefined;
-  };
-  const changed = () =>
-    new Promise<void>((resolve) => {
-      wake = resolve;
-    });
-  reply.on("readable", notify);
-  reply.on("end", () => {
-    ended = true;
-    notify();
-  });
-  reply.on("error", (error) => {
-    failure ??= error;
-    notify();
-  });
-  reply.on("close", () => {
-    if (!ended) failure ??= new Error("connection closed before the reply ended");
-    notify();
-  });
-  return (async function* () {
-    for (;;) {
-      for (let chunk: unknown = reply.read(); chunk !== null; chunk = reply.read()) {
-        if (!(chunk instanceof Uint8Array)) throw new TypeError("lake reply chunk is not bytes");
-        yield chunk;
-      }
-      if (ended) return;
-      if (failure !== undefined) throw failure;
-      await changed();
-    }
-  })();
-}
-
-async function readAtMost(
-  reply: IncomingMessage,
-  limit: number,
-  buffered: (size: number) => void,
-): Promise<string> {
-  const read: Uint8Array[] = [];
-  let length = 0;
-  try {
-    for await (const chunk of chunks(reply)) {
-      read.push(chunk.subarray(0, limit - length));
-      length += Math.min(chunk.byteLength, limit - length);
-      buffered(length);
-      if (length === limit) break;
-    }
-  } catch {
-    // A reply cut short still names what arrived; Go ignores this read's error too.
-  }
-  return Buffer.concat(read).toString("utf8");
-}
 
 export const nodeHttpTransportLayer = Layer.succeed(LakeTransport, nodeHttpTransport);

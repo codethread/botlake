@@ -456,6 +456,31 @@ describe("stop", () => {
     });
   });
 
+  test("a ready member reports its reply error once and remembers it for stop", () => {
+    const error = { type: "REPLY_END", generation: "g1", error: "read: connection reset" } as const;
+    const driven = drive([{ ...error, generation: "stale" }, error, error], readyMember());
+    expect(driven.steps).toEqual([
+      [],
+      [
+        {
+          type: "anomaly",
+          generation: "g1",
+          message: "lake reply channel failed while ready",
+          error: error.error,
+        },
+      ],
+      [],
+    ]);
+    expect(driven.snapshot.value).toBe("ready");
+    expect(driven.snapshot.context.path).toBe(path);
+    const stopped = drive([{ type: "STOP", reason: "stop" }, exit()], driven.snapshot);
+    expect(settled(stopped)).toEqual({
+      type: "settle",
+      operation: "stop",
+      outcome: { ok: false, message: error.error },
+    });
+  });
+
   test("an unexpected reply while ready is logged and changes nothing", () => {
     const driven = drive([lakeReply("g1", { kind: "prepared" })], readyMember());
     expect(driven.steps[0]).toEqual([

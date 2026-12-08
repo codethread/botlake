@@ -8,6 +8,9 @@ export type { Env };
 import type { DrainReason } from "../domain/wire/client.ts";
 import type { LakeReply } from "../domain/wire/lake.ts";
 
+/** After the reap, give the reply reader this long to observe the runner's last bytes. */
+export const exitReplyGraceMs = 1_000;
+
 export interface MemberExit {
   readonly code: number | null;
   readonly signal: string | null;
@@ -33,7 +36,9 @@ export interface HostedMember {
   readonly drain: (reason: DrainReason, finishMs: number) => Effect.Effect<void, Error>;
   /** One reader. null is clean EOF; decode and transport failures stay errors. */
   readonly nextReply: Effect.Effect<LakeReply | null, Error>;
-  /** Completed only after the member is gone. Keep lease uncertainty distinct from log cleanup. */
+  /** Kernel-confirmed reap, before any waiting for replies or cleanup. */
+  readonly awaitReaped: Effect.Effect<void>;
+  /** Completed only after the member is gone and cleaned up. */
   readonly exited: Effect.Effect<MemberExit, Error>;
   /**
    * The status once the process has been reaped, before `exited` finishes its cleanup. Read it
