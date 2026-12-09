@@ -48,7 +48,7 @@ export const lake = createLake({
 
 `botlake status` reports `coreVersion` and `lakeWireVersion` per member, as do `botlake lake list`, lake lifecycle responses and `botlake lake status`. The top-level `protocolVersion` describes CLI–supervisor communication, not lake compatibility. `botlake lake info` reports `coreVersion` from the lake's installed `@botlake/core/package.json` and the core-defined `lakeWireVersion`. The supervisor checks wire compatibility before activating extensions; a mismatch fails startup with both versions. Declare core requirements in package dependencies and extension peer dependencies; the lake definition needs no version constraint.
 
-The definition is trusted TypeScript and is imported only during explicit start or restart. Each lake therefore runs the runner and core pinned by its own `.botlake/bun.lock`; the Go supervisor does not parse TypeScript or share a Bun host between lakes.
+The definition is trusted TypeScript and is imported only during explicit start or restart. Each lake therefore runs the runner and core pinned by its own `.botlake/bun.lock`; the supervisor does not import the lake definition or share a Bun host between lakes.
 
 CLI workspace selection is `--workspace PATH|NAME`, then nonempty `BL_WORKSPACE`, then Git discovery. Git discovery uses the main checkout's configuration and `.botlake/world.db`, shared by subdirectories and linked worktrees; worktree-local configurations are ignored. Outside Git, set `BL_WORKSPACE` or pass `--workspace`. Published names select active lakes; a new lake needs a path.
 
@@ -99,6 +99,8 @@ After editing `lake.ts`, configured modules or lake environment, use `botlake la
 
 If the replacement fails to start, the lake stays stopped. Restore the definition and dependency installation, then run `botlake lake start --workspace /absolute/workspace`.
 
+The Bun supervisor, built from source until its first release, also helps diagnose this: `botlake inspect` shows the lifecycle state, last exit and recent transitions of the supervisor's current lakes (up to 64), and logs from the three most recent unintentional lake exits are kept in `BL_HOME/lake-crashes/`.
+
 ## Environment
 
 - `BL_WORKSPACE` selects the default lake independently of cwd; `--workspace` overrides it. Use an absolute workspace directory when sharing the environment with native session adapters, which require a path. Managed agents receive their owning lake's absolute path automatically.
@@ -118,17 +120,31 @@ botlake env remove MY_SETTING
 
 ## Zsh completion
 
-Generate the script after installing or upgrading the CLI:
+After installing or upgrading the CLIs, create a directory for the scripts:
 
 ```sh
 mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
+```
+
+The current Homebrew release uses Go `botlake`. Generate one script for both commands:
+
+```sh
 botlake completions zsh > "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/botlake.zsh"
 ```
 
-Source it from `~/.zshrc` after `compinit`:
+If you installed the Bun build from this checkout, generate separate scripts instead:
+
+```sh
+botlake --completions zsh > "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/botlake.zsh"
+bl --completions zsh > "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/bl.zsh"
+```
+
+In `~/.zshrc`, source the script after `compinit`:
 
 ```zsh
 source "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/botlake.zsh"
 ```
 
-Only zsh is supported. Base completion works offline; dynamic `bl` completion needs `jq` and a running lake.
+With the Bun build, also source `"${XDG_CACHE_HOME:-$HOME/.cache}/zsh/bl.zsh"`.
+
+Generation works offline. Dynamic `bl` completion needs `jq` and a running lake. Bun `botlake` also accepts `bash`, `fish` and `powershell` with `--completions`.

@@ -1,9 +1,10 @@
 import { test, expect } from "bun:test";
+import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 
 import { z } from "zod";
 
-import { system } from "./fixtures/system.ts";
+import { requestLine, system } from "./fixtures/system.ts";
 
 const fact = z.compile(
   z.object({
@@ -21,13 +22,7 @@ const fact = z.compile(
 );
 const text = z.compile(z.string());
 
-test("process custody fences owners and keys, retains terminal evidence, and prevents relaunch after acknowledgement", async () => {
-  const host = await system();
-  try {
-    const workspace = await host.workspace("custody", ["./processes.ts"]);
-    await Bun.write(
-      join(workspace, "processes.ts"),
-      `import {defineOp} from "@botlake/core";import {z} from "zod";
+const processExtension = `import {defineOp} from "@botlake/core";import {z} from "zod";
 const text=z.compile(z.string());const argv=z.compile(z.array(z.string()));
 export default {name:"custody",activate(ctx){ctx.register(defineOp({name:"process",input:z.compile(z.object({command:z.enum(["launch","get","list","cancel","ack"]),owner:z.string(),key:z.string(),handle:z.string().optional(),argv:z.array(z.string()).optional()})),output:z.compile(z.json()),cli:{description:"process custody"},async handler(input){
   switch(input.command){
@@ -37,8 +32,13 @@ export default {name:"custody",activate(ctx){ctx.register(defineOp({name:"proces
     case "cancel":return await ctx.processes.cancel(text.parse(input.handle),input.owner,input.key);
     case "ack":await ctx.processes.acknowledge(text.parse(input.handle),input.owner,input.key);return null;
   }
-}}));}};`,
-    );
+}}));}};`;
+
+test("process custody fences owners and keys, retains terminal evidence, and prevents relaunch after acknowledgement", async () => {
+  const host = await system();
+  try {
+    const workspace = await host.workspace("custody", ["./processes.ts"]);
+    await Bun.write(join(workspace, "processes.ts"), processExtension);
     await host.botlake(["lake", "start", "--workspace", workspace]);
 
     const pipe = join(host.dir, "release");
@@ -115,6 +115,177 @@ export default {name:"custody",activate(ctx){ctx.register(defineOp({name:"proces
     await host.close();
   }
 }, 60000);
+
+test("custody retains the same live process across lake restarts while a sibling stream stays connected", async () => {
+  const host = await system();
+  try {
+    const workspace = await host.workspace("custody-owner", ["./processes.ts"]);
+    const other = await host.workspace("custody-other", []);
+    const sibling = await host.workspace("custody-sibling", ["@botlake/extension-batteries"]);
+    await Bun.write(join(workspace, "processes.ts"), processExtension);
+    for (const path of [workspace, other, sibling]) {
+      await host.botlake(["lake", "start", "--workspace", path]);
+    }
+
+    const stream = Bun.spawn(
+      [host.blBin, "--workspace", sibling, "events", "stream", "--event", "nodes.changed"],
+      {
+        cwd: host.dir,
+        env: host.env,
+        stdout: "pipe",
+        stderr: "inherit",
+        signal: AbortSignal.timeout(30_000),
+        killSignal: "SIGKILL",
+      },
+    );
+    try {
+      const events = jsonLines(stream.stdout);
+      expect(await events.next()).toEqual({
+        done: false,
+        value: { type: "ready", events: ["nodes.changed"] },
+      });
+
+      const stages = ["own-restart", "other-restart", "failed-restart", "stopped"];
+      const active = { owner: "continuity", key: "one" };
+      const launched = fact.parse(
+        await host.bl(workspace, "process", {
+          ...active,
+          command: "launch",
+          argv: [
+            "sh",
+            "-c",
+            `printf '%s\\n' "$$"
+budget=600
+for gate; do
+  while [ ! -f "$gate" ]; do
+    [ "$budget" -gt 0 ] || exit 1
+    budget=$((budget - 1)); sleep 0.05
+  done
+  printf '%s %s\\n' "\${gate##*/}" "$$"
+done`,
+            "sh",
+            ...stages.map((stage) => join(host.dir, stage)),
+          ],
+        }),
+      );
+      const getThroughLake = async () =>
+        fact.parse(
+          await host.bl(workspace, "process", {
+            ...active,
+            command: "get",
+            handle: launched.handle,
+          }),
+        );
+      const before = await until(getThroughLake, (record) => record.phase !== "starting");
+      expect(before.phase).toBe("running");
+      const stdout = Bun.file(before.output.stdout_ref);
+      let output = await until(
+        () => stdout.text(),
+        (value) => value.endsWith("\n"),
+      );
+      const pid = z.coerce.number().int().positive().parse(output.trim());
+      expect(output).toBe(`${pid}\n`);
+      const path = await realpath(workspace);
+      // The custody protocol is still available by workspace path without a published lake.
+      const getFromSupervisor = async () => {
+        const reply = await host.wire(
+          requestLine({
+            protocol_version: 1,
+            request_id: crypto.randomUUID(),
+            operation: "process.get",
+            workspace: path,
+            payload: { handle: before.handle },
+          }),
+        );
+        return z.object({ ok: z.literal(true), result: fact }).parse(JSON.parse(reply)).result;
+      };
+      const check = async (stage: string, record: z.infer<typeof fact>) => {
+        expect(record).toEqual(before);
+        expect(await host.botlake(["status"])).toHaveProperty("activeProcesses", {
+          [path]: [{ ...active, handle: before.handle }],
+        });
+        expect(await stdout.text()).toBe(output);
+        // Have the same child write after each transition, not just leave behind old output.
+        await Bun.write(join(host.dir, stage), "");
+        output += `${stage} ${pid}\n`;
+        expect(
+          await until(
+            () => stdout.text(),
+            (value) => value.length >= output.length,
+          ),
+        ).toBe(output);
+        const { id } = z
+          .object({ id: z.string() })
+          .parse(await host.bl(sibling, "node", { command: "add", title: stage }));
+        expect(await events.next()).toMatchObject({
+          done: false,
+          value: { type: "event", event: "nodes.changed", data: { ids: [id] } },
+        });
+      };
+
+      const restart = async (target: string) => {
+        const status = ["lake", "status", "--workspace", target];
+        const worker = z.object({ pid: z.number() });
+        const previous = worker.parse(await host.botlake(status));
+        await host.botlake(["lake", "restart", "--workspace", target]);
+        expect(worker.parse(await host.botlake(status)).pid).not.toBe(previous.pid);
+      };
+      await restart(workspace);
+      await check("own-restart", await getThroughLake());
+      await restart(other);
+      await check("other-restart", await getThroughLake());
+
+      const configPath = join(workspace, ".botlake/lake.ts");
+      const config = await Bun.file(configPath).text();
+      await Bun.write(configPath, 'throw new Error("custody-replacement-failed");');
+      expect(await host.botlake(["lake", "restart", "--workspace", workspace], false)).toContain(
+        "custody-replacement-failed",
+      );
+      const lakeStatus = ["lake", "status", "--workspace", workspace];
+      expect(await host.botlake(lakeStatus, false)).toContain("unknown workspace");
+      await check("failed-restart", await getFromSupervisor());
+
+      await Bun.write(configPath, config);
+      await host.botlake(["lake", "start", "--workspace", workspace]);
+      expect(await getThroughLake()).toEqual(before);
+      await host.botlake(["lake", "stop", "--workspace", workspace]);
+      expect(await host.botlake(lakeStatus, false)).toContain("unknown workspace");
+      await check("stopped", await getFromSupervisor());
+
+      const terminal = await until(getFromSupervisor, (record) => record.phase === "terminal");
+      expect(terminal).toEqual({ ...before, phase: "terminal", exit: { code: 0 } });
+      expect(await stdout.text()).toBe(output);
+      expect(await host.botlake(["status"])).toHaveProperty("activeProcesses", {});
+    } finally {
+      stream.kill("SIGKILL");
+      await stream.exited;
+    }
+  } finally {
+    await host.close();
+  }
+}, 60000);
+
+async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean): Promise<T> {
+  const deadline = performance.now() + 5000;
+  let value = await read();
+  while (!ready(value) && performance.now() < deadline) {
+    await Bun.sleep(20);
+    value = await read();
+  }
+  return value;
+}
+
+async function* jsonLines(stream: ReadableStream<Uint8Array>): AsyncGenerator {
+  const decoder = new TextDecoder();
+  let buffer = "";
+  for await (const chunk of stream) {
+    buffer += decoder.decode(chunk, { stream: true });
+    for (let end = buffer.indexOf("\n"); end !== -1; end = buffer.indexOf("\n")) {
+      yield JSON.parse(buffer.slice(0, end));
+      buffer = buffer.slice(end + 1);
+    }
+  }
+}
 
 test("supervisor environment changes reach new managed processes without restarting the lake", async () => {
   const host = await system();

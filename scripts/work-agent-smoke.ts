@@ -547,6 +547,10 @@ async function managedPhase(): Promise<string[]> {
   let launchFails = false;
   let sessionId = "managed-smoke";
   let fact: ProcessFact | undefined;
+  function currentFact(): ProcessFact {
+    assert.ok(fact !== undefined);
+    return fact;
+  }
   const processes: Processes = {
     async launch(spec) {
       fact = {
@@ -565,8 +569,7 @@ async function managedPhase(): Promise<string[]> {
       return fact === undefined ? [] : [fact];
     },
     async get() {
-      assert.ok(fact !== undefined);
-      return fact;
+      return currentFact();
     },
     cancel: unavailable,
     acknowledge: async () => {},
@@ -695,8 +698,7 @@ async function managedPhase(): Promise<string[]> {
         lifecycleStatus.parse(await runtime.invoke("agent", { command: "retry", id: failed.id })),
         { id: failed.id, state: "running", substatus: "pending", settled: false },
       );
-      assert.ok(fact !== undefined);
-      fact = { ...fact, phase: "terminal", exit: { code: 0, signal: null } };
+      fact = { ...currentFact(), phase: "terminal", exit: { code: 0, signal: null } };
       await runtime.invoke("agent", { command: "reconcile" });
     }
     const managed = await beginManagedTask("managed-smoke", false, true);
@@ -726,8 +728,7 @@ async function managedPhase(): Promise<string[]> {
       assigned.id,
       "A quiet managed process must retain ownership",
     );
-    assert.ok(fact !== undefined);
-    fact = { ...fact, phase: "terminal", exit: { code: 0, signal: null } };
+    fact = { ...currentFact(), phase: "terminal", exit: { code: 0, signal: null } };
     await runtime.invoke("agent", { command: "reconcile" });
     await runtime.drain();
     assert.equal(
@@ -744,8 +745,7 @@ async function managedPhase(): Promise<string[]> {
     // A committed settlement remains valid even if retry replaces the current run before delivery.
     succeeds = false;
     const retrying = await beginManagedTask("managed-retry");
-    assert.ok(fact !== undefined);
-    fact = { ...fact, phase: "terminal", exit: { code: 1, signal: null } };
+    fact = { ...currentFact(), phase: "terminal", exit: { code: 1, signal: null } };
     const queuedSettlement = gate.pause();
     try {
       await runtime.invoke("agent", { command: "reconcile" });
@@ -796,8 +796,7 @@ async function managedPhase(): Promise<string[]> {
       assignment: retriedClaim.id,
     });
     succeeds = true;
-    assert.ok(fact !== undefined);
-    fact = { ...fact, phase: "terminal", exit: { code: 0, signal: null } };
+    fact = { ...currentFact(), phase: "terminal", exit: { code: 0, signal: null } };
     await runtime.invoke("agent", { command: "reconcile" });
     await runtime.drain();
     assert.equal(
@@ -814,10 +813,9 @@ async function managedPhase(): Promise<string[]> {
     // Delayed V1 settlement must not release a fresh V2 assignment on the same run.
     succeeds = false;
     const rebound = await beginManagedTask("managed-rebound");
-    assert.ok(fact !== undefined);
-    fact = { ...fact, phase: "terminal", exit: { code: 1, signal: null } };
+    fact = { ...currentFact(), phase: "terminal", exit: { code: 1, signal: null } };
     const delayedSettlement = gate.pause();
-    let freshAssignment: z.output<typeof assignment> | undefined;
+    let freshAssignment: z.output<typeof assignment>;
     try {
       await runtime.invoke("agent", { command: "reconcile" });
       await delayedSettlement;
@@ -856,7 +854,6 @@ async function managedPhase(): Promise<string[]> {
       gate.resume();
     }
     await runtime.drain();
-    assert.ok(freshAssignment !== undefined);
     assert.equal(
       taskDetail.parse(await runtime.invoke("work", { command: "show", id: rebound.task })).item
         .assignment?.id,
@@ -864,14 +861,16 @@ async function managedPhase(): Promise<string[]> {
       "An old settlement event cannot supersede the latest invocation's binding",
     );
     succeeds = true;
-    assert.ok(fact !== undefined);
-    fact = { ...fact, phase: "terminal", exit: { code: 0, signal: null } };
+    fact = { ...currentFact(), phase: "terminal", exit: { code: 0, signal: null } };
     await runtime.invoke("agent", { command: "reconcile" });
     await runtime.drain();
 
     const uncertain = await beginManagedTask("managed-uncertain", false);
-    assert.ok(fact !== undefined);
-    fact = { ...fact, phase: "terminal", cancellation: { reason: "cancel", stop: "uncertain" } };
+    fact = {
+      ...currentFact(),
+      phase: "terminal",
+      cancellation: { reason: "cancel", stop: "uncertain" },
+    };
     await runtime.invoke("agent", { command: "reconcile" });
     await assert.rejects(
       runtime.invoke("agent", { command: "retry", id: uncertain.runId }),
@@ -916,8 +915,7 @@ async function managedPhase(): Promise<string[]> {
     assert.equal(uncertainResult.attributes[agentAttributes.error], undefined);
 
     const unconfirmed = await beginManagedTask("managed-unconfirmed");
-    assert.ok(fact !== undefined);
-    fact = { ...fact, phase: "terminal" };
+    fact = { ...currentFact(), phase: "terminal" };
     await runtime.invoke("agent", { command: "reconcile" });
     await runtime.drain();
     assert.equal(

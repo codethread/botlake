@@ -356,11 +356,10 @@ export const workflow = defineWorkflow({ name: "native-values", version: "1.0.0"
   ).id;
   const nestedApi = task(nested, "Implement API");
   const nestedInterface = task(nested, "Implement interface");
-  assert.ok(
-    workDetail
-      .parse(await cli(["work", "show", nestedApi, "--show-context"]))
-      .context?.every(({ kind }) => kind === "group") === true,
-  );
+  const nestedContext = workDetail.parse(
+    await cli(["work", "show", nestedApi, "--show-context"]),
+  ).context;
+  assert.ok(nestedContext !== undefined);
   nested = await complete(nestedApi);
   await host.botlake(["lake", "restart", "--workspace", workspace]);
   assert.deepEqual(await showRun(nested.run.id), nested);

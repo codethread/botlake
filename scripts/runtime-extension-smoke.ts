@@ -109,9 +109,7 @@ try {
 
   const unavailable = runtimeExtension<undefined>({
     name: "undefined-value",
-    activate(): undefined {
-      return undefined;
-    },
+    activate(): undefined {},
   });
   const empty = runtime("empty");
   assert.throws(() => {

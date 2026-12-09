@@ -143,7 +143,7 @@ export const gatePolicySchema = z.object({
   timeoutMs: z.number().int().positive(),
 });
 const evidence = { evidence: jsonObjectSchema.optional() };
-export const gateAttemptSchema = z.object({
+const gateAttemptSchema = z.object({
   at: z.iso.datetime(),
   outcome: z.enum(["failed", "errored"]),
   message: text,
@@ -190,7 +190,7 @@ const taskData = {
   criteria: z.array(storedCriterionSchema),
   assignments: z.array(assignmentSchema),
 };
-export const taskDataSchema = z.discriminatedUnion("purpose", [
+const taskDataSchema = z.discriminatedUnion("purpose", [
   z.object({ ...taskData, purpose: z.literal("exploration") }),
   z.object({
     ...taskData,

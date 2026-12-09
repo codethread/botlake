@@ -248,7 +248,7 @@ try {
   await close(x);
   const recovered = await show(x, true);
   assert.equal(recovered.history?.criteria[0]?.changes.length, 4);
-  assert.equal(recovered.history?.closures.length, 2);
+  assert.equal(recovered.history.closures.length, 2);
   assert.equal(task.parse(recovered.item).acceptanceCriteria[0]?.condition, added.condition);
   await cli([
     "work",

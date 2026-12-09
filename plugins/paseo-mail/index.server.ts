@@ -75,7 +75,8 @@ async function watch(
   if (!lake.active) return;
   const expiresAt = await idleWakeDeadline(box, provider, turnEndedAt);
   if (expiresAt === null) return;
-  while (!signal.aborted && Date.now() < expiresAt) {
+  const aborted = () => signal.aborted;
+  while (!aborted() && Date.now() < expiresAt) {
     const waited = await waitMail(box, signal, expiresAt).catch((error: unknown) => {
       if (signal.aborted) return null;
       throw error;
@@ -87,7 +88,7 @@ async function watch(
     if (pending.ids.length === 0) continue;
     const current = (await agent.refresh())?.agent;
     if (
-      signal.aborted ||
+      aborted() ||
       Date.now() >= expiresAt ||
       current?.status !== "idle" ||
       current.activeTurn?.turnId !== undefined ||

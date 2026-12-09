@@ -43,7 +43,7 @@ export const deliverySchema = z.discriminatedUnion("status", [
     acknowledgedAt: z.number(),
   }),
 ]);
-export const mailDataSchema = z.object({
+const mailDataSchema = z.object({
   [mailAttributes.message]: z.literal(true),
   [mailAttributes.from]: z.string().min(1),
   [mailAttributes.to]: z.string().min(1),

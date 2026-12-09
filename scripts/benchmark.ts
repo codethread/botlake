@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { requireValue, sql } from "@botlake/core";
 import { z } from "zod";
 
-import { system } from "../tests/blackbox/fixtures/system.ts";
+import { requestLine, system } from "../tests/blackbox/fixtures/system.ts";
 
 const count = z.compile(z.coerce.number().int().min(4).max(128)).parse(Bun.argv[2] ?? 24);
 const output = resolve(Bun.argv[3] ?? "docs/engdocs/standalone-benchmark.json");
@@ -142,13 +142,15 @@ try {
 // -- Private helpers --
 
 async function invoke(workspace: string, name: string): Promise<unknown> {
-  const wire = await host.wire({
-    protocol_version: 1,
-    request_id: crypto.randomUUID(),
-    operation: "invoke",
-    workspace,
-    payload: { name, input: {} },
-  });
+  const wire = await host.wire(
+    requestLine({
+      protocol_version: 1,
+      request_id: crypto.randomUUID(),
+      operation: "invoke",
+      workspace,
+      payload: { name, input: {} },
+    }),
+  );
   return responseSchema.parse(JSON.parse(wire)).result;
 }
 

@@ -6,7 +6,7 @@ import type { GateEventData } from "@botlake/extension-workflow";
 import { z } from "zod";
 
 /** Gate and probe helpers shared by the release workflows; their scripts own the mechanics. */
-export const repository = resolve(import.meta.dirname, "../../..");
+const repository = resolve(import.meta.dirname, "../../..");
 export const user = userInfo().username;
 export const cpuLock = "/tmp/agent-cpu.lock";
 export const minute = 60_000;

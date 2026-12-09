@@ -17,7 +17,7 @@ const handleRow = z.compile(z.object({ handle: z.string() }));
 const handleRows = z.compile(z.array(z.object({ handle: z.string() })));
 const lakeStatus = z.compile(z.object({ pid: z.number(), ready: z.boolean() }));
 
-test("real Go Botlake pools independent workers, routes names, and retains command custody across host recovery", async () => {
+test("Botlake routes independent workers and retains command custody across crash recovery", async () => {
   const host = await system();
   try {
     const extension = `import { defineOp } from "@botlake/core"; import { z } from "zod"; export default { name: "probe", activate(ctx) { ctx.register(defineOp({name:"process", input:z.compile(z.object({command:z.enum(["launch","list"])})),output:z.compile(z.json()),cli:{description:"process"},async handler(input){return input.command==="list"?await ctx.processes.listOwned("probe"):await ctx.processes.launch({owner:"probe",key:"one",command:["sh","-c","read x < \\"$1\\"; printf done", "sh",${JSON.stringify(join(host.dir, "release"))}]});}}));ctx.register(defineOp({name:"load",input:z.compile(z.object({})),output:z.compile(z.number()),cli:{description:"db load"},handler(){let x=0;for(let i=0;i<10000;i++)x+=ctx.graph.db.query("select 1 as n").get().n;return x;}}));} };`;

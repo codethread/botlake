@@ -307,14 +307,14 @@ export interface Edge {
 
 export type Patch = z.infer<typeof patchSchema>;
 
-export interface Change {
+interface Change {
   kind: "node";
   before: Node | null;
   after: Node | null;
   expectedRevision?: number | undefined;
 }
 
-export interface EdgeChange {
+interface EdgeChange {
   kind: "edge";
   before: Edge | null;
   after: Edge | null;

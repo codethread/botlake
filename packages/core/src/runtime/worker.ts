@@ -63,7 +63,7 @@ port.on("message", (raw: unknown) => {
     }
 
     let streaming = false;
-    let textOutput = false;
+    let textOutput = false as boolean;
     try {
       const result = await runtime.invoke(
         request.name,

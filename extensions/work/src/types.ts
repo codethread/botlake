@@ -44,7 +44,7 @@ export interface Assignment extends Attribution {
   release: (Attribution & { reason: string }) | null;
 }
 
-export interface ItemBase {
+interface ItemBase {
   /** Stable graph identity. */
   id: string;
   /** Short label for work or context. */
@@ -168,7 +168,7 @@ export interface GatePolicy {
   timeoutMs: number;
 }
 
-export interface GateAttempt {
+interface GateAttempt {
   at: string;
   outcome: "failed" | "errored";
   message: string;

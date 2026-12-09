@@ -205,12 +205,15 @@ try {
   assert.ok(resolved !== undefined && "acceptanceCriteria" in resolved);
   const resolvedCriteria = resolved.acceptanceCriteria;
   assert.ok(resolvedCriteria !== undefined);
-  assert.equal(resolvedCriteria[0]?.id, criterion);
-  assert.equal(resolvedCriteria[0]?.condition, "Measure shared-base stability");
-  assert.equal(resolvedCriteria[0]?.state, "resolved");
-  assert.equal(resolvedCriteria[0]?.resolution?.text, "Assessment: stable with no regressions.");
-  assert.equal(resolvedCriteria[0]?.resolution?.by, "reviewer");
-  assert.match(resolvedCriteria[0]?.resolution?.at ?? "", /^\d{4}-\d{2}-\d{2}T/u);
+  const firstCriterion = resolvedCriteria.at(0);
+  assert.ok(firstCriterion !== undefined);
+  assert.equal(firstCriterion.id, criterion);
+  assert.equal(firstCriterion.condition, "Measure shared-base stability");
+  assert.equal(firstCriterion.state, "resolved");
+  assert.ok(firstCriterion.resolution !== null);
+  assert.equal(firstCriterion.resolution.text, "Assessment: stable with no regressions.");
+  assert.equal(firstCriterion.resolution.by, "reviewer");
+  assert.match(firstCriterion.resolution.at, /^\d{4}-\d{2}-\d{2}T/u);
   evidence.push(
     "full and lean dependency diamonds, canonical traversal, metadata, references excluded",
   );

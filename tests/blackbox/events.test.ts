@@ -205,19 +205,21 @@ test("public CLI streams filtered committed changes after a quiet ready handshak
       schema: { type: "object" },
     });
     const prefix = ["--workspace", workspace];
-    child = Bun.spawn([host.blBin, ...prefix, "events", "stream", "--event", workChanged.name], {
-      cwd: host.dir,
-      env: host.env,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    if (child.stdout === undefined || child.stdout === null || typeof child.stdout === "number")
-      throw new Error("Expected stream stdout");
-    const lines = jsonLines(child.stdout)[Symbol.asyncIterator]();
+    const subscription = Bun.spawn(
+      [host.blBin, ...prefix, "events", "stream", "--event", workChanged.name],
+      {
+        cwd: host.dir,
+        env: host.env,
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    child = subscription;
+    const lines = jsonLines(subscription.stdout)[Symbol.asyncIterator]();
     expect((await lines.next()).value).toEqual({ type: "ready", events: [workChanged.name] });
     // A healthy subscription can be silent longer than Bun's default 10s idle timeout.
     await Bun.sleep(15_000);
-    expect(child.exitCode).toBeNull();
+    expect(subscription.exitCode).toBeNull();
     await host.bl(workspace, "agent", {
       command: "native",
       provider: "codex",

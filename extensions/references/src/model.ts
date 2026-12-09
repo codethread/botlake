@@ -72,7 +72,7 @@ export interface ReferenceLibrary extends Extension {
   get(ctx: Context): References;
 }
 
-export const referenceSchema = z.strictObject({
+const referenceSchema = z.strictObject({
   lakeId: z.uuid(),
   workspace: z.string(),
   nodeId: z.string(),
@@ -107,7 +107,7 @@ export const sourceSchema = z.strictObject({
   workspace: z.string(),
   projections: z.array(z.string()),
 });
-export const sourceStatusSchema = z.strictObject({
+const sourceStatusSchema = z.strictObject({
   lakeId: z.uuid(),
   workspace: z.string(),
   state: z.enum(["connecting", "live", "offline"]),

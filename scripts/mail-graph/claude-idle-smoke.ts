@@ -29,7 +29,8 @@ export const lake = createLake({ name: "claude-idle-mail", extensions: [mail({ i
   const sessionId = randomUUID();
   const identity = sessionIdentity({ provider: "claude", nativeSessionId: sessionId });
   const trace = join(host.dir, "mail-trace.jsonl");
-  const env = Object.entries({ ...host.env, BL_MAIL_TRACE: trace })
+  const traceEnv: typeof host.env = { ...host.env, BL_MAIL_TRACE: trace };
+  const env = Object.entries(traceEnv)
     .filter(([key, value]) => value !== undefined && key.startsWith("BL_"))
     .map(([key, value]) => `${key}=${value}`);
   await run([

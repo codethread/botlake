@@ -14,6 +14,7 @@ pub struct Flags {
     pub stdin: bool,
     pub dry_run: bool,
     pub version: bool,
+    pub completions: Option<String>,
     pub help: bool,
 }
 
@@ -65,6 +66,7 @@ impl Flags {
                 "stdin" => flags.stdin = enabled()?,
                 "dry-run" => flags.dry_run = enabled()?,
                 "version" => flags.version = enabled()?,
+                "completions" => flags.completions = Some(value()?),
                 "help" | "h" => flags.help = enabled()?,
                 "json" => *json = enabled()?,
                 _ => bail!("flag provided but not defined: -{name}"),
