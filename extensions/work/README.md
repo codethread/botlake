@@ -123,6 +123,24 @@ Claim defaults its assignee to the normalized invocation caller; explicit `--ass
 
 `prerequisites`, `references` and `members.items` share `--offset` and `--limit` (20 per collection by default, maximum 100). Continue at the top-level `nextOffset` until null, even if one collection is already empty. `members.nextOffset` refers only to members. Pages are not snapshots. `list --search TEXT` searches titles, descriptions and notes. With `--view all` it includes closed work unless `--state` narrows it; queue views remain open-only. Lists omit briefs and findings.
 
+## Modelling work
+
+Work stays small on purpose. Use the existing pieces before adding a field, type or status:
+
+| Need | Use |
+| --- | --- |
+| Epic, feature, investigation or review types | One task model. Criteria and notes are each optional, so the same task fits a question, a spike or a delivery. |
+| An owner for a whole group | A coordination or synthesis task whose prerequisites are the work it joins. |
+| A blocked flag or reason | A prerequisite task with its own brief, assignee and priority, or a gate when a probe can check the condition. Several tasks can wait on one prerequisite. |
+| A person for one step | A focused HITL prerequisite assigned to that person. Keep the delivery task AFK. |
+| Approval before an action such as merge | A HITL task at that boundary. It must not stop implementation, pull-request preparation or an honest review beforehand. |
+| A checkpoint across groups | A task that depends on the named delivery tasks, or on explicit closure of those groups. |
+| A task that grew too large | A group with new leaf tasks. Keep the original task and resolve its criteria explicitly; they do not move onto the group. |
+| A dependency that requires success | Nothing. The dependent reads the prerequisite's notes, then continues, reopens work, creates follow-on work or stops with an explanation. |
+| A close reason or acknowledgement state | Notes explain why work ended. Acknowledgement does not settle a need; close the task that does. |
+
+Audience is participation mode, not an approval verdict. Origin records how work arose, not when it was created: a review created at the last minute is still planned. Priority is independent of both.
+
 ## Tree and graph
 
 ```sh

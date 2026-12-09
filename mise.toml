@@ -7,18 +7,41 @@ rust = "1.100.1"
 [settings]
 enable_tools = ["bun", "go", "rust"]
 
-[tasks.bootstrap]
-alias = "default"
+# Shared by the tasks below, so only `bootstrap` prints the next steps.
+[tasks.prepare]
+hide = true
 description = "Restore agent skills, install workspace dependencies and build the Botlake CLIs"
 run = '''
 bun install --frozen-lockfile
-bun run -- skillbox sync --frozen
+bun run -- skillbox sync --frozen || {
+  echo "If skillbox/lock.json is out of date, refresh it with: mise run skills" >&2
+  exit 1
+}
 bun run build:cli
 '''
 
+[tasks.bootstrap]
+alias = "default"
+description = "Prepare the checkout: dependencies, agent skills and CLIs in out/; then print the next steps"
+depends = ["prepare"]
+quiet = true # print the steps, not the command that prints them
+run = '''
+cat <<'NEXT'
+
+Checkout ready. The CLIs are in out/; no service was started and nothing was installed globally.
+
+Next:
+  out/botlake start   Run a supervisor in another terminal, unless this host already has one
+  mise run setup      Start the development lake, shared by linked worktrees
+  mise run verify     Run every check
+  mise tasks          List all tasks
+NEXT
+'''
+
+# A host bootstrap outside this repository runs this task; keep its behaviour stable.
 [tasks.install]
 description = "Prepare the checkout and install the Botlake CLIs into GOBIN or ~/.local/bin"
-depends = ["bootstrap"]
+depends = ["prepare"]
 run = '''
 bin="${GOBIN:-$HOME/.local/bin}"
 install -d "$bin"
@@ -26,14 +49,77 @@ install -m 755 out/botlake out/bl "$bin"
 '''
 
 [tasks.setup]
-description = "Prepare the checkout and start its lake (requires a running supervisor)"
-depends = ["bootstrap"]
+description = "Prepare the checkout and start the development lake, shared by linked worktrees (requires a running supervisor)"
+depends = ["prepare"]
 run = '''
 export PATH="{{ config_root }}/out:$PATH"
-botlake lake start --workspace "{{ config_root }}"
+botlake status >/dev/null || {
+  echo "If no supervisor is running, start one in another terminal, leave it running, then rerun mise run setup:" >&2
+  echo "  {{ config_root }}/out/botlake start" >&2
+  exit 1
+}
+# Git discovery selects the main checkout, whose lake linked worktrees share.
+env -u BL_WORKSPACE botlake lake start
+'''
+
+[tasks.verify]
+description = "Run every check: types, lint, format, changelog, Go vet, Rust lints, Cargo tests and blackbox tests"
+depends = ["prepare"]
+run = [
+  "bun run check",
+  "bun run check:go",
+  "bun run check:rust",
+  "cargo test --manifest-path cli/bl/Cargo.toml --locked",
+  "bun run test",
+]
+
+[tasks.smoke]
+description = "Run the deterministic smokes on disposable lakes (no accounts or tokens; a cold Bun cache reads npm)"
+depends = ["prepare"]
+run = [
+  "bun scripts/runtime-extension-smoke.ts",
+  "bun scripts/cli-smoke.ts",
+  "bun scripts/work-smoke.ts",
+  "bun scripts/work-topology-smoke.ts",
+  "bun scripts/work-gates-smoke.ts",
+  "bun scripts/work-agent-smoke.ts",
+  "bun scripts/work-auto-bot-smoke.ts",
+  "bun scripts/workflow-smoke.ts",
+  "bun scripts/workflow-recovery-smoke.ts",
+  "bun scripts/mail-graph/smoke.ts",
+  "bun scripts/mail-graph/lifecycle-smoke.ts",
+]
+
+[tasks."smoke:runtime-release"]
+description = "Smoke the runtime-release workflow (needs NPM_TOKEN, npm access and an unreleased version at HEAD)"
+run = "bun scripts/runtime-release-smoke.ts"
+
+[tasks."smoke:plugin-release"]
+description = "Smoke the plugin-release workflow from HEAD (needs npm access)"
+run = "bun scripts/plugin-release-smoke.ts"
+
+[tasks."smoke:native"]
+description = "Smoke native Pi and Codex sessions (needs both logged in, spends tokens); append pi or codex for one"
+run = "bun scripts/native-smoke.ts"
+
+[tasks."smoke:claude"]
+description = "Smoke Mail delivery in a Claude Code session (needs Claude Code logged in, spends tokens)"
+run = "bun scripts/mail-graph/claude-smoke.ts"
+
+[tasks."smoke:claude-idle"]
+description = "Smoke Mail waking an idle Claude Code session (needs tmux and Claude Code logged in, spends tokens)"
+run = "bun scripts/mail-graph/claude-idle-smoke.ts"
+
+[tasks.skills]
+description = "Reinstall agent skills and refresh skillbox/lock.json after editing skillbox/config.json or skillbox/botlake/"
+run = '''
+bun install --frozen-lockfile
+bun run -- skillbox sync
+git --no-pager diff --stat -- skillbox
+echo "Review any skillbox/ diff, then commit the sources and skillbox/lock.json together."
 '''
 
 [tasks.plugins]
 description = "Build the self-contained Claude Code, Codex and Pi plugin marketplace into out/plugins"
-depends = ["bootstrap"]
+depends = ["prepare"]
 run = "bun scripts/plugins.ts"

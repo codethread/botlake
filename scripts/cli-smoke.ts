@@ -1,7 +1,11 @@
+// Usage: bun scripts/cli-smoke.ts [WORLD_DB]
+// Audits help and exercises every operation in a fresh disposable lake. With WORLD_DB (such as the
+// main checkout's .botlake/world.db), repeats that on this checkout's lake configuration over a copy
+// of the database. Opt-in: the copy is real data, so its pending work can launch agents.
 import { Database } from "bun:sqlite";
 import assert from "node:assert/strict";
 import { cp } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { z } from "zod";
 
@@ -58,6 +62,7 @@ const expected = [
   "workflow",
 ].toSorted();
 // Pack/install outside the checkout. The source lake is read-only; mutations target copies.
+const snapshot = Bun.argv[2] === undefined ? undefined : resolve(Bun.argv[2]);
 const host = await system();
 const measurements: Record<string, unknown> = {};
 try {
@@ -82,16 +87,23 @@ try {
   await audit("cli-smoke");
   await exercise("cli-smoke", fresh);
 
+  if (snapshot !== undefined) await exerciseSnapshot(snapshot);
+  console.log(JSON.stringify({ ok: true, measurements }));
+} finally {
+  await host.close();
+}
+
+async function exerciseSnapshot(path: string): Promise<void> {
   const clone = await host.workspace("cli-clone", []);
   await cp(join(source, ".botlake"), join(clone, ".botlake"), {
     recursive: true,
-    filter: (path) =>
+    filter: (file) =>
       !["node_modules", "world.db", "world.db-wal", "world.db-shm"].includes(
-        path.split("/").at(-1) ?? "",
+        file.split("/").at(-1) ?? "",
       ),
   });
   // serialize() uses SQLite's consistent online backup, including committed WAL data.
-  const database = new Database(join(source, ".botlake/world.db"), { readonly: true });
+  const database = new Database(path, { readonly: true });
   try {
     await Bun.write(join(clone, ".botlake/world.db"), database.serialize());
   } finally {
@@ -110,9 +122,6 @@ try {
   assert.ok(cloned.total > 0, "The cloned lake must retain real data");
   measurements["cloneNodes"] = cloned.total;
   await exercise(clonedLake, clone);
-  console.log(JSON.stringify({ ok: true, measurements }));
-} finally {
-  await host.close();
 }
 
 async function auditOfflineHelp(): Promise<void> {

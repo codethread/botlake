@@ -1,27 +1,10 @@
 # Botlake engineering docs
 
-## Development
-
-- [Checkout setup, development lake and verification](development.md)
+- [Overview, development and limits](overview.md)
 - [CLI and Homebrew releases](cli-release.md)
 
-## Runtime
+## Decisions
 
-- [Limits and smoke verification](LIMITS.md)
-- [Opt-in lake pool contract](lake-pools.md)
-- [Standalone measurements](standalone-benchmark.json)
-- [Historical shared-process measurements](pool-benchmark.json)
-
-- [Graph-native Mail experiment](mail-graph.md)
-
-## Design
-
-- [Work coordination workshop](work-coordination-workshop.md)
-- [Work coordination PRD](prd/work-coordination.md)
-- [Work coordination review ledger](prd/work-coordination-reviews.md)
-- [Node model and liveness review](prd/reviews/node-models-deepseek.md)
-- [Node model and liveness final confirmation](prd/reviews/node-models-deepseek-final.md)
-
-## Inspiration and reference port
-
-Canonical origin: [millstrand](https://github.com/codethread/millstrand).
+- [1. Work is tasks, context groups and dependencies](adr/0001-work-coordination.md)
+- [2. Mail stores messages as graph nodes](adr/0002-graph-mail-storage.md)
+- [3. One process per lake; pools are opt-in](adr/0003-standalone-lakes-opt-in-pools.md)

@@ -6,7 +6,7 @@ Extend a lake with a TypeScript module exporting an `Extension`: register typed 
 
 ## Configuration
 
-- [Workspace manifest and selection](usage.md#manifest-and-workspace-selection)
+- [Workspace manifest and selection](usage.md#lake-definition-and-workspace-selection)
 - [Packages and extension selection](usage.md#packages-and-extension-selection)
 - [Configured local modules](usage.md#configured-local-modules)
 - [Applying configuration](usage.md#applying-configuration)

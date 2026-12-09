@@ -3,16 +3,7 @@
 The Go `botlake` and Rust `bl` binaries share the version in [`cli/internal/app/VERSION`](../../cli/internal/app/VERSION). The `bl` crate is not published; its Cargo package version is not the CLI release version. The supervisor is `botlake start`, not a third executable. CLI tags use `vVERSION`; npm Core and extension versions are independent.
 
 1. Work on a release branch. Check existing tags and releases before choosing a version. Update `cli/internal/app/VERSION` and curate `cli/changelog.json`, run `bun run changelog:generate`, and commit the candidate.
-2. Verify the candidate:
-
-   ```sh
-   bun run build:cli
-   bun run check
-   bun run check:go
-   bun run check:rust
-   cargo test --manifest-path cli/bl/Cargo.toml --locked
-   bun run test
-   ```
+2. Verify the candidate with `mise run verify`, which also builds both CLIs into `out/`.
 
    Blackbox tests use packed dependencies and disposable SQLite databases. Before tagging, extract `git archive HEAD` for the committed candidate and build its CLIs without installing the Bun workspace:
 
@@ -37,15 +28,7 @@ The Go `botlake` and Rust `bl` binaries share the version in [`cli/internal/app/
    shasum -a 256 "$state/botlake.tar.gz"
    ```
 
-5. Set `Formula/botlake.rb` to that exact URL and SHA-256. Update the build recipe in the same formula change that first points to an archive with `cli/bl/Cargo.toml`: keep the Go build for `botlake`, remove the Go build for `bl`, and add the following build dependency and locked Cargo install. Run the Cargo command from the archive root, outside the recipe's `cd "cli"` block. `std_cargo_args` passes `--locked` and installs the release binary into `bin` under the formula prefix.
-
-   ```ruby
-   depends_on "rust" => :build
-   # In def install, from the archive root:
-   system "cargo", "install", *std_cargo_args(path: "cli/bl"), "--bin", "bl", "--no-track"
-   ```
-
-   Keep Go build-only and Bun a runtime dependency. The formula does not install the root Bun workspace. Check Ruby syntax and Homebrew style, run the formula's install recipe against the downloaded archive, and verify both commands report the tagged version. Verify the generated service runs `botlake start` with Bun on its `PATH`; do not start the host service.
+5. Set `Formula/botlake.rb` to that exact URL and SHA-256. Keep Go and Rust build-only and Bun a runtime dependency; the formula does not install the root Bun workspace. Check Ruby syntax and Homebrew style, run the formula's install recipe against the downloaded archive, and verify both commands report the tagged version. Verify the generated service runs `botlake start` with Bun on its `PATH`; do not start the host service.
 
 6. Commit and push the formula update to the default branch, which is also the `codethread/botlake` tap. Publish the draft release if used. Never replace a published tag or archive to correct a release; publish a new version instead. Remove disposable smoke state after stopping its supervisor.
 

@@ -5,7 +5,7 @@ A programmable lake of connected nodes. `botlake` manages lakes and processes; `
 - [User docs](docs/index.md) — workspace configuration and extension authoring.
 - [Runtime changelog](CHANGELOG.md) — breaking changes and migration steps for lake packages.
 - [CLI changelog](cli/CHANGELOG.md) — release history for `botlake` and `bl`.
-- [Engineering docs](docs/engdocs/index.md) — checkout setup, development and verification.
+- [Engineering docs](docs/engdocs/index.md) — overview, releases and decision records.
 
 Maintainer documentation lives under `docs/engdocs/`; the rest of `docs/` is user-facing. Extension-specific guides live in each extension's README.
 
@@ -33,7 +33,7 @@ Upgrade with `brew upgrade codethread/botlake/botlake`. A running supervisor kee
 
 ## Development setup
 
-Install mise, trust this repository's `mise.toml` if prompted, and run `mise run` (or `mise run bootstrap`) from the checkout root. It prepares pinned Bun, Go and Rust toolchains, workspace dependencies, agent skills, and local CLI binaries (`botlake` in Go and `bl` in Rust) without starting services or installing global commands. With a supervisor already running, `mise run setup` also starts the development lake. The explicit `mise run install` installs the CLIs into `GOBIN` or `~/.local/bin`; dots uses that task during authorized host bootstrap.
+Install [mise](https://mise.jdx.dev), run `mise run` from the checkout root, and follow the steps it prints.
 
 ## License
 

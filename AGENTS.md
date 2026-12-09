@@ -12,7 +12,7 @@
 
 ## Development setup
 
-From the repository root, install mise and trust `mise.toml` if prompted, then run `mise run` (or `mise run bootstrap`) to prepare pinned tools, skills, the root workspace (including the private dogfood lake), and local CLI builds without starting services or installing global commands. `mise run setup` also starts this lake and requires a running supervisor. The explicit `mise run install` installs both CLIs into `GOBIN` or `~/.local/bin`; preserve that handoff for dots host bootstrap.
+Run `mise run` in a new checkout or worktree and follow the steps it prints. `mise tasks` lists every task.
 
 ## Development cycle
 
@@ -29,3 +29,5 @@ From the repository root, install mise and trust `mise.toml` if prompted, then r
 - Keep maintainer docs in `docs/engdocs/`, indexed by [docs/engdocs/index.md](docs/engdocs/index.md). The rest of `docs/` is user-facing, indexed by [docs/index.md](docs/index.md).
 - Extension-specific user guidance belongs in that extension's `README.md`.
 - Keep indexes to links; only the user index needs a brief introduction to Botlake and extension authoring.
+- Docs go stale, so each must earn its place: summarise, point at the code, and delete what the code or a README already says.
+- Record the why of a significant decision as a short ADR in `docs/engdocs/adr/NNNN-title.md`: status, context, decision, why, consequences. Include decisions approved ahead of implementation, and leave accepted ADRs as written; a later change gets its own ADR.

@@ -1,3 +1,5 @@
+// Print the JSON Schema of a configuration document; each schema is owned by its package.
+// Usage: bun scripts/schema.ts workspace|job|agents|flags
 import { configJsonSchema } from "@botlake/core";
 import { agentConfigJsonSchema } from "@botlake/extension-agents";
 import { jobJsonSchema } from "@botlake/extension-cron";
