@@ -61,7 +61,7 @@ On a clean-archive build under heavier load, p99 was 2.8 to 3.0 times Go's for s
 | `2dbdb08` and an earlier build | Five repeats of 30 minutes | Passed: -2.4 to +7.6 MiB |
 | `2dbdb08` | 24 hours | Passed |
 | `95c21f1`, the branch before its merge with main | 1 hour | Passed: 107.5 to 116.9 MiB |
-| `95c21f1` | 24 hours | Still running when this was written; no verdict |
+| `95c21f1` | 24 hours | Failed: one gap between pressure samples was 135.014 s (limit 135 s). The final stream and custody checks passed. |
 
 The 30-minute failure was neither reproduced nor explained. No leak was shown, and runs this short cannot exclude a slow one.
 
