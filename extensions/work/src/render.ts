@@ -1,6 +1,7 @@
 import { requireValue } from "@botlake/core";
 import { match } from "ts-pattern";
 
+import type { Purpose } from "./node-model.ts";
 import type { GateStatus } from "./types.ts";
 import type { WorkTopology, WorkTopologyNode } from "./types.ts";
 
@@ -123,6 +124,7 @@ function renderDetails(
   if (!("ready" in node)) return;
   const metadata = [
     ...(node.priority === null ? [] : [node.priority]),
+    ...(node.purpose === null ? [] : [renderPurpose(node.purpose)]),
     ...(node.kind === "group" ? ["group"] : []),
     ...(node.kind === "gate" ? ["gate"] : []),
     node.state,
@@ -141,18 +143,23 @@ function renderDetails(
     lines.push(stem.trimEnd());
     appendProse(lines, node.description, details, columns);
   }
-  if (
-    "acceptanceCriteria" in node &&
-    node.acceptanceCriteria !== undefined &&
-    node.acceptanceCriteria.length > 0
-  ) {
-    lines.push(stem.trimEnd(), details + "Criteria");
-    for (const criterion of node.acceptanceCriteria) {
+  const sections = [
+    ["Criteria", "acceptanceCriteria" in node ? node.acceptanceCriteria : undefined],
+    ["Historical criteria", "historicalCriteria" in node ? node.historicalCriteria : undefined],
+  ] as const;
+  for (const [heading, criteria] of sections) {
+    if (criteria === undefined || criteria.length === 0) continue;
+    lines.push(stem.trimEnd(), details + heading);
+    for (const criterion of criteria) {
       appendProse(lines, `[${criterion.state}] ${criterion.condition}`, `${details}  `, columns);
       if (criterion.resolution !== null)
         appendProse(lines, criterion.resolution.text, `${details}    `, columns);
     }
   }
+}
+
+function renderPurpose(purpose: Purpose): string {
+  return purpose === "not-recorded" ? "purpose not recorded" : purpose;
 }
 
 function renderGateStatus(status: GateStatus): string {

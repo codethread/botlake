@@ -58,10 +58,18 @@ test("Work imports remote link endpoints, validates their source kind and unlink
     for (const workspace of [source, consumer])
       await host.botlake(["lake", "start", "--workspace", workspace]);
     const remote = identifier.parse(
-      await host.bl(source, "work", { command: "create", title: "Publish contract" }),
+      await host.bl(source, "work", {
+        command: "create",
+        purpose: "implementation",
+        title: "Publish contract",
+      }),
     );
     const local = identifier.parse(
-      await host.bl(consumer, "work", { command: "create", title: "Consume contract" }),
+      await host.bl(consumer, "work", {
+        command: "create",
+        purpose: "implementation",
+        title: "Consume contract",
+      }),
     );
     const unrelated = identifier.parse(
       await host.bl(source, "node", {
@@ -143,7 +151,11 @@ test("Work imports remote link endpoints, validates their source kind and unlink
     ]);
     await host.botlake(["lake", "start", "--workspace", localOnly]);
     const unconfigured = identifier.parse(
-      await host.bl(localOnly, "work", { command: "create", title: "Local work" }),
+      await host.bl(localOnly, "work", {
+        command: "create",
+        purpose: "implementation",
+        title: "Local work",
+      }),
     );
     expect(
       await failureCode(host, localOnly, "work", {
@@ -178,7 +190,11 @@ test("a coordinator waits on remote gates and diagnoses their live status", asyn
       await host.bl(backend, "work-gate-fixture", { command: "create", title: "BE main CI green" }),
     );
     const release = identifier.parse(
-      await host.bl(coordinator, "work", { command: "create", title: "Release" }),
+      await host.bl(coordinator, "work", {
+        command: "create",
+        purpose: "implementation",
+        title: "Release",
+      }),
     );
     const importedGates = new Map<string, string>();
     for (const [workspace, gate] of [
@@ -258,10 +274,18 @@ test("packaged Work diagnoses live cross-lake cycles and reports bounded, offlin
     const firstOwner = owner.parse(await host.bl(first, "references", { command: "source" }));
     const secondOwner = owner.parse(await host.bl(second, "references", { command: "source" }));
     const firstTask = identifier.parse(
-      await host.bl(first, "work", { command: "create", title: "Implement API" }),
+      await host.bl(first, "work", {
+        command: "create",
+        purpose: "implementation",
+        title: "Implement API",
+      }),
     );
     const secondTask = identifier.parse(
-      await host.bl(second, "work", { command: "create", title: "Implement UI" }),
+      await host.bl(second, "work", {
+        command: "create",
+        purpose: "implementation",
+        title: "Implement UI",
+      }),
     );
     const observedSecond = z
       .object({ to: z.string(), reference: address })
@@ -387,6 +411,7 @@ test("packaged Work prerequisite frontiers page a large fan-out without copying 
       const created = identifier.parse(
         await host.bl(workspace, "work", {
           command: "create",
+          purpose: "implementation",
           title: `Prerequisite ${index}`,
           ...(index === 0 ? { description: privateBrief, notes: privateBrief } : {}),
         }),
@@ -396,6 +421,7 @@ test("packaged Work prerequisite frontiers page a large fan-out without copying 
     const root = identifier.parse(
       await host.bl(workspace, "work", {
         command: "create",
+        purpose: "implementation",
         title: "Large fan-out",
         description: privateBrief,
         prerequisites,
@@ -514,11 +540,19 @@ export default agents({providers:[{...base,prepare(){return {command:["bun",${JS
     await host.botlake(["lake", "start", "--workspace", source]);
     await host.botlake(["lake", "start", "--workspace", consumer]);
     const remote = identifier.parse(
-      await host.bl(source, "work", { command: "create", title: "Completed source work" }),
+      await host.bl(source, "work", {
+        command: "create",
+        purpose: "implementation",
+        title: "Completed source work",
+      }),
     );
     await host.bl(source, "work", { command: "close", id: remote.id });
     const target = identifier.parse(
-      await host.bl(consumer, "work", { command: "create", title: "Target task" }),
+      await host.bl(consumer, "work", {
+        command: "create",
+        purpose: "implementation",
+        title: "Target task",
+      }),
     );
     const imported = z
       .object({ to: z.string() })
@@ -533,7 +567,11 @@ export default agents({providers:[{...base,prepare(){return {command:["bun",${JS
         }),
       );
     const linked = identifier.parse(
-      await host.bl(consumer, "work", { command: "create", title: "Explicit link" }),
+      await host.bl(consumer, "work", {
+        command: "create",
+        purpose: "implementation",
+        title: "Explicit link",
+      }),
     );
     for (const attributes of [
       {},
@@ -598,10 +636,18 @@ export default agents({providers:[{...base,prepare(){return {command:["bun",${JS
       ]);
     }
     const localPrerequisite = identifier.parse(
-      await host.bl(consumer, "work", { command: "create", title: "Local prerequisite" }),
+      await host.bl(consumer, "work", {
+        command: "create",
+        purpose: "implementation",
+        title: "Local prerequisite",
+      }),
     );
     const localDependent = identifier.parse(
-      await host.bl(consumer, "work", { command: "create", title: "Local dependent" }),
+      await host.bl(consumer, "work", {
+        command: "create",
+        purpose: "implementation",
+        title: "Local dependent",
+      }),
     );
     await host.bl(consumer, "edge", {
       command: "add",

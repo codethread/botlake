@@ -99,6 +99,7 @@ try {
   const blocker = make("queue blocker");
   const task = store.create({
     kind: "task",
+    purpose: "implementation",
     title: "dependent",
     prerequisites: [blocker.id],
     by: "smoke",
@@ -159,7 +160,12 @@ async function evaluateProbes(database: string): Promise<void> {
   try {
     await evaluated.start([identity(), work({ probes: [probe] })]);
     const store = workStore(evaluated.context);
-    const task = store.create({ kind: "task", title: "Probe dependent" });
+    const task = store.create({
+      kind: "task",
+      purpose: "implementation",
+      title: "Probe dependent",
+      by: "smoke",
+    });
     const gate = z.object({ id: z.string() }).parse(
       await evaluated.invoke(
         "gate",

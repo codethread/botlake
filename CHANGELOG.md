@@ -4,6 +4,21 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## 0.7.7 — Unreleased
 
+### Work tasks have a purpose
+
+**Breaking for anything that creates tasks or reads task fields.** Every new task is an `exploration`, `implementation` or `review`. Implementations record their delivery and acceptance, reviews record a subject and verdict, and tasks and groups carry named resources such as a worktree or PR. See [Purposes](extensions/work/README.md#purposes).
+
+**Upgrade:** existing records migrate in place when the updated lake first starts, in one transaction that only adds missing facts. Old tasks become purpose `not-recorded` and keep their criteria, notes, assignments and history. Nothing is guessed from closure, prose or the first assignee. Move all `@botlake/*` runtime pins together, and update Work clients such as Botlake UI before relying on them.
+
+- **Creating tasks:** pass `--purpose` (JSON `purpose`); reviews also need `--subject`. `--criterion` is accepted only for implementations. Groups are unchanged.
+- **Attribution:** creating a task or group now requires `--by` or a caller identity, as closing already did.
+- **Reading tasks:** `acceptanceCriteria` is present only on implementations and unclassified tasks. Explorations and reviews show criteria kept from an earlier purpose as `historicalCriteria`.
+- **`work show`:** adds `created`, `resources`, `reviews`, `participants` and, for a review, `subject`. They share the existing `--limit`/`--offset`, so follow the top-level `nextOffset`. List rows add `purpose`.
+- **Workflow authors:** add `purpose` to the `meta` of every state with `commands`, and `subject` to reviews. This does not change saved run state, so keep the definition's version if runs are unfinished. Command events now include `task`, the completed visit's task ID.
+- **TypeScript:** `Task` is a union on `purpose`, and `workStore(ctx).create` requires `purpose` and `by`.
+
+New commands: `work resource`, `work deliver`, `work decide` and `work assess`. `work create --dependent ID` makes existing work wait for the new item.
+
 ## 0.7.6 — Work Auto Bot preset and focused operation primers
 
 `@botlake/extension-ct-config` now exports a configured `workAutoBot` descriptor and supplies `@botlake/extension-work-auto-bot` as a dependency. Importing the preset still activates nothing. To adopt auto-run, update the matching runtime packages and make one explicit selection:

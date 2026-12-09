@@ -32,6 +32,9 @@ export const resolvedTaskSchema = z.compile(
       instructions: z.string(),
       origin: z.enum(["planned", "unplanned"]).optional(),
       priority: z.enum(["P0", "P1", "P2", "P3", "P4"]).optional(),
+      // Optional only so visits published before typed Work can still be read and completed.
+      purpose: z.enum(["exploration", "implementation", "review"]).optional(),
+      subject: text.optional(),
       title: text,
       gates: z.array(resolvedTaskGateSchema).optional(),
     })
@@ -73,7 +76,9 @@ export type Metadata = TaskMetadata | GateMetadata;
 export interface TaskMetadata {
   /** Titled task and group states project into graph work nodes. */
   title: string;
-  /** Named choices mapped to XState events. */
+  /** Intended result of a worker task; task rendering can supply it instead. */
+  purpose?: "exploration" | "implementation" | "review" | undefined;
+  /** Named choices mapped to XState events. Each event carries the completed visit's task ID. */
   commands?: Record<string, string> | undefined;
   /** Render instructions and JSON metadata once per published visit. */
   task: (input: TaskContext) => unknown;

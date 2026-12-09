@@ -389,6 +389,7 @@ async function exercise(workspace: string, cwd: string): Promise<void> {
   const task = identifier.parse(
     await call(workspace, "work", {
       command: "create",
+      purpose: "implementation",
       title: marker,
       description: long,
       assignee: native.identity,

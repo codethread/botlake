@@ -17,12 +17,13 @@ const criterion = z.object({
 const task = z.object({
   id: z.string(),
   kind: z.literal("task"),
+  purpose: z.enum(["exploration", "implementation", "review"]),
   title: z.string(),
   description: z.string(),
   state: z.enum(["open", "closed"]),
   revision: z.number(),
   notes: z.string().nullable(),
-  acceptanceCriteria: z.array(criterion),
+  acceptanceCriteria: z.array(criterion).default([]),
   assignee: z.string().nullable(),
   assignment: z.object({ id: z.string(), assignee: z.string() }).nullable(),
   audience: z.enum(["AFK", "HITL"]),
@@ -40,6 +41,7 @@ const group = z.object({
 const summary = z.strictObject({
   id: z.string(),
   kind: z.enum(["task", "group"]),
+  purpose: z.enum(["exploration", "implementation", "review"]).nullable(),
   title: z.string(),
   state: z.enum(["open", "closed"]),
   ready: z.boolean(),
@@ -95,7 +97,15 @@ try {
   const cli = (args: string[], ok = true) => host.cli(["--workspace", workspace, ...args], ok);
   const call = (input: unknown, ok = true) => host.bl(workspace, "work", input, ok);
   const create = async (title: string, fields: Record<string, unknown> = {}) =>
-    identifier.parse(await call({ command: "create", title, by: "smoke", ...fields })).id;
+    identifier.parse(
+      await call({
+        command: "create",
+        ...(fields["kind"] === "group" ? {} : { purpose: "implementation" }),
+        title,
+        by: "smoke",
+        ...fields,
+      }),
+    ).id;
   const show = async (id: string, history = false) =>
     detail.parse(
       await cli([
@@ -118,7 +128,10 @@ try {
   const ids = (result: z.infer<typeof page>) => result.items.map(({ id }) => id);
 
   // Zero-criterion investigation, retained findings and retrospective contextual placement.
-  const investigation = await create("Compare engines", { description: "Research-first scope" });
+  const investigation = await create("Compare engines", {
+    purpose: "exploration",
+    description: "Research-first scope",
+  });
   await call({
     command: "update",
     id: investigation,
@@ -171,12 +184,20 @@ try {
   // Groups are non-actionable, nested, closable prerequisites. Closing a leaf ignores siblings.
   await failure({ command: "claim", id: trials, assignee: "agent", by: "agent" }, /Only tasks/iu);
   await failure(
-    { command: "create", kind: "task", title: "Invalid child", parent: delivery },
+    {
+      command: "create",
+      purpose: "implementation",
+      kind: "task",
+      title: "Invalid child",
+      parent: delivery,
+    },
     /Only groups/iu,
   );
   await failure({ command: "close", id: scope, by: "smoke" }, /contained tasks/iu);
   await close(trials);
   const review = await create("Review both deliveries", {
+    purpose: "review",
+    subject: delivery,
     parent: scope,
     prerequisites: [trials, delivery],
     audience: "HITL",

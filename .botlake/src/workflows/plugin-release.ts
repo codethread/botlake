@@ -110,6 +110,7 @@ const machine = setup({
     versionTaken: {
       meta: {
         title: "Resolve an unavailable plugin version",
+        purpose: "implementation",
         commands: { retry: "RETRY" },
         task: ({ context }: { context: Context }) => ({
           instructions: `The unreleased check for plugins ${context.version} failed: ${context.failure ?? "unknown"}.
@@ -122,6 +123,7 @@ If origin has this or a newer plugins-v tag, abandon this run with \`bl work aba
     prepare: {
       meta: {
         title: "Put the plugin version on main",
+        purpose: "implementation",
         commands: { prepared: "PREPARED" },
         task: ({ context }: { context: Context }) => ({
           instructions: `Make origin/main carry plugins ${context.version}; submit prepared straight away if it already does.
@@ -161,6 +163,7 @@ land it on main per repository policy, then submit prepared.${failureNote(contex
     mailUnpublished: {
       meta: {
         title: "Publish the Mail version the plugin needs",
+        purpose: "implementation",
         commands: { retry: "RETRY" },
         task: ({ context }: { context: Context }) => ({
           instructions: `Plugins ${context.version} at ${context.commit ?? "?"} cannot ship: ${context.failure ?? "unknown"}.
@@ -177,6 +180,7 @@ Then submit retry; main is gated again.`,
     approve: {
       meta: {
         title: "Approve releasing the plugins",
+        purpose: "implementation",
         commands: { approved: "APPROVED", "not-approved": "NOT_APPROVED" },
         task: ({ context }: { context: Context }) => ({
           instructions: `Approve releasing plugins ${context.version} built from main commit ${context.commit ?? "?"}.
@@ -197,6 +201,7 @@ The plugins-v${context.version} tag is permanent. Submit approved, or not-approv
     publish: {
       meta: {
         title: "Push the plugin release",
+        purpose: "implementation",
         commands: { published: "PUBLISHED" },
         task: ({ context }: { context: Context }) => ({
           instructions: `Release plugins ${context.version}, ${context.approval === "granted" ? "pre-approved by the run input" : "approved by the user"}.
@@ -230,6 +235,7 @@ Submit published when it reports ok. Otherwise act on its evidence.failure:
     fixRelease: {
       meta: {
         title: "Investigate the plugin release",
+        purpose: "exploration",
         commands: { retry: "RETRY" },
         task: ({ context }: { context: Context }) => ({
           instructions: `The released check for plugins ${context.version} is not passing: ${context.failure ?? "unknown"}.

@@ -27,7 +27,7 @@ Botlake began as a port of [millstrand](https://github.com/codethread/millstrand
 
 These are deliberate gaps, not defects:
 
-- **Data:** only the current database generation is supported. There are no migrations and no compatibility layer.
+- **Data:** Core supports only the current database generation, without migrations or a compatibility layer. An extension migrates its own records when it activates, as [Work](../../extensions/work/src/migration.ts) does.
 - **Setup:** `botlake init` writes empty configuration; it installs and selects nothing. Durable auto-start registration is not implemented.
 - **Deadlines:** operation deadlines signal cancellation cooperatively. Evaluation runs in a separate caller-side process with an enforced deadline; it is trusted code, not a sandbox, and completed mutations stay committed when a script fails.
 - **Delivery:** wakes and crash-recovered Cron actions are at least once. Deduplicate external effects using occurrence IDs.

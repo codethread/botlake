@@ -60,6 +60,7 @@ test("packaged references keep source facts read-only and gate Work through disc
     const remote = identifier.parse(
       await host.bl(owner, "work", {
         command: "create",
+        purpose: "implementation",
         title: "Publish API contract",
         description: "Source-only implementation brief",
       }),
@@ -90,6 +91,7 @@ test("packaged references keep source facts read-only and gate Work through disc
     const local = identifier.parse(
       await host.bl(consumer, "work", {
         command: "create",
+        purpose: "implementation",
         title: "Consume API contract",
         prerequisites: [imported.id],
       }),
@@ -583,6 +585,7 @@ test("opening an existing lake invalidates retained observations even without se
     const prerequisite = identifier.parse(
       await remote.invoke("work", {
         command: "create",
+        purpose: "implementation",
         title: "Remote prerequisite",
         by: "tester",
       }),
@@ -598,6 +601,7 @@ test("opening an existing lake invalidates retained observations even without se
     const task = identifier.parse(
       await local.invoke("work", {
         command: "create",
+        purpose: "implementation",
         title: "Retained local work",
         prerequisites: [imported.id],
         by: "tester",

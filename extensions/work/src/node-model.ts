@@ -6,6 +6,18 @@ export const workAttributes = {
   item: "work/item",
   /** Task or context group. */
   kind: "work/kind",
+  /** Intended result of a task, or not-recorded for records older than typed Work. */
+  purpose: "work/purpose",
+  /** Actor who created a task or group, or an explicit not-recorded state. */
+  creator: "work/creator",
+  /** Named locations of a task or group; they imply neither ownership nor cleanup. */
+  resources: "work/resources",
+  /** Current delivered revision of an implementation. */
+  delivery: "work/delivery",
+  /** Attributed decision about an implementation's delivery. */
+  acceptance: "work/acceptance",
+  /** Attributed verdict of a review. */
+  assessment: "work/assessment",
   /** Local brief, inherited by descendants of a group. */
   description: "work/description",
   /** Conclusions, findings and references. Absent until recorded. */
@@ -44,6 +56,8 @@ export const workRelations = {
   dependsOn: "depends-on",
   /** Non-contextual connection retained for reference. */
   references: "references",
+  /** Review to the task it assesses. Never a prerequisite. */
+  reviews: "work/reviews",
 } as const;
 
 /** Attribute namespace matched by Work protection guards. */
@@ -75,8 +89,53 @@ const commonData = {
   description: z.string(),
   closures: z.array(z.object(byAt)),
   reopenings: z.array(z.object({ ...byAt, reason: text })),
-  abandonments: z.array(z.object({ ...byAt, reason: text })).default([]),
+  abandonments: z.array(z.object({ ...byAt, reason: text })),
 };
+const notRecordedSchema = z.object({ status: z.literal("not-recorded") });
+const pendingSchema = z.object({ status: z.literal("pending") });
+/** Enough of a commit ID to exclude branch names, which move. */
+const commit = z
+  .string()
+  .regex(/^[0-9a-f]{7,64}$/iu, "Expected a commit ID of at least 7 hex characters, not a branch");
+export const revisionSchema = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.literal("snapshot"), commit }),
+  z.strictObject({ kind: z.literal("change"), base: commit, head: commit }),
+  z.strictObject({ kind: z.literal("version"), version: text }),
+  z.strictObject({ kind: z.literal("unversioned") }),
+]);
+export const resourceSchema = z.object({ id: text, name: text, target: text });
+const creatorSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("recorded"), by: text }),
+  notRecordedSchema,
+]);
+export const deliverySchema = z.discriminatedUnion("status", [
+  pendingSchema,
+  notRecordedSchema,
+  z.object({
+    status: z.literal("recorded"),
+    ...byAt,
+    resource: z.object({ item: text, id: text }),
+    revision: revisionSchema,
+  }),
+]);
+export const acceptanceSchema = z.discriminatedUnion("status", [
+  pendingSchema,
+  notRecordedSchema,
+  z.object({
+    status: z.enum(["accepted", "rejected"]),
+    ...byAt,
+    rationale: text,
+    reviews: z.array(text),
+  }),
+]);
+export const verdictSchema = z.enum(["approve", "changes-needed", "cannot-assess"]);
+export const assessmentSchema = z.discriminatedUnion("status", [
+  pendingSchema,
+  notRecordedSchema,
+  z.object({ status: z.literal("recorded"), ...byAt, verdict: verdictSchema }),
+]);
+/** Facts shared by tasks and groups, but not gates. */
+const contextData = { creator: creatorSchema, resources: z.array(resourceSchema) };
 export const jsonObjectSchema = z.record(z.string(), z.json());
 export const gatePolicySchema = z.object({
   everyMs: z.number().int().nonnegative(),
@@ -116,20 +175,36 @@ export const gateStatusSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("dismissed"), at: z.iso.datetime(), by: text, reason: text }),
 ]);
 
-export const taskDataSchema = z.object({
-  kind: z.literal("task"),
-  ...commonData,
-  notes: z.string().nullable(),
+export const taskFields = {
   audience: z.enum(["AFK", "HITL"]),
   origin: z.enum(["planned", "unplanned"]),
   priority: z.enum(["P0", "P1", "P2", "P3", "P4"]),
+};
+const taskData = {
+  kind: z.literal("task"),
+  ...commonData,
+  ...contextData,
+  ...taskFields,
+  notes: z.string().nullable(),
+  // Every purpose retains criteria, so later classification never discards history.
   criteria: z.array(storedCriterionSchema),
   assignments: z.array(assignmentSchema),
-});
+};
+export const taskDataSchema = z.discriminatedUnion("purpose", [
+  z.object({ ...taskData, purpose: z.literal("exploration") }),
+  z.object({
+    ...taskData,
+    purpose: z.literal("implementation"),
+    delivery: deliverySchema,
+    acceptance: acceptanceSchema,
+  }),
+  z.object({ ...taskData, purpose: z.literal("review"), assessment: assessmentSchema }),
+  z.object({ ...taskData, purpose: z.literal("not-recorded") }),
+]);
 export const workDataSchema = z.compile(
   z.discriminatedUnion("kind", [
     taskDataSchema,
-    z.object({ kind: z.literal("group"), ...commonData }),
+    z.object({ kind: z.literal("group"), ...commonData, ...contextData }),
     z.object({
       kind: z.literal("gate"),
       ...commonData,
@@ -144,3 +219,10 @@ export const workDataSchema = z.compile(
 export type WorkData = z.infer<typeof workDataSchema>;
 export type TaskData = z.infer<typeof taskDataSchema>;
 export type StoredCriterion = z.infer<typeof storedCriterionSchema>;
+/** Purpose of a task, including the explicit state of records that predate purposes. */
+export type Purpose = TaskData["purpose"];
+export type DeliveryRevision = z.infer<typeof revisionSchema>;
+export type Acceptance = z.infer<typeof acceptanceSchema>;
+export type Assessment = z.infer<typeof assessmentSchema>;
+export type Verdict = z.infer<typeof verdictSchema>;
+export type StoredDelivery = z.infer<typeof deliverySchema>;

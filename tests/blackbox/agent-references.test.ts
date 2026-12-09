@@ -122,7 +122,11 @@ test("Agents follows source-verified remote runs through its injected library wi
     ).toBe(1);
 
     const task = identifier.parse(
-      await host.bl(owner, "work", { command: "create", title: "Source task" }),
+      await host.bl(owner, "work", {
+        command: "create",
+        purpose: "implementation",
+        title: "Source task",
+      }),
     );
     const artifact = identifier.parse(
       await host.bl(owner, "node", { command: "add", title: "Source artifact" }),

@@ -2,7 +2,14 @@ import type { Json, Reference } from "@botlake/core";
 
 export type JsonObject = Record<string, Json>;
 
-import type { WorkLinkRelation } from "./node-model.ts";
+import type {
+  Acceptance,
+  Assessment,
+  DeliveryRevision,
+  Purpose,
+  Verdict,
+  WorkLinkRelation,
+} from "./node-model.ts";
 
 export interface Attribution {
   /** Identity responsible for the recorded change. */
@@ -54,13 +61,48 @@ export interface ItemBase {
   closedAt: string | null;
 }
 
-export interface Task extends ItemBase {
+/** Creation time is always known; older records may have no attributable creator. */
+export type Creation = { at: string } & (
+  | { status: "recorded"; by: string }
+  | { status: "not-recorded" }
+);
+
+/** Named location of work. It implies neither ownership nor permission to delete. */
+export interface Resource {
+  /** Stable entry ID, retained when its name or target changes. */
+  id: string;
+  /** Conventional but open name; several resources may share one. */
+  name: string;
+  /** URL, local path or repository-qualified branch. */
+  target: string;
+}
+
+/** Resource as it applies to one item, naming the task or group that records it. */
+export interface SourcedResource extends Resource {
+  /** Recording item: this item itself, or a containing group. */
+  source: string;
+}
+
+/** Current delivery. The recorded revision does not preserve the Git objects it names. */
+export type Delivery =
+  | { status: "pending" }
+  | { status: "not-recorded" }
+  | (Attribution & {
+      status: "recorded";
+      /** Resource this revision belongs to, or the evidence for an unversioned result. */
+      resource: SourcedResource;
+      revision: DeliveryRevision;
+    });
+
+interface TaskBase extends ItemBase {
   /** Actionable leaf work. */
   kind: "task";
   /** Conclusions, findings and references, not a transcript. */
   notes: string | null;
-  /** Preserved conditions and their current assessments. */
-  acceptanceCriteria: Criterion[];
+  /** Attributed creation. */
+  created: Creation;
+  /** Resources recorded on this task, excluding inherited ones. */
+  resources: Resource[];
   /** Current responsible identity, or none. */
   assignee: string | null;
   /** Current reservation and its fencing token. */
@@ -73,9 +115,51 @@ export interface Task extends ItemBase {
   priority: "P0" | "P1" | "P2" | "P3" | "P4";
 }
 
+/** Criteria authored before the task was classified; still resolved before closure. */
+interface RetainsCriteria {
+  historicalCriteria: Criterion[];
+}
+
+/** Resolves uncertainty; the question is in the description and findings are in notes. */
+export interface Exploration extends TaskBase, RetainsCriteria {
+  purpose: "exploration";
+}
+
+/** Carries out a change: code, merge, release or operations. */
+export interface Implementation extends TaskBase {
+  purpose: "implementation";
+  /** Preserved conditions and their current assessments. */
+  acceptanceCriteria: Criterion[];
+  /** Current delivered revision, not a ledger. */
+  delivery: Delivery;
+  /** Decision about the delivery, separate from review verdicts and closure. */
+  acceptance: Acceptance;
+}
+
+/** Assesses another task, whose criteria, delivery and resources are read there. */
+export interface Review extends TaskBase, RetainsCriteria {
+  purpose: "review";
+  /** Task under review; this relationship does not affect readiness. */
+  subject: string;
+  /** Recorded verdict; closing the review asserts only that assessment finished. */
+  assessment: Assessment;
+}
+
+/** Task created before purposes existed and not yet deliberately classified. */
+export interface UnclassifiedTask extends TaskBase {
+  purpose: "not-recorded";
+  acceptanceCriteria: Criterion[];
+}
+
+export type Task = Exploration | Implementation | Review | UnclassifiedTask;
+
 export interface Group extends ItemBase {
   /** Non-assignable context containing groups and tasks. */
   kind: "group";
+  /** Attributed creation. */
+  created: Creation;
+  /** Resources shared with every contained item. */
+  resources: Resource[];
 }
 
 export interface GatePolicy {
@@ -141,39 +225,65 @@ interface CreateBase {
   description?: string | undefined;
   /** Contextual home; only a group may be a parent. */
   parent?: string | undefined;
+  /** Named locations recorded with the item. */
+  resources?: Omit<Resource, "id">[] | undefined;
   /** Direct prerequisite task/group identities. */
   prerequisites?: string[] | undefined;
-  /** Attribution defaults to the invocation caller. */
+  /** Existing items that will depend on this one, such as a review's implementation. */
+  dependents?: string[] | undefined;
+  /** Creator; the CLI defaults it to the invocation caller. */
   by?: string | undefined;
 }
 
-export type CreateItem = CreateBase &
-  (
-    | { kind: "group" }
-    | {
-        kind: "task";
-        notes?: string | undefined;
-        acceptanceCriteria?: string[] | undefined;
-        assignee?: string | undefined;
-        audience?: Task["audience"] | undefined;
-        origin?: Task["origin"] | undefined;
-        priority?: Task["priority"] | undefined;
-      }
-  );
+interface CreateTask extends CreateBase {
+  kind: "task";
+  notes?: string | undefined;
+  assignee?: string | undefined;
+  audience?: Task["audience"] | undefined;
+  origin?: Task["origin"] | undefined;
+  priority?: Task["priority"] | undefined;
+}
+
+export type CreateItem =
+  | (CreateBase & { kind: "group" })
+  | (CreateTask & { purpose: "exploration" })
+  | (CreateTask & { purpose: "implementation"; acceptanceCriteria?: string[] | undefined })
+  | (CreateTask & { purpose: "review"; subject: string });
 
 export interface UpdateItem {
   title?: string | undefined;
   description?: string | undefined;
   notes?: string | undefined;
+  /** Classify an older task or correct a purpose; criteria are always retained. */
+  purpose?: Exclude<Purpose, "not-recorded"> | undefined;
+  /** Subject of a review; required when the task becomes one. */
+  subject?: string | undefined;
   audience?: Task["audience"] | undefined;
   origin?: Task["origin"] | undefined;
   priority?: Task["priority"] | undefined;
   expectedRevision?: number | undefined;
 }
 
+/** Delivered revision together with the resource it belongs to. */
+export interface DeliverInput {
+  /** Own or inherited resource ID, or a name matching exactly one of them. */
+  resource: string;
+  revision: DeliveryRevision;
+}
+
+export interface DecideInput {
+  decision: "accepted" | "rejected";
+  /** Why this delivery is accepted or rejected. */
+  rationale: string;
+  /** Reviews of this task that informed the decision. */
+  reviews?: string[] | undefined;
+}
+
 interface SummaryBase {
   id: string;
   title: string;
+  /** Null for groups, gates and references, which have no purpose of their own. */
+  purpose: Purpose | null;
   state: "open" | "closed";
   ready: boolean;
   assignee: string | null;
@@ -201,6 +311,9 @@ export interface ListOptions {
   view?: "all" | "ready" | "available" | "assigned" | "waiting" | "human" | undefined;
   state?: "open" | "closed" | "all" | undefined;
   kind?: "task" | "group" | "gate" | undefined;
+  purpose?: Purpose | undefined;
+  /** Text in a resource name or target, including resources inherited from groups. */
+  resource?: string | undefined;
   assignee?: string | undefined;
   origin?: Task["origin"] | undefined;
   audience?: Task["audience"] | undefined;
@@ -247,6 +360,7 @@ export type WorkTopologyNode =
   | (WorkSummary & {
       description?: string | undefined;
       acceptanceCriteria?: Criterion[] | undefined;
+      historicalCriteria?: Criterion[] | undefined;
     });
 
 export interface WorkTopology {
@@ -283,9 +397,38 @@ export interface AbandonmentResult {
   groups: string[];
 }
 
+/** Everyone recorded on an item, with an Identity record where one exists. */
+export type Participant = {
+  name: string;
+  /** Distinct recorded parts, in order of first appearance; not current responsibility. */
+  roles: string[];
+} & ({ kind: "identity"; nodeId: string } | { kind: "named" });
+
+/** Review of an item, for reading outcomes before acting on them. */
+export interface ReviewSummary {
+  id: string;
+  title: string;
+  state: "open" | "closed";
+  assignee: string | null;
+  assessment: Assessment;
+}
+
+/** Current facts of a review's subject, read from the subject rather than copied. */
+export interface ReviewSubject {
+  item: Exploration | Implementation | UnclassifiedTask;
+  resources: SourcedResource[];
+}
+
 export interface WorkDetail {
   item: WorkItem;
   context: Group[];
+  /** Own resources, then those inherited from the nearest group outwards. */
+  resources: SourcedResource[];
+  /** Subject facts when the item is a review. */
+  subject: ReviewSubject | null;
+  /** Reviews whose subject is this item. */
+  reviews: ReviewSummary[];
+  participants: Participant[];
   prerequisites: WorkSummary[];
   references: WorkSummary[];
   members: Page<WorkSummary>;
@@ -310,6 +453,21 @@ export interface WorkStore {
   list(options?: ListOptions): Page<WorkSummary>;
   tree(options?: WorkTreeOptions): WorkTopology;
   graph(options?: WorkGraphOptions): WorkTopology;
+  /** Own and inherited resources with the item recording each. */
+  resources(id: string): SourcedResource[];
+  addResource(id: string, resource: Omit<Resource, "id">): Resource;
+  updateResource(
+    id: string,
+    resource: string,
+    change: { name?: string | undefined; target?: string | undefined },
+  ): Resource;
+  removeResource(id: string, resource: string): void;
+  /** Record the current delivery, or null to return it to pending. */
+  deliver(id: string, input: DeliverInput | null, by?: string): Delivery;
+  /** Record the acceptance decision, or null to return it to pending. */
+  decide(id: string, input: DecideInput | null, by?: string): Acceptance;
+  /** Record the review verdict, or null to return it to pending. */
+  assess(id: string, verdict: Verdict | null, by?: string): Assessment;
   close(id: string, by?: string): WorkItem;
   abandon(id: string, reason: string, by?: string): AbandonmentResult;
   gates: {

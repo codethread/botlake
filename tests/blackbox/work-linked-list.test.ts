@@ -39,6 +39,7 @@ test("Work lists linked remote endpoints beside owned work, with local-only queu
     const remote = identifier.parse(
       await host.bl(source, "work", {
         command: "create",
+        purpose: "implementation",
         title: "Publish remote contract",
         description: privateBrief,
       }),
@@ -53,6 +54,7 @@ test("Work lists linked remote endpoints beside owned work, with local-only queu
     const unlinked = identifier.parse(
       await host.bl(source, "work", {
         command: "create",
+        purpose: "implementation",
         title: "Unlinked remote task",
       }),
     );
@@ -64,11 +66,17 @@ test("Work lists linked remote endpoints beside owned work, with local-only queu
       }),
     );
     const local = identifier.parse(
-      await host.bl(consumer, "work", { command: "create", title: "Owned work" }),
+      await host.bl(consumer, "work", {
+        command: "create",
+        purpose: "implementation",
+        title: "Owned work",
+      }),
     );
     const anchors = [];
     for (const title of ["Closed originating work", "Another closed connection"]) {
-      const item = identifier.parse(await host.bl(consumer, "work", { command: "create", title }));
+      const item = identifier.parse(
+        await host.bl(consumer, "work", { command: "create", purpose: "implementation", title }),
+      );
       await host.bl(consumer, "work", { command: "close", id: item.id });
       anchors.push(item.id);
     }

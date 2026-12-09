@@ -129,6 +129,7 @@ test("an import retries when a committed owner invalidation races its snapshot",
     const dependent = identifier.parse(
       await lakes.consumer.invoke("work", {
         command: "create",
+        purpose: "implementation",
         title: "Use source contract",
         prerequisites: [observed.id],
         by: "test",
@@ -485,7 +486,7 @@ async function abortable(operation: Promise<void>, signal: AbortSignal): Promise
 
 async function createTask(owner: Runtime, title: string) {
   const task = identifier.parse(
-    await owner.invoke("work", { command: "create", title, by: "test" }),
+    await owner.invoke("work", { command: "create", purpose: "implementation", title, by: "test" }),
   );
   await owner.drain();
   return task;

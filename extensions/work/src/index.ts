@@ -5,6 +5,7 @@ import {
   q,
   requireValue,
   runtimeExtension,
+  type Command,
   type RuntimeExtension,
 } from "@botlake/core";
 import type { ReferenceLibrary } from "@botlake/extension-references";
@@ -15,12 +16,22 @@ import { workAbandonment } from "./abandonment.ts";
 import { diagnoseWork, diagnosticLimitsSchema, workDependencies } from "./diagnostics.ts";
 import { registerWorkEvents } from "./events.ts";
 import { workLinks } from "./links.ts";
-import { workAttributes, workRelations } from "./node-model.ts";
+import { verdictSchema, workAttributes, workRelations } from "./node-model.ts";
 import { registerGateEvaluation, type ProbeDefinition } from "./probes.ts";
 import { renderWorkTopology } from "./render.ts";
-import { createInput, listInput, updateInput, workStore } from "./store.ts";
+import {
+  createGroupInput,
+  createTaskInput,
+  decideInput,
+  deliverInput,
+  listInput,
+  taskCriteria,
+  type CriteriaHolder,
+  updateInput,
+  workStore,
+} from "./store.ts";
 import { treeInput } from "./topology.ts";
-import type { WorkDetail, WorkStore } from "./types.ts";
+import type { Resource, ReviewSubject, Task, WorkDetail, WorkItem, WorkStore } from "./types.ts";
 
 export {
   workAbandonment,
@@ -30,7 +41,10 @@ export {
 } from "./abandonment.ts";
 export { workAssignmentEstablished, workChanged, workGateChanged } from "./events.ts";
 export {
+  acceptanceSchema,
+  assessmentSchema,
   assignmentSchema,
+  deliverySchema,
   gatePolicySchema,
   gateStatusSchema,
   storedCriterionSchema,
@@ -39,7 +53,16 @@ export {
   workRelations,
   workNamespace,
 } from "./node-model.ts";
-export type { StoredCriterion, WorkData, WorkLinkRelation } from "./node-model.ts";
+export type {
+  Acceptance,
+  Assessment,
+  DeliveryRevision,
+  Purpose,
+  StoredCriterion,
+  Verdict,
+  WorkData,
+  WorkLinkRelation,
+} from "./node-model.ts";
 export { transitionGate } from "./gates.ts";
 export {
   defineProbe,
@@ -48,7 +71,7 @@ export {
   type ProbeDefinition,
   type ProbeVerdict,
 } from "./probes.ts";
-export { workStore } from "./store.ts";
+export { createTaskInput, workStore } from "./store.ts";
 export { workLinks, type WorkLink, type WorkLinkResult } from "./links.ts";
 export { diagnoseWork, workDependencies } from "./diagnostics.ts";
 export type {
@@ -64,16 +87,29 @@ export type {
   Assignment,
   Attribution,
   CreateItem,
+  Creation,
   Criterion,
   CriterionChange,
+  DecideInput,
+  DeliverInput,
+  Delivery,
+  Exploration,
   Gate,
   GateCommand,
   GatePolicy,
   GateStatus,
   Group,
+  Implementation,
   ListOptions,
   Page,
+  Participant,
+  Resource,
+  Review,
+  ReviewSubject,
+  ReviewSummary,
+  SourcedResource,
   Task,
+  UnclassifiedTask,
   UpdateItem,
   WorkDetail,
   WorkItem,
@@ -94,7 +130,16 @@ export const brief = [
 
 const about = [
   "Tasks express work, groups supply shared context, and gates evaluate trusted configured probes.",
-  "Description is the brief, notes hold conclusions, and optional criteria constrain closure.",
+  "An exploration resolves uncertainty and its notes hold the findings.",
+  "An implementation carries out a change, including merges, releases and operations, and owns criteria, delivery and acceptance.",
+  "A review assesses its subject, whose criteria, delivery and resources are read there rather than copied.",
+  "Description is the brief, notes hold conclusions, and any criteria must be resolved before closure.",
+  "Delivery, review verdict, acceptance and closure are separate facts: none is inferred from another.",
+  "A review's subject does not affect readiness; make the implementation depend on the review, never the reverse.",
+  "Following the live subject cannot prove what a past reviewer saw, so call out changed delivery or criteria on rework.",
+  "Resources are named locations (conventionally worktree, branch, pr, plan or document) inherited from containing groups.",
+  "They imply neither ownership nor permission to delete.",
+  "Tasks older than these purposes show not-recorded facts; classify one deliberately with update --purpose.",
   "Only groups can be parents. Groups stay open until explicitly closed, which requires every descendant task to be closed.",
   "Dependencies determine readiness and can target tasks, groups or gates; references only retain connections.",
   "A dependency does not assert success: either closed gate outcome satisfies readiness, and gates never enter queues.",
@@ -111,6 +156,24 @@ const text = z.string().trim().min(1);
 const attribution = { by: text.optional() };
 const item = { id: text };
 const relation = z.enum([workRelations.dependsOn, workRelations.references]);
+const namedResource = z
+  .union([z.string(), z.strictObject({ name: text, target: text })])
+  .transform((value, ctx): Omit<Resource, "id"> => {
+    if (typeof value !== "string") return value;
+    const separator = value.indexOf("=");
+    const [name, target] = [value.slice(0, separator).trim(), value.slice(separator + 1).trim()];
+    if (separator > 0 && name.length > 0 && target.length > 0) return { name, target };
+    ctx.addIssue({ code: "custom", message: `Expected resource NAME=TARGET: ${value}` });
+    return z.NEVER;
+  });
+const create = {
+  command: z.literal("create"),
+  resources: z.array(namedResource).default([]),
+};
+const createTask = { ...create, kind: z.literal("task").default("task") };
+const deliver = { command: z.literal("deliver"), ...item, ...attribution };
+const [snapshot, change, version, unversioned] = deliverInput.shape.revision.options;
+const decide = { command: z.literal("decide"), ...item };
 const topologyInput = treeInput.extend({ format: z.enum(["json", "text"]).optional() });
 const linkInput = { from: text, to: text, relation, toWorkspace: text.optional() };
 const showInput = z.strictObject({
@@ -128,14 +191,15 @@ const showInput = z.strictObject({
 const input = z.compile(
   z.discriminatedUnion("command", [
     z.discriminatedUnion("kind", [
-      createInput.options[0].extend({
-        command: z.literal("create"),
-        kind: z.literal("task").default("task"),
-      }),
-      createInput.options[1].extend({ command: z.literal("create") }),
+      z.discriminatedUnion("purpose", [
+        createTaskInput.options[0].extend(createTask),
+        createTaskInput.options[1].extend(createTask),
+        createTaskInput.options[2].extend(createTask),
+      ]),
+      createGroupInput.extend(create),
     ]),
     updateInput.extend({ command: z.literal("update"), ...item }),
-    listInput.extend({ command: z.literal("list") }),
+    listInput.extend({ command: z.literal("list"), showResources: z.boolean().default(false) }),
     topologyInput.extend({ command: z.literal("tree") }),
     topologyInput
       .extend({
@@ -182,6 +246,46 @@ const input = z.compile(
       ...item,
       limit: z.number().int().min(1).max(100).default(20),
       offset: z.number().int().nonnegative().default(0),
+    }),
+    z.discriminatedUnion("operation", [
+      z.strictObject({
+        command: z.literal("resource"),
+        operation: z.literal("add"),
+        ...item,
+        name: text,
+        target: text,
+      }),
+      z.strictObject({
+        command: z.literal("resource"),
+        operation: z.literal("update"),
+        ...item,
+        resource: text,
+        name: text.optional(),
+        target: text.optional(),
+      }),
+      z.strictObject({
+        command: z.literal("resource"),
+        operation: z.literal("remove"),
+        ...item,
+        resource: text,
+      }),
+    ]),
+    z.discriminatedUnion("kind", [
+      snapshot.extend({ ...deliver, resource: text }),
+      change.extend({ ...deliver, resource: text }),
+      version.extend({ ...deliver, resource: text }),
+      unversioned.extend({ ...deliver, resource: text }),
+      z.strictObject({ ...deliver, kind: z.literal("pending") }),
+    ]),
+    z.discriminatedUnion("decision", [
+      decideInput.extend({ ...decide, ...attribution }),
+      z.strictObject({ ...decide, decision: z.literal("pending") }),
+    ]),
+    z.strictObject({
+      command: z.literal("assess"),
+      ...item,
+      verdict: z.enum([...verdictSchema.options, "pending"]),
+      ...attribution,
     }),
     z.discriminatedUnion("operation", [
       z.strictObject({
@@ -236,18 +340,25 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
           about,
           primer: [
             "Find ready unassigned AFK work with list --view available, or HITL work with --view human --assignee IDENTITY.",
-            "Read the brief before acting: bl work show ID --show-description --show-context --show-criteria.",
+            "Read the brief before acting: bl work show ID --show-description --show-context --show-criteria; a review also shows its subject.",
             "Claim before starting; a claim reserves responsibility, not proof of execution.",
             "When blocked on a machine-checkable condition, create a gate with bl gate create … --dependent TASK.",
             "New scope is new work, so create a task rather than widening the current one.",
+            "Give each task its purpose: exploration finds out, implementation changes something, review assesses another task.",
+            "Record worktrees, branches, PRs and plans with work resource add, not in prose.",
+            "After changing something, record the revision with work deliver.",
+            "To hand off for review, create it with --purpose review --subject TASK --dependent TASK, then release your assignment.",
+            "To review, put findings in notes, record a verdict with work assess, then close the review even if negative.",
+            "Ready again does not mean approved: read the reviews in work show, then rework or record work decide.",
             "Record a concise outcome in notes. Close the task once its outcome is met, unless asked only to report.",
             "Use work abandon ID --reason TEXT to withdraw work without claiming success.",
           ].join(" "),
           cli: {
             description: "Create, route, inspect and close tasks, context groups and gates",
             examples: [
-              'bl work create "Investigate alternatives" --description "Answer with supporting evidence"',
-              'bl work create "Delivery context" --kind group',
+              'bl work create "Compare engines" --purpose exploration --description "Answer with evidence"',
+              'bl work create "Delivery context" --kind group --resource worktree=/path/to/worktree',
+              'bl work create "Review the API" --purpose review --subject TASK --dependent TASK',
               "bl work list --view available",
               "bl work list --view human --assignee IDENTITY",
               "bl work show ID --show-description --show-context",
@@ -257,10 +368,11 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
             commands: {
               create: {
                 description:
-                  "Create a task by default or a non-assignable context group; returns id, kind and state",
+                  "Create a task with a purpose, or a non-assignable context group; returns id, kind and state",
                 examples: [
-                  'bl work create "Investigate alternatives" --criterion "Compare three options"',
-                  'bl work create "Delivery context" --kind group --description "Shared constraints"',
+                  'bl work create "Add the endpoint" --purpose implementation --criterion "Tests pass"',
+                  'bl work create "Security review" --purpose review --subject TASK --dependent TASK',
+                  'bl work create "Delivery context" --kind group --resource branch=owner/repo:feature',
                 ],
                 positionals: [
                   {
@@ -272,6 +384,15 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                 ],
                 flags: {
                   kind: { type: "string", description: "task (default) or group" },
+                  purpose: {
+                    type: "string",
+                    description: "exploration, implementation or review; required for tasks",
+                  },
+                  subject: {
+                    type: "string",
+                    description:
+                      "Task under review; required for reviews. It is not a prerequisite",
+                  },
                   description: { type: "string", description: "Local brief (default empty)" },
                   notes: { type: "string", description: "Initial task findings (default absent)" },
                   parent: {
@@ -282,7 +403,14 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                     key: "acceptanceCriteria",
                     type: "string",
                     multiple: true,
-                    description: "Repeat per task condition; optional",
+                    description: "Repeat per implementation condition; optional",
+                  },
+                  resource: {
+                    key: "resources",
+                    type: "string",
+                    multiple: true,
+                    description:
+                      "Repeat as NAME=TARGET; conventional names: worktree, branch, pr, plan, document",
                   },
                   assignee: {
                     type: "string",
@@ -298,15 +426,21 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                     multiple: true,
                     description: "Repeat with each direct prerequisite ID",
                   },
+                  dependent: {
+                    key: "dependents",
+                    type: "string",
+                    multiple: true,
+                    description: "Repeat with each existing item that must wait for this one",
+                  },
                   by: {
                     type: "string",
-                    description: "Attribution; defaults to the invocation caller",
+                    description: "Creator; defaults to the invocation caller",
                   },
                 },
               },
               show: {
                 description:
-                  "Return metadata, counts and paged relationships; references return an observed summary and owner",
+                  "Return metadata, counts, resources, reviews, participants and links; a review includes its subject",
                 examples: [
                   "bl work show TASK --show-description --show-notes --show-criteria",
                   "bl work show GROUP --show-context --limit 50",
@@ -316,17 +450,20 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                   "show-description": {
                     key: "showDescription",
                     type: "boolean",
-                    description: "Include the item's local brief (default false)",
+                    description:
+                      "Include the local brief, and the subject's for a review (default false)",
                   },
                   "show-notes": {
                     key: "showNotes",
                     type: "boolean",
-                    description: "Include task findings and references (default false)",
+                    description:
+                      "Include task findings, and the subject's for a review (default false)",
                   },
                   "show-criteria": {
                     key: "showCriteria",
                     type: "boolean",
-                    description: "Include task conditions and current assessments (default false)",
+                    description:
+                      "Include conditions and resolutions, and the subject's for a review (default false)",
                   },
                   "show-context": {
                     key: "showContext",
@@ -353,19 +490,31 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                   offset: {
                     type: "number",
                     description:
-                      "Index into each collection (default 0); continue at nextOffset until all three are exhausted",
+                      "Index into each collection (default 0); continue at nextOffset until it is null",
                   },
                 },
               },
               update: {
                 description:
-                  "Edit open items or replace notes on closed tasks (criteria use criterion); returns id and revision",
-                examples: ['bl work update TASK --notes "Findings and references"'],
+                  "Edit open items, or notes and a missing purpose on closed tasks; returns id and revision",
+                examples: [
+                  'bl work update TASK --notes "Findings and references"',
+                  "bl work update OLD_TASK --purpose implementation",
+                ],
                 positionals: [{ name: "id", type: "string", required: true }],
                 flags: {
                   title: { type: "string", description: "New title" },
                   description: { type: "string", description: "Replace local brief" },
                   notes: { type: "string", description: "Replace task findings" },
+                  purpose: {
+                    type: "string",
+                    description:
+                      "exploration, implementation or review; retains criteria, as historical where not owned",
+                  },
+                  subject: {
+                    type: "string",
+                    description: "Task under review; required when the task becomes a review",
+                  },
                   audience: { type: "string", description: "AFK or HITL" },
                   origin: { type: "string", description: "planned or unplanned" },
                   priority: { type: "string", description: "P0 (highest) through P4" },
@@ -399,6 +548,22 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                     type: "string",
                     description: "task, group or gate; no kind filter by default",
                   },
+                  purpose: {
+                    type: "string",
+                    description:
+                      "exploration, implementation, review or not-recorded (older unclassified tasks)",
+                  },
+                  resource: {
+                    type: "string",
+                    description:
+                      "Match resource names or targets, including those inherited from groups",
+                  },
+                  "show-resources": {
+                    key: "showResources",
+                    type: "boolean",
+                    description:
+                      "Include own and inherited resources with their source (default false)",
+                  },
                   assignee: {
                     type: "string",
                     description:
@@ -419,7 +584,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                   search: {
                     type: "string",
                     description:
-                      "Match local title, description and notes, and linked remote titles; view=all includes closed work",
+                      "Match local title, description, notes and own resources, and remote titles; view=all includes closed",
                   },
                   limit: {
                     type: "number",
@@ -510,9 +675,143 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                   },
                 },
               },
+              resource: {
+                description: "Manage named locations; containing groups share theirs with members",
+                selector: "operation",
+                commands: {
+                  add: {
+                    description: "Record a location on a task or group; returns its resource ID",
+                    examples: [
+                      "bl work resource add TASK worktree /path/to/worktree",
+                      "bl work resource add GROUP branch owner/repo:feature",
+                    ],
+                    positionals: [
+                      { name: "id", type: "string", required: true },
+                      {
+                        name: "name",
+                        type: "string",
+                        required: true,
+                        description:
+                          "worktree, branch, pr, plan, document or another name; names can repeat",
+                      },
+                      {
+                        name: "target",
+                        type: "string",
+                        required: true,
+                        description: "URL, local path or repository-qualified branch",
+                      },
+                    ],
+                  },
+                  update: {
+                    description: "Change a resource's name or target, keeping its ID",
+                    examples: ["bl work resource update TASK RESOURCE --target owner/repo:renamed"],
+                    positionals: [
+                      {
+                        name: "id",
+                        type: "string",
+                        required: true,
+                        description: "Task or group recording the resource",
+                      },
+                      { name: "resource", type: "string", required: true },
+                    ],
+                    flags: {
+                      name: { type: "string", description: "New name" },
+                      target: { type: "string", description: "New target" },
+                    },
+                  },
+                  remove: {
+                    description:
+                      "Forget a resource unless a recorded delivery refers to it; the target itself is untouched",
+                    examples: ["bl work resource remove TASK RESOURCE"],
+                    positionals: [
+                      {
+                        name: "id",
+                        type: "string",
+                        required: true,
+                        description: "Task or group recording the resource",
+                      },
+                      { name: "resource", type: "string", required: true },
+                    ],
+                  },
+                },
+              },
+              deliver: {
+                description:
+                  "Record an implementation's current delivery, replacing the last; acceptance is unchanged",
+                selector: "kind",
+                commands: {
+                  snapshot: deliverCommand(
+                    "Deliver one commit, such as the landed squash",
+                    "bl work deliver snapshot TASK --resource branch --commit SHA",
+                    { commit: "Commit ID; a branch name is a location, not a revision" },
+                  ),
+                  change: deliverCommand(
+                    "Deliver a range of commits for review",
+                    "bl work deliver change TASK --resource branch --base SHA --head SHA",
+                    { base: "Commit ID the change starts from", head: "Commit ID it ends at" },
+                  ),
+                  version: deliverCommand(
+                    "Deliver a released or deployed version",
+                    "bl work deliver version TASK --resource package --version 1.2.0",
+                    { version: "Released or deployed version" },
+                  ),
+                  unversioned: deliverCommand(
+                    "Deliver an operation with nothing to version; the resource is its evidence",
+                    "bl work deliver unversioned TASK --resource document",
+                    {},
+                  ),
+                  pending: {
+                    description: "Withdraw the recorded delivery",
+                    examples: ["bl work deliver pending TASK"],
+                    positionals: [{ name: "id", type: "string", required: true }],
+                  },
+                },
+              },
+              decide: {
+                description:
+                  "Record whether an implementation is accepted; independent of reviews and closure",
+                selector: "decision",
+                commands: {
+                  accept: decideCommand(
+                    "accepted",
+                    "Accept the delivery",
+                    'bl work decide accept TASK --rationale "Both reviews approve" --review REVIEW',
+                  ),
+                  reject: decideCommand(
+                    "rejected",
+                    "Reject the delivery",
+                    'bl work decide reject TASK --rationale "Breaks the public API" --review REVIEW',
+                  ),
+                  pending: {
+                    description: "Return acceptance to pending, for example on rework",
+                    examples: ["bl work decide pending TASK"],
+                    positionals: [{ name: "id", type: "string", required: true }],
+                  },
+                },
+              },
+              assess: {
+                description:
+                  "Record a review's verdict; findings belong in its notes and closing it is separate",
+                examples: ["bl work assess REVIEW changes-needed"],
+                positionals: [
+                  { name: "id", type: "string", required: true },
+                  {
+                    name: "verdict",
+                    type: "string",
+                    required: true,
+                    description: "approve, changes-needed, cannot-assess or pending",
+                  },
+                ],
+                flags: {
+                  by: {
+                    type: "string",
+                    description: "Assessor; defaults to the invocation caller",
+                  },
+                },
+              },
               close: {
                 description:
-                  "Close a task once its criteria resolve, or a group once its tasks close; gates use gate clear",
+                  "Close a task once its criteria resolve, or a group once its tasks close; asserts no verdict or acceptance",
                 examples: ["bl work close TASK"],
                 positionals: [{ name: "id", type: "string", required: true }],
                 flags: {
@@ -721,10 +1020,8 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
               }
               case "create": {
                 const { command: _, ...request } = value;
-                const result = store.create({
-                  ...request,
-                  by: request.by ?? invocation.identity ?? undefined,
-                });
+                const by = request.by ?? invocation.identity ?? undefined;
+                const result = store.create({ ...request, by });
                 return { id: result.id, kind: result.kind, state: result.state };
               }
               case "update": {
@@ -743,14 +1040,23 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                 return jsonSchema.parse(projectWorkDetail(detail, value));
               }
               case "list": {
-                const { command: _, ...request } = value;
+                const { command: _, showResources, ...request } = value;
+                const page = store.list({
+                  ...request,
+                  assignee:
+                    request.assignee ??
+                    (request.view === "human" ? (invocation.identity ?? undefined) : undefined),
+                });
                 return jsonSchema.parse(
-                  store.list({
-                    ...request,
-                    assignee:
-                      request.assignee ??
-                      (request.view === "human" ? (invocation.identity ?? undefined) : undefined),
-                  }),
+                  showResources
+                    ? {
+                        ...page,
+                        items: page.items.map((row) => ({
+                          ...row,
+                          resources: row.kind === "reference" ? [] : store.resources(row.id),
+                        })),
+                      }
+                    : page,
                 );
               }
               case "close": {
@@ -760,8 +1066,65 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                   state: result.state,
                   closedBy: result.closedBy,
                   closedAt: result.closedAt,
+                  ...outstandingResult(result),
                 };
               }
+              case "resource":
+                switch (value.operation) {
+                  case "add":
+                    return jsonSchema.parse(
+                      store.addResource(value.id, { name: value.name, target: value.target }),
+                    );
+                  case "update":
+                    return jsonSchema.parse(
+                      store.updateResource(value.id, value.resource, {
+                        name: value.name,
+                        target: value.target,
+                      }),
+                    );
+                  case "remove":
+                    store.removeResource(value.id, value.resource);
+                    return { id: value.resource, removed: true };
+                }
+              // oxlint-disable-next-line no-fallthrough -- every resource operation returns
+              case "deliver": {
+                const { command: _, id, by, ...delivery } = value;
+                let delivered = null;
+                if (delivery.kind !== "pending") {
+                  const { resource, ...revision } = delivery;
+                  delivered = { resource, revision };
+                }
+                return jsonSchema.parse({
+                  id,
+                  delivery: store.deliver(id, delivered, by ?? invocation.identity ?? undefined),
+                });
+              }
+              case "decide": {
+                const decision =
+                  value.decision === "pending"
+                    ? null
+                    : {
+                        decision: value.decision,
+                        rationale: value.rationale,
+                        reviews: value.reviews,
+                      };
+                const by = value.decision === "pending" ? undefined : value.by;
+                const { status } = store.decide(
+                  value.id,
+                  decision,
+                  by ?? invocation.identity ?? undefined,
+                );
+                return { id: value.id, acceptance: status };
+              }
+              case "assess":
+                return jsonSchema.parse({
+                  id: value.id,
+                  assessment: store.assess(
+                    value.id,
+                    value.verdict === "pending" ? null : value.verdict,
+                    value.by ?? invocation.identity ?? undefined,
+                  ),
+                });
               case "abandon":
                 return workAbandonment(ctx).abandon({
                   id: value.id,
@@ -852,50 +1215,178 @@ export default work();
 
 // -- CLI fragments --
 
-function projectWorkDetail(detail: WorkDetail, options: z.infer<typeof showInput>) {
-  const { description, ...workItem } = detail.item;
+type ShowOptions = z.infer<typeof showInput>;
+
+function projectWorkDetail(detail: WorkDetail, options: ShowOptions) {
+  const { offset, limit } = options;
+  const end = offset + limit;
+  const { context, members } = detail;
+  const collections = {
+    prerequisites: detail.prerequisites,
+    references: detail.references,
+    resources: detail.resources,
+    reviews: detail.reviews,
+    participants: detail.participants,
+  };
+  const subjectResources = detail.subject?.resources ?? [];
+  const longest = Math.max(
+    members.total,
+    subjectResources.length,
+    ...Object.values(collections).map((rows) => rows.length),
+  );
+  return {
+    item: { ...projectItem(detail.item, options), parent: context.at(-1)?.id ?? null },
+    ready: detail.ready,
+    counts: {
+      ...contentCounts(detail.item),
+      ancestors: context.length,
+      ...Object.fromEntries(Object.entries(collections).map(([name, rows]) => [name, rows.length])),
+      members: members.total,
+    },
+    ...(detail.subject === null
+      ? {}
+      : {
+          subject: {
+            ...projectSubject(detail.subject.item, options),
+            counts: {
+              ...contentCounts(detail.subject.item),
+              resources: subjectResources.length,
+            },
+            resources: subjectResources.slice(offset, end),
+          },
+        }),
+    ...Object.fromEntries(
+      Object.entries(collections).map(([name, rows]) => [name, rows.slice(offset, end)]),
+    ),
+    members,
+    nextOffset: end < longest ? end : null,
+    ...(options.showContext
+      ? {
+          context: context.map((group) => projectItem(group, options)),
+        }
+      : {}),
+    ...(options.showHistory ? { history: detail.history } : {}),
+  };
+}
+
+/** What a reviewer needs from the subject; show it directly for its own lifecycle. */
+function projectSubject(subject: ReviewSubject["item"], options: ShowOptions) {
+  const { id, title, kind, purpose, state, assignee } = subject;
+  return {
+    id,
+    title,
+    kind,
+    purpose,
+    state,
+    assignee,
+    ...(subject.purpose === "implementation"
+      ? { delivery: subject.delivery, acceptance: subject.acceptance }
+      : {}),
+    ...expandedTask(subject, options),
+    ...(options.showDescription ? { description: subject.description } : {}),
+  };
+}
+
+/** One item's facts, with prose and criteria only on request. */
+function projectItem({ description, ...workItem }: WorkItem, options: ShowOptions) {
+  // Resources are listed once, beside inherited ones and their source.
   const projected = match(workItem)
-    .with({ kind: "task" }, ({ notes, acceptanceCriteria, ...task }) => ({
-      ...task,
-      ...(options.showNotes ? { notes } : {}),
-      ...(options.showCriteria ? { acceptanceCriteria } : {}),
-    }))
     .with({ kind: "gate" }, ({ params, policy, ...gate }) => ({
       ...gate,
       ...(options.showGateConfig ? { params, policy } : {}),
     }))
-    .with({ kind: "group" }, (group) => group)
+    .with({ kind: "group" }, (group) => {
+      const { resources: _resources, ...facts } = group;
+      return facts;
+    })
+    .with({ purpose: "implementation" }, { purpose: "not-recorded" }, (task) => {
+      const {
+        resources: _resources,
+        notes: _notes,
+        acceptanceCriteria: _criteria,
+        ...facts
+      } = task;
+      return { ...facts, ...expandedTask(task, options) };
+    })
+    .with({ purpose: "exploration" }, { purpose: "review" }, (task) => {
+      const {
+        resources: _resources,
+        notes: _notes,
+        historicalCriteria: _criteria,
+        ...facts
+      } = task;
+      return { ...facts, ...expandedTask(task, options) };
+    })
     .exhaustive();
-  const { offset, limit } = options;
-  const end = offset + limit;
-  const { context, prerequisites, references, members } = detail;
-  const parent = context.at(-1)?.id ?? null;
+  return { ...projected, ...(options.showDescription ? { description } : {}) };
+}
+
+function expandedTask(task: CriteriaHolder & Pick<Task, "notes">, options: ShowOptions) {
   return {
-    item: { ...projected, parent, ...(options.showDescription ? { description } : {}) },
-    ready: detail.ready,
-    counts: {
-      noteLines:
-        workItem.kind === "task" && workItem.notes !== null && workItem.notes.length > 0
-          ? workItem.notes.split(/\r\n|\r|\n/u).length
-          : 0,
-      criteria: workItem.kind === "task" ? workItem.acceptanceCriteria.length : 0,
-      ancestors: context.length,
-      prerequisites: prerequisites.length,
-      references: references.length,
-      members: members.total,
+    ...(options.showNotes ? { notes: task.notes } : {}),
+    ...(options.showCriteria ? taskCriteria(task) : {}),
+  };
+}
+
+function contentCounts(workItem: WorkItem): { noteLines: number; criteria: number } {
+  if (workItem.kind !== "task") return { noteLines: 0, criteria: 0 };
+  const { notes } = workItem;
+  const { acceptanceCriteria, historicalCriteria } = taskCriteria(workItem);
+  return {
+    noteLines: notes !== null && notes.length > 0 ? notes.split(/\r\n|\r|\n/u).length : 0,
+    criteria: (acceptanceCriteria ?? historicalCriteria ?? []).length,
+  };
+}
+
+/** Closure never asserts these results, so its acknowledgement states them. */
+function outstandingResult(workItem: WorkItem) {
+  if (workItem.kind !== "task") return {};
+  if (workItem.purpose === "implementation") return { acceptance: workItem.acceptance.status };
+  return workItem.purpose === "review" ? { assessment: workItem.assessment.status } : {};
+}
+
+function deliverCommand(
+  description: string,
+  example: string,
+  revision: Record<string, string>,
+): Command {
+  return {
+    description,
+    examples: [example],
+    positionals: [{ name: "id", type: "string", required: true }],
+    flags: {
+      resource: {
+        type: "string",
+        required: true,
+        description: "Own or inherited resource ID, or a name matching exactly one",
+      },
+      ...Object.fromEntries(
+        Object.entries(revision).map(([name, meaning]) => [
+          name,
+          { type: "string" as const, required: true, description: meaning },
+        ]),
+      ),
+      by: { type: "string", description: "Attribution; defaults to the invocation caller" },
     },
-    prerequisites: prerequisites.slice(offset, end),
-    references: references.slice(offset, end),
-    members,
-    nextOffset: end < Math.max(members.total, prerequisites.length, references.length) ? end : null,
-    ...(options.showContext
-      ? {
-          context: context.map(({ description: ancestorBrief, ...group }) =>
-            options.showDescription ? { ...group, description: ancestorBrief } : group,
-          ),
-        }
-      : {}),
-    ...(options.showHistory ? { history: detail.history } : {}),
+  };
+}
+
+function decideCommand(value: string, description: string, example: string): Command {
+  return {
+    value,
+    description,
+    examples: [example],
+    positionals: [{ name: "id", type: "string", required: true }],
+    flags: {
+      rationale: { type: "string", required: true, description: "Why; required" },
+      review: {
+        key: "reviews",
+        type: "string",
+        multiple: true,
+        description: "Repeat with each review of this task that informed the decision",
+      },
+      by: { type: "string", description: "Decision maker; defaults to the invocation caller" },
+    },
   };
 }
 

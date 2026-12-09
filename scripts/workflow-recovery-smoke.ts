@@ -100,7 +100,7 @@ const machine = setup({}).createMachine({
   states: {
     work: {
       meta: {
-        title: "Recoverable worker", commands: { again: "AGAIN", finish: "FINISH" },
+        title: "Recoverable worker", purpose: "implementation", commands: { again: "AGAIN", finish: "FINISH" },
         task: ({ context }) => ({ instructions: "Check the frozen marker", inert: true, attributes: { "consumer/opt-in": true, "consumer/frozen": readFileSync(context.marker, "utf8"), "consumer/nulls": { nested: null, items: [null] } } }),
         gates: () => [{ title: "Recoverable prerequisite", probe: "quiet", params: {} }],
       },
@@ -126,7 +126,7 @@ const machine = setup({}).createMachine({
   initial: "choose",
   states: {
     choose: { always: [{ guard: ({ context }) => context.group, target: "group" }, { target: "work" }] },
-    work: { meta: { title: "Protected worker", commands: { done: "DONE" }, task: ({ context }) => ({ instructions: "No overwrites", attributes: context.attributes }) }, on: { DONE: "done" } },
+    work: { meta: { title: "Protected worker", purpose: "implementation", commands: { done: "DONE" }, task: ({ context }) => ({ instructions: "No overwrites", attributes: context.attributes }) }, on: { DONE: "done" } },
     group: { meta: { title: "Protected group", task: ({ context }) => ({ instructions: "No task fields", attributes: context.attributes }) } },
     done: { type: "final" },
   },
@@ -327,7 +327,7 @@ const machine = setup({}).createMachine({
     exhausted: { meta: { title: "Exhausted", gate: () => ({ probe: "quiet", params: {} }), on: { exhausted: "OBSERVED" } }, on: { OBSERVED: { target: "record", actions: remember } } },
     cleared: { meta: { title: "Cleared", gate: () => ({ probe: "quiet", params: {} }), on: { cleared: "OBSERVED" } }, on: { OBSERVED: { target: "record", actions: remember } } },
     dismissed: { meta: { title: "Dismissed", gate: () => ({ probe: "quiet", params: {} }), on: { dismissed: "OBSERVED" } }, on: { OBSERVED: { target: "record", actions: remember } } },
-    record: { meta: { title: "Recorded evidence", commands: { done: "DONE" }, task: ({ context }) => ({ instructions: "Inspect the whole status", attributes: { "consumer/evidence": context.received } }) }, on: { DONE: "done" } },
+    record: { meta: { title: "Recorded evidence", purpose: "implementation", commands: { done: "DONE" }, task: ({ context }) => ({ instructions: "Inspect the whole status", attributes: { "consumer/evidence": context.received } }) }, on: { DONE: "done" } },
     done: { type: "final" },
   },
 });
@@ -762,11 +762,11 @@ const machine = setup({}).createMachine({
       { guard: ({ context }) => context.via === "event", target: "waiting" },
       { target: "first" },
     ] },
-    worker: { meta: { title: "Enter gates", commands: { next: "NEXT" }, task: () => ({ instructions: "Publish the mapped gates" }) }, on: { NEXT: "first" } },
+    worker: { meta: { title: "Enter gates", purpose: "implementation", commands: { next: "NEXT" }, task: () => ({ instructions: "Publish the mapped gates" }) }, on: { NEXT: "first" } },
     waiting: { meta: { title: "Trigger chain", gate: () => ({ probe: "quiet", params: {} }), on: { cleared: "CLEARED" } }, on: { CLEARED: "first" } },
     first: { meta: { title: "First pending", gate: () => ({ probe: "quiet", params: {} }), on: { pending: "FIRST" } }, on: { FIRST: { target: "second", actions: remember } } },
     second: { meta: { title: "Second pending", gate: () => ({ probe: "quiet", params: {} }), on: { pending: "SECOND" } }, on: { SECOND: { target: "record", actions: remember } } },
-    record: { meta: { title: "Chain recorded", commands: { next: "DONE" }, task: ({ context }) => {
+    record: { meta: { title: "Chain recorded", purpose: "implementation", commands: { next: "DONE" }, task: ({ context }) => {
       if (context.marker !== null && !existsSync(context.marker)) throw new Error("gate render rejected");
       return { instructions: "Inspect both committed gates", attributes: { "consumer/chain": context.received } };
     } }, on: { DONE: "done" } },
@@ -790,8 +790,8 @@ const commandSchemas = { next: z.object({}) };
 function runBrief() { return { title: "Concurrent gate", description: "Do not lose a gate event during publication" }; }
 const machine = setup({}).createMachine({ type: "parallel", states: {
   worker: { initial: "first", states: {
-    first: { meta: { title: "First", commands: { next: "NEXT" }, task: () => ({ instructions: "Advance" }) }, on: { NEXT: "second" } },
-    second: { meta: { title: "Second", commands: { next: "END" }, task: () => ({ instructions: "Wait for prerequisite" }), gates: () => [{ title: "Slow preparation", probe: "slow", params: {} }] }, on: { END: "done" } },
+    first: { meta: { title: "First", purpose: "implementation", commands: { next: "NEXT" }, task: () => ({ instructions: "Advance" }) }, on: { NEXT: "second" } },
+    second: { meta: { title: "Second", purpose: "implementation", commands: { next: "END" }, task: () => ({ instructions: "Wait for prerequisite" }), gates: () => [{ title: "Slow preparation", probe: "slow", params: {} }] }, on: { END: "done" } },
     done: { type: "final" },
   } },
   gate: { initial: "wait", states: {

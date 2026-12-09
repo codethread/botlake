@@ -160,7 +160,13 @@ async function createTask(
   fields: Record<string, unknown> = {},
 ): Promise<string> {
   return identifier.parse(
-    await runtime.invoke("work", { command: "create", title, by: "smoke", ...fields }),
+    await runtime.invoke("work", {
+      command: "create",
+      purpose: "implementation",
+      title,
+      by: "smoke",
+      ...fields,
+    }),
   ).id;
 }
 
@@ -1113,12 +1119,13 @@ export default workAgents({ checkIntervalMs: 60000 });\n`,
     const call = (operation: string, input: unknown, ok = true) =>
       host.bl(workspace, operation, input, ok);
     const prerequisite = identifier.parse(
-      await call("work", { command: "create", title: "Prerequisite" }),
+      await call("work", { command: "create", purpose: "implementation", title: "Prerequisite" }),
     ).id;
     await call("work", { command: "close", id: prerequisite, by: "smoke" });
     const target = identifier.parse(
       await call("work", {
         command: "create",
+        purpose: "implementation",
         title: "Managed task",
         acceptanceCriteria: ["Preserve criterion"],
         prerequisites: [prerequisite],
@@ -1128,6 +1135,7 @@ export default workAgents({ checkIntervalMs: 60000 });\n`,
     const human = identifier.parse(
       await call("work", {
         command: "create",
+        purpose: "implementation",
         title: "Human task",
         audience: "HITL",
         assignee: "human",

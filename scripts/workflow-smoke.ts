@@ -56,6 +56,19 @@ try {
     "./workflow-extension.ts",
   ]);
   await Bun.write(
+    join(workspace, "untyped.ts"),
+    `
+import { defineWorkflow } from "@botlake/extension-workflow";
+import { setup } from "xstate";
+import { z } from "zod";
+const machine = setup({}).createMachine({
+  initial: "first",
+  states: { first: { meta: { title: "No purpose", commands: { next: "NEXT" }, task: () => ({ instructions: "Never published" }) } } },
+});
+export const workflow = defineWorkflow({ name: "untyped", version: "1.0.0", description: "Omits a Work purpose", inputSchema: z.object({}), commandSchemas: { next: z.object({}) }, runBrief: () => ({ title: "Untyped", description: "" }), machine });
+`,
+  );
+  await Bun.write(
     join(workspace, "rollback.ts"),
     `
 import { defineWorkflow } from "@botlake/extension-workflow";
@@ -69,12 +82,12 @@ const machine = setup({}).createMachine({
   states: {
     first: {
       meta: {
-        title: "Human proof", commands: { next: "NEXT" },
+        title: "Human proof", purpose: "implementation", commands: { next: "NEXT" },
         task: () => ({ instructions: "Record evidence", acceptanceCriteria: ["Record findings"], audience: "HITL", assignee: "human", priority: "P0" }),
       },
       on: { NEXT: "second" },
     },
-    second: { meta: { title: "Rejected publication", commands: { next: "DONE" }, task: () => { throw new Error("publication rejected"); } }, on: { DONE: "done" } },
+    second: { meta: { title: "Rejected publication", purpose: "implementation", commands: { next: "DONE" }, task: () => { throw new Error("publication rejected"); } }, on: { DONE: "done" } },
     done: { type: "final" },
   },
 });
@@ -94,8 +107,8 @@ const authored = (instructions, assignee) => ({ instructions, acceptanceCriteria
 const machine = setup({}).createMachine({
   initial: "initial",
   states: {
-    initial: { meta: { title: "Initial attributed", commands: { next: "NEXT" }, task: () => authored("Initial", "initial-subject") }, on: { NEXT: "later" } },
-    later: { meta: { title: "Later attributed", commands: { finish: "FINISH" }, task: () => authored("Later", "later-subject") }, on: { FINISH: "done" } },
+    initial: { meta: { title: "Initial attributed", purpose: "implementation", commands: { next: "NEXT" }, task: () => authored("Initial", "initial-subject") }, on: { NEXT: "later" } },
+    later: { meta: { title: "Later attributed", purpose: "implementation", commands: { finish: "FINISH" }, task: () => authored("Later", "later-subject") }, on: { FINISH: "done" } },
     done: { type: "final" },
   },
 });
@@ -117,7 +130,7 @@ const machine = setup({ types: { input: {} as z.infer<typeof inputSchema>, conte
   states: {
     task: {
       meta: {
-        title: "Native JSON task", commands: { finish: "FINISH" },
+        title: "Native JSON task", purpose: "implementation", commands: { finish: "FINISH" },
         task: () => ({ instructions: "Publish native values", attributes: { "consumer/data": { nullable: null, nested: { value: null }, items: [null] }, "consumer/opt-in": true }, evidence: { label: "native", nullable: null, nested: { value: null } } }),
       },
       on: { FINISH: "done" },
@@ -134,6 +147,7 @@ export const workflow = defineWorkflow({ name: "native-values", version: "1.0.0"
     "./rollback.ts",
     "./caller-attribution.ts",
     "./native-values.ts",
+    "./untyped.ts",
   ]);
   await host.botlake(["lake", "start", "--workspace", workspace]);
   const cli = (args: string[], ok = true) => host.cli(["--workspace", workspace, ...args], ok);
@@ -145,12 +159,22 @@ export const workflow = defineWorkflow({ name: "native-values", version: "1.0.0"
     .parse(await cli(["workflow", "catalog"]));
   assert.deepEqual(
     catalog.map(({ name }) => name),
-    ["caller-attribution", "native-values", "nested-machines", "parallel", "rollback"],
+    ["caller-attribution", "native-values", "nested-machines", "parallel", "rollback", "untyped"],
   );
   assert.ok(catalog.every(({ version }) => version === "1.0.0"));
   assert.match(
     z.string().parse(await cli(["workflow", "start", "not-configured"], false)),
     /not configured/u,
+  );
+
+  // A visit that Work could not publish is refused before its run is saved.
+  assert.match(
+    z.string().parse(await cli(["workflow", "start", "untyped"], false)),
+    /No purpose.* needs the fields of its Work purpose/u,
+  );
+  assert.equal(
+    z.object({ total: z.number() }).parse(await cli(["work", "list", "--state", "all"])).total,
+    0,
   );
 
   const attributed = runView.parse(
@@ -195,7 +219,15 @@ export const workflow = defineWorkflow({ name: "native-values", version: "1.0.0"
   assert.equal(prepareWork.context?.[0]?.id, started.run.context);
 
   const prerequisite = idResult.parse(
-    await cli(["work", "create", "Independent prerequisite", "--parent", started.run.context]),
+    await cli([
+      "work",
+      "create",
+      "Independent prerequisite",
+      "--purpose",
+      "implementation",
+      "--parent",
+      started.run.context,
+    ]),
   ).id;
   await cli(["work", "link", prepare, prerequisite, "--relation", "depends-on"]);
   assert.equal((await showRun(started.run.id)).tasks[0]?.status, "blocked");
@@ -312,7 +344,15 @@ export const workflow = defineWorkflow({ name: "native-values", version: "1.0.0"
     await cli(["workflow", "start", "nested-machines", "--parent", business]),
   );
   const followup = idResult.parse(
-    await cli(["work", "create", "Independent follow-up", "--parent", nested.run.context]),
+    await cli([
+      "work",
+      "create",
+      "Independent follow-up",
+      "--purpose",
+      "implementation",
+      "--parent",
+      nested.run.context,
+    ]),
   ).id;
   const nestedApi = task(nested, "Implement API");
   const nestedInterface = task(nested, "Implement interface");
@@ -325,6 +365,12 @@ export const workflow = defineWorkflow({ name: "native-values", version: "1.0.0"
   await host.botlake(["lake", "restart", "--workspace", workspace]);
   assert.deepEqual(await showRun(nested.run.id), nested);
   nested = await complete(nestedInterface);
+  assert.deepEqual(
+    z
+      .object({ item: z.object({ purpose: z.string(), subject: z.string() }) })
+      .parse(await cli(["work", "show", task(nested, "Verify API")])).item,
+    { purpose: "review", subject: nestedApi },
+  );
   nested = await complete(task(nested, "Verify API"));
   nested = await complete(task(nested, "Verify interface"));
   nested = await complete(task(nested, "Summarize both branches"));

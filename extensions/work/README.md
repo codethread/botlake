@@ -6,8 +6,9 @@ Import `brief` from `@botlake/extension-work` for reusable work-tracking guidanc
 
 ```sh
 bl prime work
-bl work create "Delivery context" --kind group --description "Shared purpose and constraints"
-bl work create "Investigate alternatives" --parent GROUP --description "Answer with supporting evidence"
+bl work create "Delivery context" --kind group --resource worktree=/path/to/worktree
+bl work create "Compare engines" --purpose exploration --parent GROUP --description "Answer with evidence"
+bl work create "Add the endpoint" --purpose implementation --parent GROUP --criterion "Contract tests pass"
 bl work list --view available
 bl work show TASK --show-description --show-context --show-criteria
 bl work claim TASK
@@ -19,6 +20,67 @@ bl work abandon GROUP --reason "Scope is no longer appropriate"
 Tasks are actionable leaves. Groups supply shared context and may contain groups/tasks, with one contextual parent per item. Group closure requires every contained task, including nested tasks, to be closed. Only tasks can be assigned. Groups can remain open after their tasks close; closure is explicit.
 
 `work abandon ID --reason TEXT` is terminal withdrawal, not successful completion. It retains completed descendants unchanged, closes only outstanding contained tasks/groups, dismisses contained open gates, releases current assignments and records the actor and reason in history. It does not follow prerequisite or reference links. Workflow cooperates through Work's public abandonment seam, so the same command accepts a workflow run or authored visit and prevents pending publication before closing outstanding authored Work. Repeating abandonment with the original reason is idempotent and retains its original attribution; conflicting reasons fail. Abandoned work cannot reopen: create follow-on work instead. `workflow abandon` is an alias for workflow-oriented discovery.
+
+## Purposes
+
+Every new task states its intended result:
+
+| Purpose | Use it to | Its own facts |
+| --- | --- | --- |
+| `exploration` | Resolve uncertainty: debugging, spikes, prototypes, comparisons | None; put findings in notes |
+| `implementation` | Carry out a change: code, merges, releases, operations | Criteria, current delivery, acceptance |
+| `review` | Assess an implementation or exploration | Subject, verdict; put findings in notes |
+
+Purpose, delivery, verdict, acceptance, readiness and closure are separate facts, and Work never infers one from another. `close` reports the acceptance or assessment status it leaves behind. Results (notes, resources, delivery, acceptance and verdict) can be recorded after closure; scope edits need the task reopened.
+
+`update ID --purpose` corrects a purpose on open work. It keeps every criterion: an exploration or review shows them as `historicalCriteria`, and open ones must still be resolved before closure. A recorded delivery, decision or verdict must first be returned to `pending`.
+
+### Resources
+
+A resource is a named location on a task or group. Use `worktree`, `branch`, `pr`, `plan` or `document` where they fit; other and repeated names are allowed. Targets are URLs, local paths or repository-qualified branches such as `owner/repo:feature`. A resource implies neither ownership nor permission to delete what it names.
+
+```sh
+bl work resource add TASK branch owner/repo:feature
+bl work resource update TASK RESOURCE --target owner/repo:renamed
+bl work list --resource owner/repo:feature --show-resources
+```
+
+Members inherit their groups' resources. `show` and `--show-resources` list own resources first, then the nearest group's outwards, each with the `source` item that records it. `list --resource TEXT` matches inherited resources; `--search` matches only where they are recorded. These are separate from `work link`, which relates work items to each other.
+
+### Delivery, review and acceptance
+
+```sh
+bl work deliver change TASK --resource branch --base SHA --head SHA
+bl work create "Review the endpoint" --purpose review --subject TASK --dependent TASK
+bl work release TASK --assignment-id TOKEN --reason "Waiting for review"
+
+bl work show REVIEW --show-description --show-criteria      # includes the subject's facts
+bl work update REVIEW --notes "Findings"
+bl work assess REVIEW changes-needed                         # or approve, cannot-assess
+bl work close REVIEW
+
+bl work show TASK                                            # reviews lists each verdict
+bl work decide accept TASK --rationale "Findings resolved" --review REVIEW
+bl work deliver snapshot TASK --resource branch --commit LANDED_SHA
+```
+
+`deliver` records one current delivery against a resource: a `change` (base and head commits), `snapshot` (one commit), `version`, or `unversioned`, whose resource is its evidence. Recording another replaces it; there is no ledger, and a SHA does not preserve its Git objects. A resource cannot be removed while a delivery refers to it.
+
+A review reads its subject live and copies nothing. Being a subject does not affect readiness: `--dependent TASK` makes the implementation wait for the review. Never make the review wait for the implementation to close. The subject must be a local task; use a `references` link for work in another lake.
+
+This handoff is a convention, not a guard. A closed review means assessment finished, even when negative, so a ready implementation may still need rework. Read the verdicts first. On rework, record the new delivery, return acceptance to `pending` if it was decided, and reopen the review (its dependency still applies) or create another. Work does not detect that a verdict predates a delivery.
+
+### People
+
+`created` gives the creation time and creator. `participants` lists everyone recorded on the item with their roles, including assignees who have since released it. `kind: "identity"` carries the [Identity](../identity/README.md) node ID; other names stay `named`. Roles are history, not current responsibility. `--show-history` has every assignment episode.
+
+### Work from before 0.7.7
+
+The first activation adds the missing facts in place, in one transaction. It inserts only absent attributes, so existing values, revisions and update times do not change.
+
+- Old tasks have purpose `not-recorded` and keep their criteria. `work list --purpose not-recorded --state all` finds them.
+- Their creators are `not-recorded`: no earlier record names one.
+- `update ID --purpose PURPOSE` classifies one, open or closed. Its delivery, acceptance or assessment is then `not-recorded`, not `pending`.
 
 ## Gates
 
@@ -79,7 +141,7 @@ Evaluation uses durable Core wakes. Restarting a lake restores missing wakes for
 
 `node-model.ts` declares `workAttributes`, `workRelations` and stored-value schemas, available from the package's public exports. Task/group facts use native `work/*` attributes; criteria, assignments and recovery history are JSON arrays. Generic queries can select fields such as `q.attr("work/priority")`; mutations still require Work operations.
 
-`parent-of` is contextual containment; `depends-on` is readiness; `references` is a non-contextual connection. Group prerequisites do not propagate to members.
+`parent-of` is contextual containment; `depends-on` is readiness; `references` is a non-contextual connection; `work/reviews` joins a review to its subject and is written only by Work. Group prerequisites do not propagate to members.
 
 ```mermaid
 flowchart LR
@@ -87,6 +149,7 @@ flowchart LR
   ParentGroup -- "parent-of" --> TaskNode["Task"]
   TaskNode -- "depends-on" --> Prerequisite["Prerequisite task, group or gate"]
   TaskNode -- references --> Related["Related task, group or gate"]
+  ReviewNode["Review"] -- "work/reviews" --> TaskNode
 ```
 
 `link FROM TO --relation depends-on` adds a direct prerequisite task, group or gate. An open item is ready when all its direct prerequisites are closed. Containment and references do not create prerequisites; a group prerequisite does not silently become a prerequisite of its members. Closing work neither asserts success nor completes dependents. `references` retains useful non-contextual connections without adding inherited instructions.
@@ -113,15 +176,15 @@ TypeScript consumers use `workLinks(ctx, references.get(ctx)).link({ from, to, t
 
 Defaults are AFK, planned, P2. P0 is immediate attention; P1–P4 decrease in urgency. `list --view human --assignee PERSON` shows ready HITL work routed to that person; filter `--origin planned|unplanned` for planned handoffs or interruptions. `available` excludes HITL, assigned and waiting work. `assigned` and `waiting` overlap. Assignment is responsibility, not proof of execution. Human assignments never expire automatically.
 
-Criteria are optional. `criterion add TASK CONDITION` appends an immutable condition. `criterion resolve TASK CRITERION TEXT` records an assessment, including unmet or no longer required. Every added condition must be resolved before task closure; readiness is not a universal closure guard. Findings belong in notes; no global notes-presence rule applies.
+Criteria are optional and belong to implementations. `criterion add TASK CONDITION` appends an immutable condition. `criterion resolve TASK CRITERION TEXT` records an assessment, including unmet or no longer required. Every added condition must be resolved before task closure; readiness is not a universal closure guard. Findings belong in notes; no global notes-presence rule applies.
 
 `reopen ID --reason TEXT` is recovery, not new scope. It retains previous criterion resolutions and closure history. Reopen closed containing groups first. Use `criterion correct` to append a corrected assessment or `criterion reopen` to restore an open condition explicitly. Neither operation erases the original condition or prior assessments. Corrections may annotate closed work; reopening a condition requires an open task. Completed scope normally becomes new work.
 
 Claim defaults its assignee to the normalized invocation caller; explicit `--assignee` and `--by` remain independent. `release TASK --assignment-id TOKEN --reason TEXT` changes only the matching current assignment. Stale releases return `released: false`. Closure releases its assignment and preserves history. Optional [Work Agents](../work-agents/README.md) binds assignment tokens to managed agent liveness.
 
-`show` returns lifecycle, assignment and readiness with counts for note lines, criteria, ancestors and relationships. Use `--show-notes` for the exact stored text, `--show-criteria` for current assessments, and `--show-history` for assignment, criterion, closure, abandonment and recovery history. `--show-description` includes the local brief; combine it with `--show-context` to include ancestor briefs. `--show-gate-config` includes gate parameters and retry policy.
+`show` returns lifecycle, assignment, results and readiness with counts for note lines, criteria, ancestors and relationships. Use `--show-notes` for the exact stored text, `--show-criteria` for current assessments, and `--show-history` for assignment, criterion, closure, abandonment and recovery history. `--show-description` includes the local brief; combine it with `--show-context` to include ancestor briefs. `--show-gate-config` includes gate parameters and retry policy.
 
-`prerequisites`, `references` and `members.items` share `--offset` and `--limit` (20 per collection by default, maximum 100). Continue at the top-level `nextOffset` until null, even if one collection is already empty. `members.nextOffset` refers only to members. Pages are not snapshots. `list --search TEXT` searches titles, descriptions and notes. With `--view all` it includes closed work unless `--state` narrows it; queue views remain open-only. Lists omit briefs and findings.
+`prerequisites`, `references`, `resources`, `reviews`, `participants` and `members.items` share `--offset` and `--limit` (20 per collection by default, maximum 100). Continue at the top-level `nextOffset` until null, even if one collection is already empty. `members.nextOffset` refers only to members. Pages are not snapshots. `list --search TEXT` searches titles, descriptions, notes and own resources. With `--view all` it includes closed work unless `--state` narrows it; queue views remain open-only. Lists omit briefs and findings.
 
 ## Modelling work
 
@@ -129,11 +192,12 @@ Work stays small on purpose. Use the existing pieces before adding a field, type
 
 | Need | Use |
 | --- | --- |
-| Epic, feature, investigation or review types | One task model. Criteria and notes are each optional, so the same task fits a question, a spike or a delivery. |
+| Epic, spike, bug or release types | A group for shared context, or the purpose that matches the intended result with the method in its description. |
+| A specialist review | Another review of the same subject, with its focus in the description. |
 | An owner for a whole group | A coordination or synthesis task whose prerequisites are the work it joins. |
 | A blocked flag or reason | A prerequisite task with its own brief, assignee and priority, or a gate when a probe can check the condition. Several tasks can wait on one prerequisite. |
 | A person for one step | A focused HITL prerequisite assigned to that person. Keep the delivery task AFK. |
-| Approval before an action such as merge | A HITL task at that boundary. It must not stop implementation, pull-request preparation or an honest review beforehand. |
+| A person's approval before an action such as merge | A HITL task at that boundary; acceptance records the decision but blocks nothing. It must not stop implementation, pull-request preparation or an honest review beforehand. |
 | A checkpoint across groups | A task that depends on the named delivery tasks, or on explicit closure of those groups. |
 | A task that grew too large | A group with new leaf tasks. Keep the original task and resolve its criteria explicitly; they do not move onto the group. |
 | A dependency that requires success | Nothing. The dependent reads the prerequisite's notes, then continues, reopens work, creates follow-on work or stops with an explanation. |

@@ -179,7 +179,13 @@ async function directPhase(): Promise<void> {
     ) {
       assert.ok(runtime !== undefined);
       const { id } = identifier.parse(
-        await runtime.invoke("work", { command: "create", title, by: "smoke", ...fields }),
+        await runtime.invoke("work", {
+          command: "create",
+          ...(fields["kind"] === "group" ? {} : { purpose: "implementation" }),
+          title,
+          by: "smoke",
+          ...fields,
+        }),
       );
       runtime.graph.setAttributes(id, attributes);
       return id;
@@ -850,6 +856,7 @@ export default workAutoBot({ agents, work });\n`,
     const task = identifier.parse(
       await host.bl(workspace, "work", {
         command: "create",
+        purpose: "implementation",
         title: "Packed admission",
         by: "smoke",
       }),

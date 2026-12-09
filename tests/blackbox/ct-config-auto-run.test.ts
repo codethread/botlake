@@ -31,9 +31,13 @@ console.log(JSON.stringify({ type: "item.completed", item: { type: "agent_messag
     await chmod(codex, 0o755);
     await Bun.write(lakeModule, config);
     await host.botlake(["lake", "start", "--workspace", workspace]);
-    const { id } = z
-      .object({ id: z.string() })
-      .parse(await host.bl(workspace, "work", { command: "create", title: "Preset admission" }));
+    const { id } = z.object({ id: z.string() }).parse(
+      await host.bl(workspace, "work", {
+        command: "create",
+        purpose: "implementation",
+        title: "Preset admission",
+      }),
+    );
     await host.bl(workspace, "node", {
       command: "update",
       id,

@@ -78,7 +78,15 @@ try {
   await host.botlake(["lake", "start", "--workspace", workspace]);
   const cli = (args: string[], ok = true) => host.cli(["--workspace", workspace, ...args], ok);
   const create = async (title: string, flags: string[] = []) =>
-    identifier.parse(await cli(["work", "create", title, ...flags])).id;
+    identifier.parse(
+      await cli([
+        "work",
+        "create",
+        title,
+        ...(flags.includes("group") ? [] : ["--purpose", "implementation"]),
+        ...flags,
+      ]),
+    ).id;
   const failure = async (args: string[], pattern: RegExp) => {
     assert.match(String(await cli(args, false)), pattern);
   };
@@ -349,8 +357,14 @@ try {
     assert.equal(terminalGraph.code, 0);
     assert.ok(terminalGraph.output.startsWith("Prerequisites\n"));
     assert.ok(terminalGraph.output.includes("shown above"));
-    assert.match(terminalGraph.output, /\n├── Left prerequisite[^\n]*\n│     P2 · open · ready/u);
-    assert.match(terminalGraph.output, /\n└── Right prerequisite[^\n]*\n      P2 · open · ready/u);
+    assert.match(
+      terminalGraph.output,
+      /\n├── Left prerequisite[^\n]*\n│     P2 · implementation · open · ready/u,
+    );
+    assert.match(
+      terminalGraph.output,
+      /\n└── Right prerequisite[^\n]*\n      P2 · implementation · open · ready/u,
+    );
 
     const terminalDetails = await runTerminal(host, [
       "--workspace",

@@ -12,24 +12,34 @@ import {
   type Node,
   type Predicate,
 } from "@botlake/core";
+import { match } from "ts-pattern";
 import { z } from "zod";
 
 import { workAssignmentEstablished, workGateChanged } from "./events.ts";
 import { transitionGate } from "./gates.ts";
+import { migrateUntypedWork } from "./migration.ts";
 import {
-  taskDataSchema,
+  resourceSchema,
+  revisionSchema,
+  taskFields,
   text,
+  verdictSchema,
   workAttributes,
   workDataSchema,
   workNamespace,
   workRelations,
   gatePolicySchema,
   jsonObjectSchema,
+  type Acceptance,
+  type Assessment,
   type StoredCriterion,
+  type StoredDelivery,
   type TaskData,
+  type Verdict,
   type WorkData,
   type WorkLinkRelation,
 } from "./node-model.ts";
+import { participants } from "./participants.ts";
 import {
   graphInput,
   projectGraph,
@@ -39,16 +49,27 @@ import {
 } from "./topology.ts";
 import type {
   Assignment,
+  Creation,
   CreateItem,
   Criterion,
+  DecideInput,
+  DeliverInput,
+  Delivery,
   Gate,
   GateCommand,
   GatePolicy,
   JsonObject,
   GateTransition,
   Group,
+  Implementation,
   ListOptions,
   Page,
+  Resource,
+  Review,
+  ReviewSubject,
+  ReviewSummary,
+  SourcedResource,
+  Task,
   UpdateItem,
   WorkDetail,
   WorkGraphOptions,
@@ -70,28 +91,36 @@ const requiredReferenceKindsSchema = z.tuple([
   z.literal("work/group"),
   z.literal("work/gate"),
 ]);
+const resourceInput = resourceSchema.omit({ id: true }).strict();
 const createCommon = {
   title: text,
   description: z.string().default(""),
   parent: text.optional(),
+  resources: z.array(resourceInput).default([]),
   prerequisites: z.array(text).default([]),
+  dependents: z.array(text).default([]),
   by: text.optional(),
 };
-export const createInput = z.compile(
-  z.discriminatedUnion("kind", [
-    z.strictObject({
-      kind: z.literal("task"),
-      ...createCommon,
-      notes: z.string().optional(),
-      acceptanceCriteria: z.array(text).default([]),
-      assignee: text.optional(),
-      audience: taskDataSchema.shape.audience.default("AFK"),
-      origin: taskDataSchema.shape.origin.default("planned"),
-      priority: taskDataSchema.shape.priority.default("P2"),
-    }),
-    z.strictObject({ kind: z.literal("group"), ...createCommon }),
-  ]),
-);
+const createTask = {
+  kind: z.literal("task"),
+  ...createCommon,
+  notes: z.string().optional(),
+  assignee: text.optional(),
+  audience: taskFields.audience.default("AFK"),
+  origin: taskFields.origin.default("planned"),
+  priority: taskFields.priority.default("P2"),
+};
+export const createTaskInput = z.discriminatedUnion("purpose", [
+  z.strictObject({ ...createTask, purpose: z.literal("exploration") }),
+  z.strictObject({
+    ...createTask,
+    purpose: z.literal("implementation"),
+    acceptanceCriteria: z.array(text).default([]),
+  }),
+  z.strictObject({ ...createTask, purpose: z.literal("review"), subject: text }),
+]);
+export const createGroupInput = z.strictObject({ kind: z.literal("group"), ...createCommon });
+const createInput = z.compile(z.discriminatedUnion("kind", [createTaskInput, createGroupInput]));
 const gateCommandSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("attempt"),
@@ -122,9 +151,11 @@ export const updateInput = z.compile(
     title: text.optional(),
     description: z.string().optional(),
     notes: z.string().optional(),
-    audience: taskDataSchema.shape.audience.optional(),
-    origin: taskDataSchema.shape.origin.optional(),
-    priority: taskDataSchema.shape.priority.optional(),
+    purpose: z.enum(["exploration", "implementation", "review"]).optional(),
+    subject: text.optional(),
+    audience: taskFields.audience.optional(),
+    origin: taskFields.origin.optional(),
+    priority: taskFields.priority.optional(),
     expectedRevision: z.number().int().positive().optional(),
   }),
 );
@@ -137,9 +168,11 @@ export const listInput = z.compile(
     view: z.enum(["all", "ready", "available", "assigned", "waiting", "human"]).default("all"),
     state: z.enum(["open", "closed", "all"]).optional(),
     kind: z.enum(["task", "group", "gate"]).optional(),
+    purpose: z.enum(["exploration", "implementation", "review", "not-recorded"]).optional(),
+    resource: text.optional(),
     assignee: text.optional(),
-    origin: taskDataSchema.shape.origin.optional(),
-    audience: taskDataSchema.shape.audience.optional(),
+    origin: taskFields.origin.optional(),
+    audience: taskFields.audience.optional(),
     search: text.optional(),
     parent: text.optional(),
     ...pagination,
@@ -148,6 +181,13 @@ export const listInput = z.compile(
 const inspectInput = z.compile(
   z.strictObject({ history: z.boolean().default(false), ...pagination }),
 );
+
+export const deliverInput = z.strictObject({ resource: text, revision: revisionSchema });
+export const decideInput = z.strictObject({
+  decision: z.enum(["accepted", "rejected"]),
+  rationale: text,
+  reviews: z.array(text).default([]),
+});
 
 /** Work-internal synchronous revocation after commit, before queued notifications. */
 export function registerGateLifecycle(ctx: Context, changed: (id: string) => void): void {
@@ -159,6 +199,7 @@ export function workStore(ctx: Context): WorkStore {
   const cached = stores.get(ctx.graph);
   if (cached !== undefined) return cached;
   const graph = ctx.graph;
+  migrateUntypedWork(graph);
   graph.protect((changes, token) => {
     protect(graph, changes, token);
   });
@@ -166,8 +207,11 @@ export function workStore(ctx: Context): WorkStore {
   function create(raw: CreateItem): WorkItem {
     const input = createInput.parse(raw);
     return graph.atomic(() => {
+      const creation = attribution(input.by);
       const base = {
         description: input.description,
+        creator: { status: "recorded" as const, by: creation.by },
+        resources: input.resources.map((entry) => ({ id: crypto.randomUUID(), ...entry })),
         closures: [],
         reopenings: [],
         abandonments: [],
@@ -175,29 +219,38 @@ export function workStore(ctx: Context): WorkStore {
       const data: WorkData =
         input.kind === "group"
           ? { kind: "group", ...base }
-          : {
-              kind: "task",
-              ...base,
-              notes: input.notes ?? null,
-              audience: input.audience,
-              origin: input.origin,
-              priority: input.priority,
-              criteria: input.acceptanceCriteria.map((condition) => ({
-                id: crypto.randomUUID(),
-                condition,
-                ...attribution(input.by),
-                changes: [],
-              })),
-              assignments:
-                input.assignee === undefined ? [] : [newAssignment(input.assignee, input.by)],
-            };
+          : withPurpose(
+              {
+                kind: "task",
+                ...base,
+                notes: input.notes ?? null,
+                audience: input.audience,
+                origin: input.origin,
+                priority: input.priority,
+                criteria:
+                  input.purpose === "implementation"
+                    ? input.acceptanceCriteria.map((condition) => ({
+                        id: crypto.randomUUID(),
+                        condition,
+                        ...creation,
+                        changes: [],
+                      }))
+                    : [],
+                assignments:
+                  input.assignee === undefined ? [] : [newAssignment(input.assignee, input.by)],
+              },
+              input.purpose,
+              "pending",
+            );
       const node = graph.add({
         title: input.title,
         attributes: { [workAttributes.item]: true, ...attributesFor(data) },
       });
+      if (input.kind === "task" && input.purpose === "review") setSubject(node.id, input.subject);
       if (input.parent !== undefined) move(node.id, input.parent);
       for (const prerequisite of input.prerequisites)
         link(node.id, prerequisite, workRelations.dependsOn);
+      for (const dependent of input.dependents) link(dependent, node.id, workRelations.dependsOn);
       const item = get(node.id);
       if (item.kind === "task" && item.assignment !== null)
         ctx.emit(workAssignmentEstablished, { task: item.id, assignment: item.assignment });
@@ -218,7 +271,6 @@ export function workStore(ctx: Context): WorkStore {
       closedBy: closed?.by ?? null,
       closedAt: closed?.at ?? null,
     };
-    if (data.kind === "group") return { ...base, kind: "group" };
     if (data.kind === "gate")
       return {
         ...base,
@@ -228,39 +280,80 @@ export function workStore(ctx: Context): WorkStore {
         policy: data.policy,
         status: data.status,
       };
+    const created: Creation = { at: node.created_at, ...data.creator };
+    if (data.kind === "group")
+      return { ...base, kind: "group", created, resources: data.resources };
     const assignment = currentAssignment(data);
-    return {
+    const task = {
       ...base,
-      kind: "task",
+      kind: "task" as const,
+      created,
+      resources: data.resources,
       notes: data.notes,
-      acceptanceCriteria: data.criteria.map(criterionView),
       assignee: assignment?.assignee ?? null,
       assignment,
       audience: data.audience,
       origin: data.origin,
       priority: data.priority,
     };
+    const criteria = data.criteria.map(criterionView);
+    return match(data)
+      .returnType<Task>()
+      .with({ purpose: "exploration" }, ({ purpose }) => ({
+        ...task,
+        purpose,
+        historicalCriteria: criteria,
+      }))
+      .with({ purpose: "implementation" }, ({ purpose, delivery, acceptance }) => ({
+        ...task,
+        purpose,
+        acceptanceCriteria: criteria,
+        delivery: deliveryView(delivery),
+        acceptance,
+      }))
+      .with({ purpose: "review" }, ({ purpose, assessment }) => ({
+        ...task,
+        purpose,
+        subject: requireValue(
+          outgoing(id, workRelations.reviews)[0],
+          `Review has no subject: ${id}`,
+        ),
+        assessment,
+        historicalCriteria: criteria,
+      }))
+      .with({ purpose: "not-recorded" }, ({ purpose }) => ({
+        ...task,
+        purpose,
+        acceptanceCriteria: criteria,
+      }))
+      .exhaustive();
   }
 
   function update(id: string, raw: UpdateItem): WorkItem {
     const input = updateInput.parse(raw);
     return graph.atomic(() => {
       const item = get(id);
-      const data = read(graph.show(id));
+      let data = read(graph.show(id));
       if (item.kind === "gate")
         throw new Fault("work-gate", "Gates are changed only through the gate API");
       if (Object.keys(input).every((key) => key === "expectedRevision"))
         throw new Fault("work", "Supply a field to update");
-      if (
-        item.state === "closed" &&
-        Object.keys(input).some((key) => key !== "notes" && key !== "expectedRevision")
-      )
+      // Classifying an older record adds a missing fact; every other scope edit needs it open.
+      const recordable = new Set(["notes", "expectedRevision"]);
+      if (data.kind === "task" && data.purpose === "not-recorded")
+        for (const key of ["purpose", "subject"]) recordable.add(key);
+      if (item.state === "closed" && Object.keys(input).some((key) => !recordable.has(key)))
         throw new Fault("work", "Preserve completed scope; reopen for recovery or create new work");
       if (
         data.kind !== "task" &&
-        [input.notes, input.audience, input.origin, input.priority].some(
-          (value) => value !== undefined,
-        )
+        [
+          input.notes,
+          input.purpose,
+          input.subject,
+          input.audience,
+          input.origin,
+          input.priority,
+        ].some((value) => value !== undefined)
       )
         throw new Fault("work", "Only tasks have task fields");
       if (input.description !== undefined) data.description = input.description;
@@ -269,16 +362,69 @@ export function workStore(ctx: Context): WorkStore {
         if (input.audience !== undefined) data.audience = input.audience;
         if (input.origin !== undefined) data.origin = input.origin;
         if (input.priority !== undefined) data.priority = input.priority;
+        if (input.purpose !== undefined && input.purpose !== data.purpose)
+          data = reclassify(id, data, input.purpose, input.subject);
+        else if (input.subject !== undefined) {
+          if (data.purpose !== "review")
+            throw new Fault("work-purpose", "Only a review has a subject; combine with --purpose");
+          if (data.assessment.status === "recorded")
+            throw new Fault(
+              "work-purpose",
+              "Return the verdict to pending before changing what it assesses",
+            );
+          setSubject(id, input.subject);
+        }
       }
       graph.update(id, {
         ...(input.title === undefined ? {} : { title: input.title }),
         ...(input.expectedRevision === undefined
           ? {}
           : { expectedRevision: input.expectedRevision }),
-        attributes: attributesFor(data),
+        attributes: { ...inapplicableAttributes(data), ...attributesFor(data) },
       });
       return get(id);
     }, authority);
+  }
+
+  function reclassify(
+    id: string,
+    data: TaskData,
+    purpose: NonNullable<UpdateItem["purpose"]>,
+    subject: string | undefined,
+  ): TaskData {
+    if (
+      (data.purpose === "implementation" &&
+        (data.delivery.status === "recorded" || "by" in data.acceptance)) ||
+      (data.purpose === "review" && data.assessment.status === "recorded")
+    )
+      throw new Fault(
+        "work-purpose",
+        "Return this task's recorded delivery, acceptance or assessment to pending before changing its purpose",
+      );
+    if (purpose === "review") {
+      if (reviewsOf(id).length > 0)
+        throw new Fault("work-purpose", "A task with its own reviews cannot become a review");
+      setSubject(id, requireValue(subject, "Supply --subject TASK when a task becomes a review"));
+    } else {
+      if (subject !== undefined) throw new Fault("work-purpose", "Only a review has a subject");
+      if (data.purpose === "review") clearSubject(id);
+    }
+    return withPurpose(data, purpose, data.purpose === "not-recorded" ? "not-recorded" : "pending");
+  }
+
+  function setSubject(id: string, subject: string): void {
+    const target = get(subject);
+    if (target.kind !== "task" || target.purpose === "review" || subject === id)
+      throw new Fault("work-purpose", "A review's subject is an implementation or exploration", {
+        subject,
+      });
+    clearSubject(id);
+    graph.connect(id, subject, workRelations.reviews);
+  }
+
+  function clearSubject(id: string): void {
+    for (const previous of outgoing(id, workRelations.reviews))
+      graph.disconnect(id, previous, workRelations.reviews);
   }
 
   function inspect(
@@ -300,6 +446,10 @@ export function workStore(ctx: Context): WorkStore {
     return {
       item,
       context,
+      resources: resources(id),
+      subject: item.kind === "task" && item.purpose === "review" ? subjectView(item.subject) : null,
+      reviews: reviewsOf(id),
+      participants: participants(graph, data),
       ready: ready(id),
       prerequisites: outgoing(id, workRelations.dependsOn).map((target) => summary(target)),
       references: outgoing(id, workRelations.references).map((target) => summary(target)),
@@ -324,6 +474,37 @@ export function workStore(ctx: Context): WorkStore {
     };
   }
 
+  function subjectView(id: string): ReviewSubject {
+    const item = get(id);
+    if (item.kind !== "task" || item.purpose === "review")
+      throw new Fault("work-purpose", `Invalid review subject: ${id}`);
+    return { item, resources: resources(id) };
+  }
+
+  function reviewsOf(id: string): ReviewSummary[] {
+    return graph
+      .edges(id, workRelations.reviews)
+      .filter((edge) => edge.to_id === id)
+      .flatMap((edge) => {
+        const review = get(edge.from_id);
+        if (review.kind !== "task" || review.purpose !== "review") return [];
+        const { title, state, assignee, assessment } = review;
+        return [{ id: review.id, title, state, assignee, assessment }];
+      });
+  }
+
+  function resources(id: string): SourcedResource[] {
+    const found: SourcedResource[] = [];
+    let source: string | null = id;
+    while (source !== null) {
+      const data = read(graph.show(source));
+      if (data.kind !== "gate")
+        for (const entry of data.resources) found.push({ ...entry, source });
+      source = parentOf(source);
+    }
+    return found;
+  }
+
   function summary(id: string): WorkSummary {
     const node = graph.show(id);
     if (node.reference !== null)
@@ -331,6 +512,7 @@ export function workStore(ctx: Context): WorkStore {
         id: node.id,
         kind: "reference",
         title: node.title,
+        purpose: null,
         state: node.state === "closed" ? "closed" : "open",
         ready: false,
         assignee: null,
@@ -345,6 +527,7 @@ export function workStore(ctx: Context): WorkStore {
       id: item.id,
       kind: item.kind,
       title: item.title,
+      purpose: item.kind === "task" ? item.purpose : null,
       state: item.state,
       ready: ready(id),
       assignee: item.kind === "task" ? item.assignee : null,
@@ -364,9 +547,12 @@ export function workStore(ctx: Context): WorkStore {
         ? requireValue(input.assignee, "Supply --assignee or caller identity for the human queue")
         : undefined;
     const needle = input.search?.toLowerCase();
+    const resource = input.resource?.toLowerCase();
     const where: [Predicate, ...Predicate[]] = [q.eq(q.attr(workAttributes.item), true)];
     if (state !== "all") where.push(q.eq("state", state === "open" ? "active" : "closed"));
     if (input.kind !== undefined) where.push(q.eq(q.attr(workAttributes.kind), input.kind));
+    if (input.purpose !== undefined)
+      where.push(q.eq(q.attr(workAttributes.purpose), input.purpose));
     if (input.origin !== undefined) where.push(q.eq(q.attr(workAttributes.origin), input.origin));
     if (input.audience !== undefined)
       where.push(q.eq(q.attr(workAttributes.audience), input.audience));
@@ -377,9 +563,19 @@ export function workStore(ctx: Context): WorkStore {
         if (input.parent !== undefined && parentOf(node.id) !== input.parent) return false;
         if (
           needle !== undefined &&
-          ![item.title, item.description, item.kind === "task" ? (item.notes ?? "") : ""].some(
-            (value) => value.toLowerCase().includes(needle),
-          )
+          ![
+            item.title,
+            item.description,
+            item.kind === "task" ? (item.notes ?? "") : "",
+            ...(item.kind === "gate" ? [] : item.resources.flatMap((entry) => resourceText(entry))),
+          ].some((value) => value.toLowerCase().includes(needle))
+        )
+          return false;
+        if (
+          resource !== undefined &&
+          !resources(node.id)
+            .flatMap((entry) => resourceText(entry))
+            .some((value) => value.toLowerCase().includes(resource))
         )
           return false;
         if (
@@ -401,6 +597,8 @@ export function workStore(ctx: Context): WorkStore {
       .map((node) => summary(node.id));
     if (
       input.view === "all" &&
+      input.purpose === undefined &&
+      input.resource === undefined &&
       input.assignee === undefined &&
       input.audience === undefined &&
       input.origin === undefined &&
@@ -483,6 +681,7 @@ export function workStore(ctx: Context): WorkStore {
         id: node.id,
         title: node.title,
         kind: data.kind,
+        purpose: data.kind === "task" ? data.purpose : null,
         state: node.state === "closed" ? "closed" : "open",
         ready: node.state === "active" && !waiting.has(node.id),
         assignee: data.kind === "task" ? (currentAssignment(data)?.assignee ?? null) : null,
@@ -510,9 +709,7 @@ export function workStore(ctx: Context): WorkStore {
         return {
           ...node,
           ...(options.showDescription === true ? { description: detail.description } : {}),
-          ...(options.showCriteria === true && detail.kind === "task"
-            ? { acceptanceCriteria: detail.acceptanceCriteria }
-            : {}),
+          ...(options.showCriteria === true && detail.kind === "task" ? taskCriteria(detail) : {}),
         };
       }),
     };
@@ -717,9 +914,159 @@ export function workStore(ctx: Context): WorkStore {
     }, authority);
   }
 
+  function addResource(id: string, input: Omit<Resource, "id">): Resource {
+    return graph.atomic(() => {
+      const data = resourceOwner(id);
+      const entry = { id: crypto.randomUUID(), ...resourceInput.parse(input) };
+      data.resources.push(entry);
+      save(id, data);
+      return entry;
+    }, authority);
+  }
+
+  function updateResource(
+    id: string,
+    resourceId: string,
+    change: { name?: string | undefined; target?: string | undefined },
+  ): Resource {
+    if (change.name === undefined && change.target === undefined)
+      throw new Fault("work-resource", "Supply a name or target to update");
+    return graph.atomic(() => {
+      const data = resourceOwner(id);
+      const entry = ownResource(data, resourceId);
+      if (change.name !== undefined) entry.name = text.parse(change.name);
+      if (change.target !== undefined) entry.target = text.parse(change.target);
+      save(id, data);
+      return entry;
+    }, authority);
+  }
+
+  function removeResource(id: string, resourceId: string): void {
+    graph.atomic(() => {
+      const data = resourceOwner(id);
+      const entry = ownResource(data, resourceId);
+      const deliveries = graph
+        .all({
+          where: q.eq(q.attr(workAttributes.purpose), "implementation"),
+          includeArchived: true,
+        })
+        .filter((node) => {
+          const task = read(node);
+          return (
+            task.kind === "task" &&
+            task.purpose === "implementation" &&
+            task.delivery.status === "recorded" &&
+            task.delivery.resource.id === entry.id
+          );
+        });
+      if (deliveries.length > 0)
+        throw new Fault("work-resource", "A recorded delivery refers to this resource", {
+          tasks: deliveries.map((node) => node.id),
+        });
+      data.resources = data.resources.filter((candidate) => candidate !== entry);
+      save(id, data);
+    }, authority);
+  }
+
+  function resourceOwner(id: string): Exclude<WorkData, { kind: "gate" }> {
+    const data = read(graph.show(id));
+    if (data.kind === "gate")
+      throw new Fault("work-resource", "Resources belong to tasks and groups");
+    return data;
+  }
+
+  function deliver(id: string, raw: DeliverInput | null, by?: string): Delivery {
+    const input = raw === null ? null : deliverInput.parse(raw);
+    return graph.atomic(() => {
+      const data = implementationData(id);
+      data.delivery =
+        input === null
+          ? { status: "pending" }
+          : {
+              status: "recorded",
+              ...attribution(by),
+              resource: deliveredResource(id, input.resource),
+              revision: input.revision,
+            };
+      save(id, data);
+      return deliveryView(data.delivery);
+    }, authority);
+  }
+
+  function deliveredResource(id: string, selector: string): { item: string; id: string } {
+    const available = resources(id);
+    const exact = available.filter((entry) => entry.id === selector);
+    const matches = exact.length > 0 ? exact : available.filter((entry) => entry.name === selector);
+    const [found] = matches;
+    if (found === undefined || matches.length > 1)
+      throw new Fault(
+        "work-resource",
+        found === undefined
+          ? `No resource ${selector} on this task or its groups; record it with work resource add`
+          : `Several resources are named ${selector}; supply a resource ID`,
+        { resources: (found === undefined ? available : matches).map((entry) => ({ ...entry })) },
+      );
+    return { item: found.source, id: found.id };
+  }
+
+  function deliveryView(delivery: StoredDelivery): Delivery {
+    if (delivery.status !== "recorded") return delivery;
+    const { item, id } = delivery.resource;
+    return { ...delivery, resource: { ...ownResource(resourceOwner(item), id), source: item } };
+  }
+
+  function decide(id: string, raw: DecideInput | null, by?: string): Acceptance {
+    const input = raw === null ? null : decideInput.parse(raw);
+    return graph.atomic(() => {
+      const data = implementationData(id);
+      if (input === null) data.acceptance = { status: "pending" };
+      else {
+        const known = new Set(reviewsOf(id).map((review) => review.id));
+        const unrelated = input.reviews.filter((review) => !known.has(review));
+        if (unrelated.length > 0)
+          throw new Fault("work-acceptance", "Cited reviews must have this task as their subject", {
+            reviews: unrelated,
+          });
+        const { decision, rationale, reviews } = input;
+        data.acceptance = { status: decision, ...attribution(by), rationale, reviews };
+      }
+      save(id, data);
+      return data.acceptance;
+    }, authority);
+  }
+
+  function assess(id: string, raw: Verdict | null, by?: string): Assessment {
+    const verdict = raw === null ? null : verdictSchema.parse(raw);
+    return graph.atomic(() => {
+      const data = taskData(id);
+      if (data.purpose !== "review")
+        throw new Fault("work-purpose", "Only a review records a verdict", {
+          purpose: data.purpose,
+        });
+      data.assessment =
+        verdict === null
+          ? { status: "pending" }
+          : { status: "recorded", ...attribution(by), verdict };
+      save(id, data);
+      return data.assessment;
+    }, authority);
+  }
+
+  function implementationData(id: string) {
+    const data = taskData(id);
+    if (data.purpose !== "implementation")
+      throw new Fault(
+        "work-purpose",
+        "Only an implementation has criteria, delivery and acceptance",
+        { purpose: data.purpose },
+      );
+    return data;
+  }
+
   function addCriterion(id: string, condition: string, by?: string): Criterion {
     return graph.atomic(() => {
-      const data = openTask(id);
+      openTask(id);
+      const data = implementationData(id);
       const criterion: StoredCriterion = {
         id: crypto.randomUUID(),
         condition: text.parse(condition),
@@ -929,6 +1276,13 @@ export function workStore(ctx: Context): WorkStore {
   }
 
   const store: WorkStore = {
+    resources,
+    addResource,
+    updateResource,
+    removeResource,
+    deliver,
+    decide,
+    assess,
     create,
     get,
     update,
@@ -954,6 +1308,19 @@ export function workStore(ctx: Context): WorkStore {
   return store;
 }
 
+export type CriteriaHolder =
+  | Pick<Implementation, "acceptanceCriteria">
+  | Pick<Review, "historicalCriteria">;
+
+/** A task's criteria under the field its purpose exposes; absent when only history could hold any. */
+export function taskCriteria(task: CriteriaHolder): {
+  acceptanceCriteria?: Criterion[];
+  historicalCriteria?: Criterion[];
+} {
+  if ("acceptanceCriteria" in task) return { acceptanceCriteria: task.acceptanceCriteria };
+  return task.historicalCriteria.length > 0 ? { historicalCriteria: task.historicalCriteria } : {};
+}
+
 // -- Storage and invariant enforcement --
 
 function read(node: Node): WorkData {
@@ -968,6 +1335,12 @@ function read(node: Node): WorkData {
   const attributes = node.attributes;
   return workDataSchema.parse({
     kind: attributes[workAttributes.kind],
+    purpose: attributes[workAttributes.purpose],
+    creator: attributes[workAttributes.creator],
+    resources: attributes[workAttributes.resources],
+    delivery: attributes[workAttributes.delivery],
+    acceptance: attributes[workAttributes.acceptance],
+    assessment: attributes[workAttributes.assessment],
     description: attributes[workAttributes.description],
     closures: attributes[workAttributes.closures],
     reopenings: attributes[workAttributes.reopenings],
@@ -998,7 +1371,6 @@ function attributesFor(data: WorkData): Attributes {
     [workAttributes.reopenings]: data.reopenings,
     [workAttributes.abandonments]: data.abandonments,
   };
-  if (data.kind === "group") return common;
   if (data.kind === "gate")
     return {
       ...common,
@@ -1007,8 +1379,19 @@ function attributesFor(data: WorkData): Attributes {
       [workAttributes.policy]: data.policy,
       [workAttributes.status]: jsonSchema.parse(data.status),
     };
-  return {
+  const context = {
     ...common,
+    [workAttributes.creator]: data.creator,
+    [workAttributes.resources]: data.resources,
+  };
+  if (data.kind === "group") return context;
+  return {
+    ...context,
+    [workAttributes.purpose]: data.purpose,
+    ...(data.purpose === "implementation"
+      ? { [workAttributes.delivery]: data.delivery, [workAttributes.acceptance]: data.acceptance }
+      : {}),
+    ...(data.purpose === "review" ? { [workAttributes.assessment]: data.assessment } : {}),
     ...(data.notes === null ? {} : { [workAttributes.notes]: data.notes }),
     [workAttributes.audience]: data.audience,
     [workAttributes.origin]: data.origin,
@@ -1016,6 +1399,49 @@ function attributesFor(data: WorkData): Attributes {
     [workAttributes.criteria]: data.criteria,
     [workAttributes.assignments]: data.assignments,
   };
+}
+
+/** Merge-patch deletions for facts that a task's purpose does not have. */
+function inapplicableAttributes(data: WorkData): Attributes {
+  if (data.kind !== "task") return {};
+  return {
+    ...(data.purpose === "implementation"
+      ? {}
+      : { [workAttributes.delivery]: null, [workAttributes.acceptance]: null }),
+    ...(data.purpose === "review" ? {} : { [workAttributes.assessment]: null }),
+  };
+}
+
+type PurposelessTask = Omit<TaskData, "purpose">;
+
+/** New work starts pending; classifying an older record cannot claim its results are awaited. */
+function withPurpose(
+  task: PurposelessTask,
+  purpose: NonNullable<UpdateItem["purpose"]>,
+  status: "pending" | "not-recorded",
+): TaskData {
+  return match(purpose)
+    .returnType<TaskData>()
+    .with("exploration", (value) => ({ ...task, purpose: value }))
+    .with("implementation", (value) => ({
+      ...task,
+      purpose: value,
+      delivery: { status },
+      acceptance: { status },
+    }))
+    .with("review", (value) => ({ ...task, purpose: value, assessment: { status } }))
+    .exhaustive();
+}
+
+function ownResource(data: { resources: Resource[] }, id: string): Resource {
+  return requireValue(
+    data.resources.find((entry) => entry.id === id),
+    `Unknown resource: ${id}`,
+  );
+}
+
+function resourceText(entry: Resource): string[] {
+  return [entry.name, entry.target];
 }
 
 function criterionView(criterion: StoredCriterion): Criterion {
@@ -1099,6 +1525,11 @@ function protect(graph: Graph, changes: readonly Mutation[], token: symbol | und
     }
     const edge = change.after ?? change.before;
     if (edge === null || !workRelationLabels.includes(edge.relation)) continue;
+    if (edge.relation === workRelations.reviews) {
+      if (token !== authority)
+        throw new Fault("work-guard", "Review subjects require the Work API");
+      continue;
+    }
     const from = graph.all({ where: q.eq("id", edge.from_id), includeArchived: true })[0];
     const to = graph.all({ where: q.eq("id", edge.to_id), includeArchived: true })[0];
     if (

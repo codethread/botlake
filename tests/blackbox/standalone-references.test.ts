@@ -61,7 +61,11 @@ test("standalone lakes keep reference ownership and refresh across planned sourc
     expect(sourceProcess.pid).not.toBe(consumerProcess.pid);
 
     const task = identifier.parse(
-      await host.bl(source, "work", { command: "create", title: "Publish process contract" }),
+      await host.bl(source, "work", {
+        command: "create",
+        purpose: "implementation",
+        title: "Publish process contract",
+      }),
     );
     const imported = importedReference.parse(
       await host.bl(consumer, "reference-fixture", {
@@ -169,7 +173,11 @@ test("a replacement database at the same route cannot retarget a retained refere
     for (const workspace of [source, consumer])
       await host.botlake(["lake", "start", "--workspace", workspace]);
     const task = identifier.parse(
-      await host.bl(source, "work", { command: "create", title: "Original owner" }),
+      await host.bl(source, "work", {
+        command: "create",
+        purpose: "implementation",
+        title: "Original owner",
+      }),
     );
     const imported = importedReference.parse(
       await host.bl(consumer, "reference-fixture", {

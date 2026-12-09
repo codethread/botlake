@@ -10,6 +10,7 @@ import {
   type Node,
 } from "@botlake/core";
 import {
+  createTaskInput,
   workStore,
   workNamespace,
   workRelations,
@@ -492,6 +493,8 @@ export function workflowService(ctx: Context, catalogue: Catalogue) {
           task.data.commands === undefined &&
           [
             task.data.acceptanceCriteria,
+            task.data.purpose,
+            task.data.subject,
             task.data.assignee,
             task.data.audience,
             task.data.origin,
@@ -501,6 +504,17 @@ export function workflowService(ctx: Context, catalogue: Catalogue) {
           ].some((value) => value !== undefined)
         )
           throw new Fault("workflow", "Commandless context groups cannot declare task fields");
+        // Reject an unpublishable task before its checkpoint is saved.
+        if (task.data.commands !== undefined && retained === undefined) {
+          const draft = workerTask(task.data);
+          if (draft.purpose === "review") {
+            const subject = work.get(draft.subject);
+            if (subject.kind !== "task" || subject.purpose === "review")
+              throw new Fault("workflow", "A review task's subject must be another kind of task", {
+                subject: subject.id,
+              });
+          }
+        }
       }
       return {
         ...entry,
@@ -699,11 +713,8 @@ export function workflowService(ctx: Context, catalogue: Catalogue) {
       ? requireValue(gates[0], "Missing prepared gate")({ parent })
       : worker
         ? work.create({
-            kind: "task",
-            title: requireValue(taskMeta, "Missing task metadata").title,
-            description: requireValue(taskMeta, "Missing task metadata").instructions,
+            ...workerTask(requireValue(taskMeta, "Missing task metadata")),
             parent,
-            ...taskAuthorship(requireValue(taskMeta, "Missing task metadata")),
             by,
           })
         : work.create({
@@ -932,15 +943,26 @@ function resolveGateProbe(run: Node, probes: ProbeDefinition[], key: string): st
   return key;
 }
 
-function taskAuthorship(meta: z.infer<typeof resolvedTaskSchema>) {
-  return {
-    acceptanceCriteria: meta.acceptanceCriteria,
-    notes: meta.notes,
-    assignee: meta.assignee,
-    audience: meta.audience,
-    origin: meta.origin,
-    priority: meta.priority,
-  };
+function workerTask(meta: z.infer<typeof resolvedTaskSchema>): z.output<typeof createTaskInput> {
+  const { title, instructions, notes, assignee, audience, origin, priority } = meta;
+  const { purpose, subject, acceptanceCriteria } = meta;
+  return parseInput(
+    createTaskInput,
+    {
+      kind: "task",
+      title,
+      description: instructions,
+      notes,
+      assignee,
+      audience,
+      origin,
+      priority,
+      purpose,
+      ...(subject === undefined ? {} : { subject }),
+      ...(acceptanceCriteria === undefined ? {} : { acceptanceCriteria }),
+    },
+    `Task "${title}" needs the fields of its Work purpose; see bl help work create`,
+  );
 }
 
 function hasOpenDescendantTask(work: WorkStore, root: string): boolean {
@@ -1063,7 +1085,7 @@ function validateResult(
 
 function advance(root: WorkflowActor, submission: Submission): void {
   const { actor, type } = submissionTarget(root, submission);
-  actor.send({ type, data: submission.data });
+  actor.send({ type, data: submission.data, task: submission.visit.node.id });
   if (root.getSnapshot().status === "error")
     throw new Fault("workflow", `XState transition failed: ${String(root.getSnapshot().error)}`);
 }
@@ -1076,7 +1098,7 @@ function submissionTarget(root: WorkflowActor, submission: Submission) {
     meta.commands?.[choice],
     `Choice ${choice} is unavailable for ${visit.node.id}`,
   );
-  if (!actor.getSnapshot().can({ type, data }))
+  if (!actor.getSnapshot().can({ type, data, task: visit.node.id }))
     throw new Fault("workflow", `Choice ${choice} is unavailable for ${visit.node.id}`, {
       choices: Object.keys(meta.commands ?? {}),
     });

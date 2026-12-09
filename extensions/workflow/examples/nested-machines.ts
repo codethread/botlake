@@ -1,5 +1,5 @@
 import { defineWorkflow } from "@botlake/extension-workflow";
-import { setup } from "xstate";
+import { assign, setup } from "xstate";
 import { z } from "zod";
 
 const inputSchema = z.object({});
@@ -12,18 +12,28 @@ interface WorkerInput {
   branch: string;
 }
 
+interface WorkerContext extends WorkerInput {
+  /** Completed implementation task, which the verification visit reviews. */
+  implementation: string | null;
+}
+
 const worker = setup({
   // XState's setup interface uses this empty-object type witness.
   // oxlint-disable-next-line typescript/no-unnecessary-type-assertion, typescript/no-unsafe-type-assertion
-  types: {} as { context: WorkerInput; input: WorkerInput },
+  types: {} as {
+    context: WorkerContext;
+    input: WorkerInput;
+    events: { type: "IMPLEMENTED" | "VERIFIED"; task: string };
+  },
 }).createMachine({
   id: "nested-worker",
-  context: ({ input }) => input,
+  context: ({ input }) => ({ ...input, implementation: null }),
   initial: "implement",
   states: {
     implement: {
       meta: {
         title: "Implement branch",
+        purpose: "implementation",
         commands: { next: "IMPLEMENTED" },
         task: ({ context }: { context: WorkerInput }) => ({
           title: `Implement ${context.branch}`,
@@ -31,14 +41,21 @@ const worker = setup({
           instructions: `Implement the ${context.branch} change and record focused verification.`,
         }),
       },
-      on: { IMPLEMENTED: "verify" },
+      on: {
+        IMPLEMENTED: {
+          target: "verify",
+          actions: assign({ implementation: ({ event }) => event.task }),
+        },
+      },
     },
     verify: {
       meta: {
         title: "Verify branch",
+        purpose: "review",
         commands: { next: "VERIFIED" },
-        task: ({ context }: { context: WorkerInput }) => ({
+        task: ({ context }: { context: WorkerContext }) => ({
           title: `Verify ${context.branch}`,
+          subject: context.implementation,
           bee: { kind: "reviewer" },
           instructions: `Inspect the ${context.branch} result and its verification evidence.`,
         }),
@@ -108,6 +125,7 @@ const machine = setup({ actors: { worker } }).createMachine({
     handoff: {
       meta: {
         title: "Summarize both branches",
+        purpose: "implementation",
         commands: { next: "REPORTED" },
         task: () => ({ instructions: "Synthesize the four completed Bee-dispatched visits." }),
       },

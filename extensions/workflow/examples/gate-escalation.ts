@@ -75,6 +75,7 @@ const machine = setup({ types }).createMachine({
     investigate: {
       meta: {
         title: "Investigate exhausted gate",
+        purpose: "exploration",
         commands: { retry: "RETRY", waive: "WAIVE" },
         task: ({ context }: { context: { gate: string | null; status: GateStatus | null } }) => ({
           evidence: context.status,
@@ -86,6 +87,7 @@ const machine = setup({ types }).createMachine({
     finish: {
       meta: {
         title: "Record outcome",
+        purpose: "implementation",
         commands: { done: "DONE" },
         task: () => ({ instructions: "Record the gate outcome." }),
       },

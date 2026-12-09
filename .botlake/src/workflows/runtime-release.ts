@@ -169,6 +169,7 @@ const machine = setup({
     fixAccess: {
       meta: {
         title: "Fix npm publish access",
+        purpose: "implementation",
         commands: { retry: "RETRY" },
         task: ({ context }: { context: Context }) => ({
           instructions: `The release cannot start: ${context.failure ?? "npm access failed"}.
@@ -189,6 +190,7 @@ Export it as NPM_TOKEN where the lake starts, restart that lake, confirm \`bun s
     versionTaken: {
       meta: {
         title: "Resolve an unavailable version",
+        purpose: "implementation",
         commands: { retry: "RETRY" },
         task: ({ context }: { context: Context }) => ({
           instructions: `The unpublished check for ${context.version} failed: ${context.failure ?? "unknown"}.
@@ -201,6 +203,7 @@ If npm has the version, abandon this run with \`bl work abandon\` on this task a
     prepare: {
       meta: {
         title: "Prepare the release candidate",
+        purpose: "implementation",
         commands: { prepared: "PREPARED" },
         task: ({ context }: { context: Context }) => ({
           instructions: `Prepare runtime ${context.version} in a release/runtime-${context.version} worktree from origin/main.
@@ -260,6 +263,7 @@ Submit prepared with the packed commit.${failureNote(context.failure)}`,
     approve: {
       meta: {
         title: "Approve publishing the candidate",
+        purpose: "implementation",
         commands: { approved: "APPROVED", "not-approved": "NOT_APPROVED" },
         task: ({ context }: { context: Context }) => ({
           instructions: `Approve publishing runtime ${context.version} from commit ${context.commit ?? "?"} (evidence digest ${context.digest ?? "?"}).
@@ -280,6 +284,7 @@ Publishing to npm is irreversible. Submit approved, or not-approved with the rea
     publish: {
       meta: {
         title: "Publish the gated archives",
+        purpose: "implementation",
         commands: { published: "PUBLISHED", regate: "REGATE", access: "ACCESS" },
         task: ({ context }: { context: Context }) => ({
           instructions: `Publish runtime ${context.version}, ${context.approval === "granted" ? "pre-approved by the run input" : "approved by the user"}.
@@ -311,6 +316,7 @@ Submit published when it reports ok. Otherwise act on its evidence.failure:
     distribution: {
       meta: {
         title: "Investigate published verification",
+        purpose: "exploration",
         commands: { retry: "RETRY" },
         task: ({ context }: { context: Context }) => ({
           instructions: `Published verification for ${context.version} is not passing: ${context.failure ?? "unknown"}.
@@ -325,6 +331,7 @@ An integrity mismatch cannot be fixed by this run; raise a HITL task for the use
     land: {
       meta: {
         title: "Land the release and tag it",
+        purpose: "implementation",
         commands: { landed: "LANDED" },
         task: ({ context }: { context: Context }) => ({
           instructions: `From the release/runtime-${context.version} worktree, land it on main with \`wktree finish --title "chore(release): release runtime ${context.version}"\`.
@@ -339,6 +346,7 @@ Create no GitHub release. Submit landed once it reports ok.`,
     openNext: {
       meta: {
         title: "Open the next version on main",
+        purpose: "implementation",
         commands: { opened: "OPENED" },
         task: ({ context }: { context: Context }) => ({
           instructions: `Main now carries published ${context.version}; open ${context.next} straight away. The final gate requires exactly ${context.next}.
@@ -362,6 +370,7 @@ Land it with \`wktree finish --title "chore(release): open runtime ${context.nex
     fixMain: {
       meta: {
         title: "Fix main after the release",
+        purpose: "implementation",
         commands: { retry: "RETRY" },
         task: ({ context }: { context: Context }) => ({
           instructions: `origin/main does not yet close release ${context.version}: ${context.failure ?? "unknown"}.

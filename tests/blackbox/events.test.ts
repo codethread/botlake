@@ -67,7 +67,13 @@ test("assignment hooks share rollback while committed notifications remain lake-
     ]);
     const store = workStore(runtime.context);
     expect(() =>
-      store.create({ kind: "task", title: "Rolled back", assignee: "owner", by: "author" }),
+      store.create({
+        kind: "task",
+        purpose: "implementation",
+        title: "Rolled back",
+        assignee: "owner",
+        by: "author",
+      }),
     ).toThrow("Binding persistence failed");
     await runtime.drain();
     expect(runtime.graph.all()).toEqual([]);
@@ -76,6 +82,7 @@ test("assignment hooks share rollback while committed notifications remain lake-
     rejectBinding = false;
     const created = store.create({
       kind: "task",
+      purpose: "implementation",
       title: "Assigned",
       assignee: "owner",
       by: "author",
@@ -222,6 +229,7 @@ test("public CLI streams filtered committed changes after a quiet ready handshak
     const created = item.parse(
       await host.bl(workspace, "work", {
         command: "create",
+        purpose: "implementation",
         title: "Streamed task",
         by: "fixture",
       }),

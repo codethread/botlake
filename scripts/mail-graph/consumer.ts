@@ -38,6 +38,7 @@ try {
   );
   const task = await call(fixture, workspace, "seed", "work", {
     command: "create",
+    purpose: "implementation",
     title: "Inspect mail consumer",
     description: "Disposable UI consumer test",
     assignee: bob.identity,

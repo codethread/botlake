@@ -68,7 +68,11 @@ export default workflows({ definitions: [review] });
 
 Select `./.botlake/workflow.ts` and its Identity/Work prerequisites in `.botlake/package.json`. Importing a definition does not register it; `workflows()` registers an empty catalogue. Definition names must be unique lowercase kebab-case identifiers; versions must be full semantic versions.
 
-Each definition requires `name`, `version`, `description`, `machine`, `inputSchema`, `commandSchemas` and `runBrief`; optionally `probes`, `describe`, `validateCommand` and `inputConstraints`. `runBrief` receives parsed input and returns a title and description for the run's context group. A titled XState state publishes Work: `meta.task` renders its instructions and optional task fields; `meta.commands` maps explicit choices to events. Commandless titled states publish groups. Task fields include `acceptanceCriteria: string[]`, notes, assignee, audience, origin and priority; Work applies its normal defaults.
+Each definition requires `name`, `version`, `description`, `machine`, `inputSchema`, `commandSchemas` and `runBrief`; optionally `probes`, `describe`, `validateCommand` and `inputConstraints`. `runBrief` receives parsed input and returns a title and description for the run's context group. A titled XState state publishes Work: `meta.task` renders its instructions and optional task fields; `meta.commands` maps explicit choices to events. Commandless titled states publish groups.
+
+Every state with commands publishes a task, so it must supply a Work `purpose` in `meta` or from `task`: `exploration`, `implementation` (which can add `acceptanceCriteria: string[]`) or `review` (which needs a `subject` task ID). Notes, assignee, audience, origin and priority are optional and take Work's defaults. A task that lacks its purpose's fields is refused before the run is checkpointed.
+
+Command events are `{ type, data, task }`, where `task` is the completed visit's task ID. Assign it to context to make that visit the subject of a later review, as [nested-machines](examples/nested-machines.ts) does.
 
 `task.attributes` is an explicit JSON map copied verbatim onto the worker task node, after its prerequisite gates are attached, in the same publication transaction. Nested objects, arrays and nulls are retained. Work/Workflow namespaces (`work/*`, `workflow/*`) and declared immutable attribute keys are rejected. Commandless context groups cannot declare task attributes. Other arbitrary metadata remains inert in `workflow/meta`; it is not copied onto the node.
 
