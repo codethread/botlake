@@ -4,70 +4,53 @@ The `botlake` (Bun) and `bl` (Rust) executables share the version in [`cli/VERSI
 
 Homebrew builds both executables from source on the user's machine; there are no prebuilt binaries or bottles. `botlake` embeds the Bun that compiles it, so qualify with Homebrew's Bun and Rust rather than only the versions mise pins. For 0.4.0 that means Bun 1.4.5 and Rust 1.100.1 on native macOS arm64. Requalify if Homebrew moves to another Bun before the release.
 
-1. Work on a release branch. Check existing tags and releases before choosing a version. Update `cli/VERSION` and curate `cli/changelog.json`, run `bun run changelog:generate`, and commit the candidate.
-2. Verify the candidate with `mise run verify`, which also builds the CLIs into `out/`, then run the [supervisor checks](#supervisor-checks). Qualify the exact commit you will tag; results from an earlier commit or from before a merge do not carry over.
-3. Build from an archive. Extract `git archive HEAD` into a clean directory outside any checkout. With Homebrew's Bun and Rust first on `PATH` and `prefix` set to a disposable absolute path, run from that directory, without installing the root workspace:
+## Qualify the candidate
+
+1. On a release branch, choose an unused version, update `cli/VERSION` and curate `cli/changelog.json`. Run `bun run changelog:generate`. Complete review and integrate the release preparation **without changing the live tap formula**. Record the integrated commit you intend to tag. Work in a clean checkout of that commit for the remaining steps. A rebase or merge is not the commit tested before it.
+2. Run `mise run verify` and the [supervisor checks](#supervisor-checks). Build the same way the formula will: the archive contains the source, lockfiles and the XState patch; a separately checksummed asset contains the locked npm and Cargo dependency sources. Neither asset contains Botlake executables. On the shipping architecture:
 
    ```sh
-   (cd cli/botlake && bun install --frozen-lockfile --ignore-scripts)
-   bun scripts/build-cli.ts
-   install -d "$prefix/bin"
-   install -m 755 out/botlake out/bl "$prefix/bin"
-   "$prefix/bin/botlake" --version # expect this release's cli_version
-   bun scripts/installed-cli-smoke.ts "$prefix/bin"
+   export PATH="$(brew --prefix rust)/bin:$(brew --prefix oven-sh/bun/bun)/bin:$PATH"
+   state=$(mktemp -d /private/tmp/bl-brew.XXXXXX)
+   p=scripts/release/homebrew
+   git archive --prefix=botlake/ HEAD | gzip -n > "$state/source.tar.gz"
+   bundle=$(bun "$p/bundle.ts" "$state/source.tar.gz" "$state")
+   bun "$p/smoke.ts" "$state/source.tar.gz" "$bundle" "$state/bin"
    ```
 
-   An archive build reports `development` as its `cli_build_id`. Build and smoke each shipping architecture natively; do not cross-compile. On macOS the build leaves both files ad hoc signed, with no Developer ID or notarization, and the smoke checks them with `codesign --verify --strict`. Never use the host service for the smoke.
+   The smoke builds offline without a root workspace install. It verifies ad hoc signatures, the embedded Bun version, both CLIs and completions, and exercises a disposable lake with the installed addon. An archive build reports `development` as its build ID. The optional final argument must name a new directory; it retains the exact pair that passed.
 
-4. From a bootstrapped checkout, soak the installed archive binaries for 24 hours. Use a fresh report path:
+3. Soak that pair from the bootstrapped checkout. Use a fresh report path, record the commit and launch hashes, and preserve them with the final report. Never use the host service for a test.
 
    ```sh
-   bun scripts/supervisor-soak.ts "$prefix/bin/botlake" 86400 REPORT.json
+   (cd "$state/bin" && shasum -a 256 botlake bl) > "$state/launch.sha256"
+   bun scripts/supervisor-soak.ts "$state/bin/botlake" 86400 "$state/day.json"
    ```
 
-   The matching `bl` must sit beside `botlake`. Only a final report with verdict `pass` and exit status 0 counts, not elapsed time or a live sample journal.
+   **Do not tag on elapsed time.** Require exit 0, a terminal day verdict of `pass`, at least 86,400 seconds of steady workload, no errors, and artifact hashes matching the launch record. If these checks fail, preserve the failure and keep the live formula unchanged.
 
-5. Integrate and push the verified candidate. Create an annotated `vVERSION` tag at that exact commit, push the tag, and create the GitHub release with curated notes. Record its provenance there: the commit, platform, Bun and Rust versions, checks run and soak verdict. A draft release may stay unpublished while verifying the formula.
-6. Download the tagged source archive and calculate its checksum:
+## Publish the sources, then update the tap
+
+1. Create an annotated `vVERSION` tag on the exact qualified commit and push that tag. Do not select a newer main tip. Prepare the GitHub release notes with the commit, platform, toolchain, check results and soak verdict. No Developer ID, notarization or signed prebuilt binary is part of this release.
+2. Generate the immutable dependency asset **again from GitHub's tagged archive**, not from your local archive. Use a new empty directory; the manifest records the archive's SHA-256.
 
    ```sh
-   version=$(cat cli/VERSION)
-   state=$(mktemp -d)
-   curl -fL "https://github.com/codethread/botlake/archive/refs/tags/v${version}.tar.gz" \
-     -o "$state/botlake.tar.gz"
-   shasum -a 256 "$state/botlake.tar.gz"
+   state=$(mktemp -d /private/tmp/bl-tag.XXXXXX)
+   tag=v$(cat cli/VERSION)
+   curl -fsSL "https://github.com/codethread/botlake/archive/refs/tags/$tag.tar.gz" -o "$state/source.tar.gz"
+   bundle=$(bun "$p/bundle.ts" "$state/source.tar.gz" "$state")
+   bun "$p/smoke.ts" "$state/source.tar.gz" "$bundle"
    ```
 
-7. Set `Formula/botlake.rb` to that exact URL and SHA-256. Keep compilers build-only and Bun a runtime dependency; the formula does not install the root Bun workspace. Check Ruby syntax and Homebrew style, run the formula's install recipe against the downloaded archive, and verify both commands report the tagged version. Run the installed-artifact smoke on the result: `--version` alone does not load the native addon. Verify the generated service runs `botlake start` with Bun on its `PATH`; do not start the host service.
-8. Commit and push the formula update to the default branch, which is also the `codethread/botlake` tap. Publish the draft release if used. Never replace a published tag or archive to correct a release; publish a new version instead. Remove disposable smoke state after stopping its supervisor.
+3. Upload the asset under its generated basename and publish the release. If using a draft, publish it **before** trying the public asset URL. Never replace a published tag or asset. Render the formula from the verified archives, then fetch and verify both public URLs and checksums:
 
-The formula update follows the tag because its checksum describes that tagged archive. Users install the formula from the tap's default branch, not from inside the release archive. See [installation](../../README.md#install-with-homebrew) for the public commands and explicit supervisor-restart guidance.
+   ```sh
+   gh release upload "$tag" "$bundle"
+   bun "$p/render.ts" "$tag" "$bundle" > "$state/botlake.rb"
+   ruby -c "$state/botlake.rb"
+   ```
 
-## Build the Homebrew dependency resource
-
-Homebrew compiles the two executables locally. The tagged source provides the CLI code, lockfiles and XState patch. One immutable release asset provides the locked Rust and npm dependency sources for a network-free build. It contains neither Botlake executable.
-
-Before tagging, rehearse on macOS arm64 with an archive of the candidate. Use a short temporary path for Unix sockets:
-
-```sh
-export PATH="$(brew --prefix rust)/bin:$(brew --prefix oven-sh/bun/bun)/bin:$PATH"
-state=$(mktemp -d /private/tmp/bl-brew.XXXXXX)
-p=scripts/release/homebrew
-git archive --prefix=botlake/ HEAD | gzip -n > "$state/source.tar.gz"
-bundle=$(bun "$p/bundle.ts" "$state/source.tar.gz" "$state")
-bun "$p/smoke.ts" "$state/source.tar.gz" "$bundle"
-```
-
-After pushing the tag, repeat with a new empty directory and **the downloaded tag archive** from step 6 instead of the local archive. The asset records the archive's checksum. Upload it under the generated basename without replacing an existing asset. Render the formula with the published URLs and verified checksums:
-
-```sh
-tag=v$(cat cli/VERSION)
-gh release upload "$tag" "$bundle"
-bun "$p/render.ts" "$tag" "$bundle" > "$state/botlake.rb"
-ruby -c "$state/botlake.rb"
-```
-
-Test the rendered formula in an isolated tap before installing it on a host that serves lakes. A draft release's assets are not public. Keep the default tap formula on its prior recipe until the tagged source, public asset and install have been verified.
+4. Use an isolated macOS arm64 Homebrew install and a disposable tap to run the actual rendered formula: check style, `brew install --build-from-source`, `brew test` and `bun scripts/installed-cli-smoke.ts` against its installed bin directory. Verify the service definition; do not start it on a serving host. Only after these checks, commit and push the rendered `Formula/botlake.rb` to the default branch, also the `codethread/botlake` tap. Users [install the formula](../../README.md#install-with-homebrew) from that branch. Changing it does not restart their supervisor.
 
 ## Roll back
 

@@ -3,7 +3,7 @@
 // Install nothing into Homebrew. Network is denied for the build, then allowed for the existing
 // installed-CLI lifecycle smoke (botlake init resolves runtime dependencies from the registry).
 import assert from "node:assert/strict";
-import { appendFileSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import {
@@ -16,14 +16,14 @@ import {
   verifyBundle,
 } from "./sources.ts";
 
-const [sourceArg, bundleArg, ...extra] = process.argv.slice(2);
+const [sourceArg, bundleArg, binArg, ...extra] = process.argv.slice(2);
 assert.ok(
   sourceArg !== undefined &&
     sourceArg.length > 0 &&
     bundleArg !== undefined &&
     bundleArg.length > 0 &&
     extra.length === 0,
-  "usage: bun smoke.ts SOURCE.tar.gz SOURCES.tar.gz",
+  "usage: bun smoke.ts SOURCE.tar.gz SOURCES.tar.gz [NEW_BIN_DIR]",
 );
 requireTarget();
 const source = resolve(sourceArg);
@@ -48,7 +48,9 @@ inTemp((tmp) => {
   }
 
   const env = cleanEnv(tmp);
-  const bin = join(tmp, "prefix/bin");
+  const bin = binArg === undefined ? join(tmp, "prefix/bin") : resolve(binArg);
+  // Retain exactly the binaries tested for a subsequent soak, never replace an installed pair.
+  if (binArg !== undefined) mkdirSync(bin, { mode: 0o700 });
   run(
     [
       "/usr/bin/sandbox-exec",
