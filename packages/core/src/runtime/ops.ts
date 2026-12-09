@@ -5,7 +5,7 @@ import type { Command } from "./cli.ts";
 import type { Context, Invocation, Op } from "./context.ts";
 import { isStream } from "./runtime.ts";
 
-export async function validate<S extends StandardSchemaV1>(
+async function validate<S extends StandardSchemaV1>(
   schema: S,
   value: unknown,
   phase: "input" | "output" = "input",

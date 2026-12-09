@@ -1,0 +1,246 @@
+{
+  "baseline": {
+    "commit": "e347f20ee806c6f5a1b2bd98b9fea0c6f09581f6",
+    "note": "Expectations captured from bl built at this commit, before the context crate was extracted."
+  },
+  "cases": [
+    {
+      "name": "repo-nested-directory",
+      "setup": [
+        {
+          "kind": "file",
+          "path": "repo/.git/HEAD",
+          "data": "ref: refs/heads/main\n"
+        }
+      ],
+      "cwd": "repo/a/b",
+      "args": ["--dry-run", "status"],
+      "env": {
+        "HOME": "$ROOT/home",
+        "PATH": "/usr/bin:/bin",
+        "PWD": "$ROOT/repo/a/b"
+      },
+      "expect": {
+        "status": 0,
+        "stdout": "{\"protocol_version\":1,\"request_id\":\"<dry-run>\",\"operation\":\"invoke\",\"workspace\":\"$ROOT/repo\",\"cwd\":\"$ROOT/repo/a/b\",\"payload\":{\"name\":\"status\",\"argv\":[],\"payloads\":{},\"cwd\":\"$ROOT/repo/a/b\",\"env\":{\"HOME\":\"$ROOT/home\",\"PATH\":\"/usr/bin:/bin\",\"PWD\":\"$ROOT/repo/a/b\"},\"is_tty\":false,\"tty_col\":null,\"worktree_root\":\"$ROOT/repo\",\"git_common_dir\":\"$ROOT/repo/.git\"}}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "no-git-anywhere",
+      "setup": [
+        {
+          "kind": "dir",
+          "path": "plain/sub"
+        }
+      ],
+      "cwd": "plain/sub",
+      "args": ["--dry-run", "status"],
+      "env": {
+        "HOME": "$ROOT/home",
+        "PATH": "/usr/bin:/bin",
+        "PWD": "$ROOT/plain/sub"
+      },
+      "expect": {
+        "status": 1,
+        "stdout": "",
+        "stderr": "error [cli]: no Git worktree found; run git init or pass --workspace\n"
+      }
+    },
+    {
+      "name": "linked-worktree-with-unicode-and-spaces",
+      "setup": [
+        {
+          "kind": "file",
+          "path": "main/.git/worktrees/w/HEAD",
+          "data": "ref: refs/heads/w\n"
+        },
+        {
+          "kind": "file",
+          "path": "main/.git/worktrees/w/commondir",
+          "data": "../.."
+        },
+        {
+          "kind": "file",
+          "path": "lié worktree/.git",
+          "data": "gitdir: $ROOT/main/.git/worktrees/w"
+        }
+      ],
+      "cwd": "lié worktree/src",
+      "args": ["--dry-run", "--cwd", "$ROOT/lié worktree/src", "status"],
+      "env": {
+        "HOME": "$ROOT/home",
+        "PATH": "/usr/bin:/bin"
+      },
+      "expect": {
+        "status": 0,
+        "stdout": "{\"protocol_version\":1,\"request_id\":\"<dry-run>\",\"operation\":\"invoke\",\"workspace\":\"$ROOT/main\",\"cwd\":\"$ROOT/lié worktree/src\",\"payload\":{\"name\":\"status\",\"argv\":[],\"payloads\":{},\"cwd\":\"$ROOT/lié worktree/src\",\"env\":{\"HOME\":\"$ROOT/home\",\"PATH\":\"/usr/bin:/bin\"},\"is_tty\":false,\"tty_col\":null,\"worktree_root\":\"$ROOT/lié worktree\",\"git_common_dir\":\"$ROOT/main/.git\"}}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "workspace-env",
+      "setup": [
+        {
+          "kind": "dir",
+          "path": "plain"
+        }
+      ],
+      "cwd": "",
+      "args": ["--dry-run", "--cwd", "$ROOT/plain", "status"],
+      "env": {
+        "HOME": "$ROOT/home",
+        "PATH": "/usr/bin:/bin",
+        "BL_WORKSPACE": "/from-env"
+      },
+      "expect": {
+        "status": 0,
+        "stdout": "{\"protocol_version\":1,\"request_id\":\"<dry-run>\",\"operation\":\"invoke\",\"workspace\":\"/from-env\",\"cwd\":\"$ROOT/plain\",\"payload\":{\"name\":\"status\",\"argv\":[],\"payloads\":{},\"cwd\":\"$ROOT/plain\",\"env\":{\"BL_WORKSPACE\":\"/from-env\",\"HOME\":\"$ROOT/home\",\"PATH\":\"/usr/bin:/bin\"},\"is_tty\":false,\"tty_col\":null}}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "workspace-flag-beats-env",
+      "setup": [
+        {
+          "kind": "file",
+          "path": "repo/.git/HEAD",
+          "data": "ref: refs/heads/main\n"
+        }
+      ],
+      "cwd": "",
+      "args": ["--dry-run", "--cwd", "$ROOT/repo", "--workspace", "/from-flag", "status"],
+      "env": {
+        "HOME": "$ROOT/home",
+        "PATH": "/usr/bin:/bin",
+        "BL_WORKSPACE": "/from-env"
+      },
+      "expect": {
+        "status": 0,
+        "stdout": "{\"protocol_version\":1,\"request_id\":\"<dry-run>\",\"operation\":\"invoke\",\"workspace\":\"/from-flag\",\"cwd\":\"$ROOT/repo\",\"payload\":{\"name\":\"status\",\"argv\":[],\"payloads\":{},\"cwd\":\"$ROOT/repo\",\"env\":{\"BL_WORKSPACE\":\"/from-env\",\"HOME\":\"$ROOT/home\",\"PATH\":\"/usr/bin:/bin\"},\"is_tty\":false,\"tty_col\":null,\"worktree_root\":\"$ROOT/repo\",\"git_common_dir\":\"$ROOT/repo/.git\"}}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "worktree-and-common-flags-explicit",
+      "setup": [
+        {
+          "kind": "dir",
+          "path": "plain"
+        }
+      ],
+      "cwd": "",
+      "args": [
+        "--dry-run",
+        "--cwd",
+        "$ROOT/plain",
+        "--workspace",
+        "/ws",
+        "--worktree-root",
+        "/wt",
+        "--git-common-dir",
+        "/wt/.git",
+        "status"
+      ],
+      "env": {
+        "HOME": "$ROOT/home",
+        "PATH": "/usr/bin:/bin"
+      },
+      "expect": {
+        "status": 0,
+        "stdout": "{\"protocol_version\":1,\"request_id\":\"<dry-run>\",\"operation\":\"invoke\",\"workspace\":\"/ws\",\"cwd\":\"$ROOT/plain\",\"payload\":{\"name\":\"status\",\"argv\":[],\"payloads\":{},\"cwd\":\"$ROOT/plain\",\"env\":{\"HOME\":\"$ROOT/home\",\"PATH\":\"/usr/bin:/bin\"},\"is_tty\":false,\"tty_col\":null,\"worktree_root\":\"/wt\",\"git_common_dir\":\"/wt/.git\"}}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "pwd-logical-symlink-preserved",
+      "setup": [
+        {
+          "kind": "file",
+          "path": "repo/.git/HEAD",
+          "data": "ref: refs/heads/main\n"
+        },
+        {
+          "kind": "dir",
+          "path": "repo/sub"
+        },
+        {
+          "kind": "symlink",
+          "path": "alias",
+          "target": "repo"
+        }
+      ],
+      "cwd": "alias/sub",
+      "args": ["--dry-run", "status"],
+      "env": {
+        "HOME": "$ROOT/home",
+        "PATH": "/usr/bin:/bin",
+        "PWD": "$ROOT/alias/sub"
+      },
+      "expect": {
+        "status": 0,
+        "stdout": "{\"protocol_version\":1,\"request_id\":\"<dry-run>\",\"operation\":\"invoke\",\"workspace\":\"$ROOT/repo\",\"cwd\":\"$ROOT/alias/sub\",\"payload\":{\"name\":\"status\",\"argv\":[],\"payloads\":{},\"cwd\":\"$ROOT/alias/sub\",\"env\":{\"HOME\":\"$ROOT/home\",\"PATH\":\"/usr/bin:/bin\",\"PWD\":\"$ROOT/alias/sub\"},\"is_tty\":false,\"tty_col\":null,\"worktree_root\":\"$ROOT/repo\",\"git_common_dir\":\"$ROOT/repo/.git\"}}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "cwd-flag-through-symlink-is-canonicalised",
+      "setup": [
+        {
+          "kind": "file",
+          "path": "repo/.git/HEAD",
+          "data": "ref: refs/heads/main\n"
+        },
+        {
+          "kind": "dir",
+          "path": "repo/sub"
+        },
+        {
+          "kind": "symlink",
+          "path": "alias",
+          "target": "repo"
+        }
+      ],
+      "cwd": "",
+      "args": ["--dry-run", "--cwd", "$ROOT/alias/sub", "status"],
+      "env": {
+        "HOME": "$ROOT/home",
+        "PATH": "/usr/bin:/bin"
+      },
+      "expect": {
+        "status": 0,
+        "stdout": "{\"protocol_version\":1,\"request_id\":\"<dry-run>\",\"operation\":\"invoke\",\"workspace\":\"$ROOT/repo\",\"cwd\":\"$ROOT/repo/sub\",\"payload\":{\"name\":\"status\",\"argv\":[],\"payloads\":{},\"cwd\":\"$ROOT/repo/sub\",\"env\":{\"HOME\":\"$ROOT/home\",\"PATH\":\"/usr/bin:/bin\"},\"is_tty\":false,\"tty_col\":null,\"worktree_root\":\"$ROOT/repo\",\"git_common_dir\":\"$ROOT/repo/.git\"}}\n",
+        "stderr": ""
+      }
+    },
+    {
+      "name": "timeout-\"1m30s\"",
+      "setup": [
+        {
+          "kind": "dir",
+          "path": "plain"
+        }
+      ],
+      "cwd": "",
+      "args": [
+        "--dry-run",
+        "--cwd",
+        "$ROOT/plain",
+        "--workspace",
+        "/ws",
+        "--timeout",
+        "1m30s",
+        "status"
+      ],
+      "env": {
+        "HOME": "$ROOT/home",
+        "PATH": "/usr/bin:/bin"
+      },
+      "expect": {
+        "status": 0,
+        "stdout": "{\"protocol_version\":1,\"request_id\":\"<dry-run>\",\"operation\":\"invoke\",\"workspace\":\"/ws\",\"cwd\":\"$ROOT/plain\",\"payload\":{\"name\":\"status\",\"argv\":[],\"payloads\":{},\"cwd\":\"$ROOT/plain\",\"env\":{\"HOME\":\"$ROOT/home\",\"PATH\":\"/usr/bin:/bin\"},\"is_tty\":false,\"tty_col\":null,\"timeout_ms\":90000}}\n",
+        "stderr": ""
+      }
+    }
+  ]
+}

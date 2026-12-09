@@ -138,7 +138,7 @@ async function access(): Promise<Verdict> {
       evidence: { credential },
     };
   const { username } = record(await whoami.json());
-  if (typeof username !== "string") throw new Error("npm whoami returned no username");
+  if (typeof username !== "string") throw new TypeError("npm whoami returned no username");
 
   const tokens = record(await registryJson(`${registry}/-/npm/v1/tokens`, headers));
   const mask = `${token.slice(0, 8)}...${token.slice(-4)}`;
@@ -528,7 +528,7 @@ async function publicNames(root: string): Promise<string[]> {
       const { name } = record(
         JSON.parse(await readFile(join(root, directory, "package.json"), "utf8")),
       );
-      if (typeof name !== "string") throw new Error(`${directory} has no package name`);
+      if (typeof name !== "string") throw new TypeError(`${directory} has no package name`);
       return name;
     }),
   );

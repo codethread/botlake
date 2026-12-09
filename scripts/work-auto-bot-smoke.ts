@@ -184,11 +184,17 @@ async function directPhase(): Promise<void> {
       runtime.graph.setAttributes(id, attributes);
       return id;
     }
+    function agentService(current: Runtime) {
+      assert.ok(agentsBinding !== undefined);
+      return agentsBinding.instance(current.context);
+    }
+    function workService(current: Runtime) {
+      assert.ok(workBinding !== undefined);
+      return workBinding.instance(current.context);
+    }
     function runs(task: string) {
       assert.ok(runtime !== undefined);
-      assert.ok(agentsBinding !== undefined);
-      return agentsBinding
-        .instance(runtime.context)
+      return agentService(runtime)
         .runs()
         .filter((run) => runtime?.graph.edge(run.id, task, agentRelations.serves) !== null);
     }
@@ -266,8 +272,7 @@ async function directPhase(): Promise<void> {
       await create("Unavailable seat", { ...optedIn, [attrs.seat]: "unavailable" }),
     ];
     const occupied = await create("Existing writer");
-    assert.ok(agentsBinding !== undefined);
-    const existing = agentsBinding.instance(runtime.context).start({
+    const existing = agentService(runtime).start({
       seat: "worker",
       cwd: dir,
       target: occupied,
@@ -289,12 +294,11 @@ async function directPhase(): Promise<void> {
     );
     assert.equal(runs(custom)[0]?.attributes[agentAttributes.cwd], realpathSync(customDir));
     const failedRevisions = failures.map((task) => runtime?.graph.show(task).revision);
-    assert.ok(agentsBinding !== undefined);
-    const acceptedCount = agentsBinding.instance(runtime.context).runs().length;
+    const acceptedCount = agentService(runtime).runs().length;
     const launchCount = launches;
     await poll();
     await poll();
-    assert.equal(agentsBinding.instance(runtime.context).runs().length, acceptedCount);
+    assert.equal(agentService(runtime).runs().length, acceptedCount);
     assert.equal(launches, launchCount);
     assert.deepEqual(
       failures.map((task) => runtime?.graph.show(task).revision),
@@ -361,8 +365,7 @@ async function directPhase(): Promise<void> {
     facts.set(fact.handle, { ...fact, phase: "terminal", exit: { code: 1, signal: null } });
     await runtime.invoke("agent", { command: "reconcile" });
     await runtime.drain();
-    assert.ok(workBinding !== undefined);
-    const task = workBinding.instance(runtime.context).get(admitted);
+    const task = workService(runtime).get(admitted);
     assert.ok(task.kind === "task");
     assert.equal(task.assignment, null);
     assert.equal(task.state, "open", "Process settlement is not task completion");
@@ -522,7 +525,7 @@ async function directPhase(): Promise<void> {
       5,
       "Oracle settlement and restarts cannot replenish the budget",
     );
-    assert.equal(workBinding?.instance(runtime.context).get(admitted).state, "open");
+    assert.equal(workService(runtime).get(admitted).state, "open");
     const oracleIdentity = z
       .string()
       .parse(runtime.graph.show(oracle.id).attributes[agentAttributes.identity]);
@@ -645,15 +648,14 @@ async function directPhase(): Promise<void> {
       "cancelled",
     );
     const abandonedTask = await create("Pending cancellation");
-    assert.ok(agentsBinding !== undefined);
-    const abandoned = agentsBinding.instance(runtime.context).start({
+    const abandoned = agentService(runtime).start({
       target: abandonedTask,
       requestId: `work-auto-bot/${abandonedTask}`,
       seat: "worker",
       cwd: dir,
       prompt: "Pending work",
     });
-    await agentsBinding.instance(runtime.context).cancel(abandoned.id);
+    await agentService(runtime).cancel(abandoned.id);
     await poll();
     assert.equal(runs(abandonedTask).length, 1);
 
@@ -746,7 +748,7 @@ async function directPhase(): Promise<void> {
       missingSession = true;
       await settle(noSession.id);
       missingSession = false;
-      const service = agentsBinding.instance(runtime.context);
+      const service = agentService(runtime);
       assert.throws(
         () =>
           service.recoverLaunch(noSession.id, "Unsafe fresh recovery", `unsafe/${noSession.id}`),
@@ -787,8 +789,8 @@ async function directPhase(): Promise<void> {
     assert.equal(runs(missingOwnerTask).length, 1);
     assert.equal(typeof runtime.graph.show(missingOwnerTask).attributes[attrs.exhausted], "string");
     assert.equal(typeof runtime.graph.show(missingOwnerTask).attributes[attrs.error], "string");
-    const ownerItem = workBinding?.instance(runtime.context).get(missingOwnerTask);
-    assert.ok(ownerItem?.kind === "task");
+    const ownerItem = workService(runtime).get(missingOwnerTask);
+    assert.ok(ownerItem.kind === "task");
     assert.equal(ownerItem.notes?.includes("Repair the Oracle seat/owning workspace"), true);
     await poll();
     assert.equal(

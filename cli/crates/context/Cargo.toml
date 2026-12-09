@@ -1,0 +1,16 @@
+[package]
+name = "botlake-context"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license.workspace = true
+description = "Git and workspace discovery shared by bl and the Bun supervisor addon"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1"
+
+[dev-dependencies]
+tempfile = "3"

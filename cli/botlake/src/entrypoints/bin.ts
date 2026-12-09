@@ -1,0 +1,205 @@
+/** `botlake bin`: list, build and run the programs a lake declares, on the caller's side. */
+import { Path } from "effect";
+
+import { CommandPath } from "../adapters/filesystem.ts";
+import { encodeLine } from "../domain/wire/frames.ts";
+import { call } from "./client.ts";
+import { callerEnv, errorFormatConfig, readConfig } from "./config.ts";
+import type { RunFileEffect } from "./file-services.ts";
+import { jsonFailure, printFailure, readReply, replyFailure } from "./output.ts";
+import { selectWorkspace } from "./workspace.ts";
+
+type Action = "list" | "build" | "run";
+
+interface Plan {
+  readonly bin: string;
+  readonly runnable: boolean | undefined;
+  readonly exec: {
+    readonly path: string;
+    readonly command: string;
+    readonly env: Readonly<Record<string, string>>;
+  };
+  readonly build: { readonly argv: readonly string[]; readonly cwd: string } | undefined;
+}
+
+/** Every failure prints as raw JSON, as in Go. */
+export async function bin(
+  run: RunFileEffect,
+  action: Action,
+  args: readonly string[],
+  workspace: string | undefined,
+): Promise<void> {
+  try {
+    readConfig(errorFormatConfig);
+    await perform(run, action, args, workspace);
+  } catch (error) {
+    throw jsonFailure(error);
+  }
+}
+
+async function perform(
+  run: RunFileEffect,
+  action: Action,
+  args: readonly string[],
+  explicit = "",
+): Promise<void> {
+  const [name = "", ...passthrough] = args;
+  const target = selectWorkspace(explicit);
+  const input = action === "list" ? { command: "list" } : { command: "plan", name };
+  const reply = readReply(await call("invoke", target, { name: "bins", input }));
+  if (!reply.ok) throw replyFailure(reply.error);
+  if (action === "list") {
+    process.stdout.write(reply.result ?? new Uint8Array(0));
+    process.stdout.write("\n");
+    return;
+  }
+
+  const paths = await run(Path.Path);
+  const find = await run(CommandPath);
+  const plan = readPlan(reply.result, name, paths.isAbsolute);
+  // The plan's overlay reaches the child only; bare names are looked up in the caller's PATH.
+  const ambient = callerEnv();
+  const env = { ...ambient, ...plan.exec.env };
+  if (action === "build") return build(run, find, plan, env, ambient["PATH"]);
+
+  if (plan.runnable === false) {
+    if (plan.build !== undefined)
+      throw new Error(`bin ${plan.bin} is not built; run botlake bin build ${plan.bin}`);
+    throw new Error(`bin ${plan.bin} is not executable: ${plan.exec.path}`);
+  }
+  const path =
+    plan.exec.path === "" ? await run(find(plan.exec.command, ambient["PATH"])) : plan.exec.path;
+  // Replacing this client keeps the caller's PID, cwd, descriptors, terminal, signals and exit
+  // status. The supervisor never owns an interactive bin.
+  if (process.execve === undefined)
+    throw new Error("process.execve is unavailable in this runtime");
+  // Bun ignores SIGPIPE and exec keeps ignored dispositions; a caught signal is reset to default.
+  const onPipe = () => {};
+  process.on("SIGPIPE", onPipe);
+  try {
+    process.execve(path, [path, ...passthrough], env);
+  } catch (error) {
+    process.off("SIGPIPE", onPipe);
+    // Exit before the next tick: Bun queues an experimental-feature warning for stderr even when
+    // execve fails, and Go prints only the JSON error.
+    printFailure(jsonFailure(error));
+    process.exit(1);
+  }
+}
+
+async function build(
+  run: RunFileEffect,
+  find: typeof CommandPath.Service,
+  plan: Plan,
+  env: Record<string, string>,
+  searchPath: string | undefined,
+): Promise<void> {
+  if (plan.build === undefined) throw new Error(`bin ${plan.bin} has no build recipe`);
+  const [command = "", ...args] = plan.build.argv;
+  const { cwd } = plan.build;
+  const failed = (reason: string) => new Error(`bin ${plan.bin} build failed: ${reason}`);
+  let file = command;
+  try {
+    // Bare commands use the caller's PATH; paths are used as given, from cwd.
+    if (!command.includes("/")) file = await run(find(command, searchPath));
+  } catch (error) {
+    throw failed(error instanceof Error ? error.message : String(error));
+  }
+  let child: Bun.Subprocess;
+  try {
+    child = Bun.spawn([file, ...args], {
+      argv0: command,
+      cwd,
+      env,
+      stdio: ["inherit", "inherit", "inherit"],
+    });
+  } catch (error) {
+    throw failed(error instanceof Error ? error.message : String(error));
+  }
+  const code = await child.exited;
+  const signal = child.signalCode;
+  if (signal !== null) throw failed(`signal: ${signal}`);
+  if (code !== 0) throw failed(`exit status ${code}`);
+  process.stdout.write(encodeLine({ operation: "bin build", bin: plan.bin, exit: 0 }));
+}
+
+/** Go's lenient `json.Unmarshal` into `binPlan`, then its `validate`. */
+function readPlan(
+  raw: Uint8Array | undefined,
+  name: string,
+  isAbsolute: Path.Path["isAbsolute"],
+): Plan {
+  const value: unknown = JSON.parse(new TextDecoder().decode(raw ?? new Uint8Array(0)));
+  const plan = record(value) ?? {};
+  const exec = record(plan["exec"]) ?? {};
+  const env = record(exec["env"]);
+  const buildRecipe = record(plan["build"]);
+  const text = (field: unknown, label: string): string => {
+    if (field === undefined || field === null) return "";
+    if (typeof field !== "string") throw new TypeError(`json: bin plan ${label} must be a string`);
+    return field;
+  };
+  const operation = text(plan["operation"], "operation");
+  text(plan["description"], "description");
+  const result: Plan = {
+    bin: text(plan["bin"], "bin"),
+    runnable: optionalBoolean(plan["runnable"]),
+    exec: {
+      path: text(exec["path"], "exec.path"),
+      command: text(exec["command"], "exec.command"),
+      env: Object.fromEntries(
+        Object.entries(env ?? {}).map(([key, field]) => [key, text(field, "exec.env")]),
+      ),
+    },
+    build:
+      buildRecipe === undefined
+        ? undefined
+        : {
+            argv: strings(buildRecipe["argv"]),
+            cwd: text(buildRecipe["cwd"], "build.cwd"),
+          },
+  };
+  const { path, command } = result.exec;
+  if (
+    operation !== "bins plan" ||
+    result.bin !== name ||
+    env === undefined ||
+    (path === "") === (command === "")
+  )
+    throw new Error("malformed bin plan");
+  if (path !== "" && (!isAbsolute(path) || result.runnable === undefined))
+    throw new Error("bin path must be absolute and include runnable status");
+  if (command !== "" && (/[/\\]/u.test(command) || result.runnable !== undefined))
+    throw new Error("bin command must be a bare executable name");
+  for (const [key, field] of Object.entries(result.exec.env))
+    if (key === "" || /[=\0]/u.test(key) || field.includes("\0"))
+      throw new Error("invalid bin environment");
+  if (result.build !== undefined) {
+    if (result.build.argv.length === 0 || !isAbsolute(result.build.cwd))
+      throw new Error("invalid bin build recipe");
+    if (result.build.argv.includes("")) throw new Error("empty bin build argument");
+  }
+  return result;
+}
+
+/** A JSON object, or undefined for null or absence (Go's nil). Anything else is a type error. */
+function record(value: unknown): Record<string, unknown> | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "object" || Array.isArray(value))
+    throw new TypeError("json: bin plan field must be an object");
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a parsed JSON object.
+  return value as Record<string, unknown>;
+}
+
+function optionalBoolean(value: unknown): boolean | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "boolean") throw new TypeError("json: bin plan runnable must be a boolean");
+  return value;
+}
+
+function strings(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string"))
+    throw new Error("json: bin plan build.argv must be an array of strings");
+  return value;
+}

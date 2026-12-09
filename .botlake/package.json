@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "format:check": "oxfmt --check .",
-    "lint": "oxlint --deny-warnings .",
+    "lint": "effect-tsgo oxlint -c ../.oxlintrc.effect.json --deny-warnings .",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "check": "bun run format:check && bun run lint && bun run typecheck"
   },
@@ -25,7 +25,6 @@
     "@botlake/extension-work": "workspace:*",
     "@botlake/extension-work-agents": "workspace:*",
     "@botlake/extension-workflow": "workspace:*",
-    "@botlake/native-session": "workspace:*",
     "xstate": "5.33.3",
     "zod": "^4.6.7"
   }

@@ -6,6 +6,9 @@ import {
 } from "@botlake/native-session";
 import { z } from "zod";
 
+// Top-level values without a JSON representation produce undefined.
+const stringify: (value: unknown) => string | undefined = JSON.stringify;
+
 const text = z.compile(z.string().min(1));
 
 export const hookEventSchema = z.compile(
@@ -118,5 +121,5 @@ function hookActivity(
 
 export function toolExcerpt(input: unknown): { summary: string; truncated: boolean } {
   const command = commandSchema.safeParse(input);
-  return activityExcerpt(command.success ? command.data.command : (JSON.stringify(input) ?? ""));
+  return activityExcerpt(command.success ? command.data.command : (stringify(input) ?? ""));
 }

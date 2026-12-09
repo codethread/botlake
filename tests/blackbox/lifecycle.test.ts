@@ -6,11 +6,18 @@ import { join } from "node:path";
 import { ManualClock, Runtime } from "@botlake/core";
 import { z } from "zod";
 
-import { system } from "./fixtures/system.ts";
+import { requestLine, system } from "./fixtures/system.ts";
 
 const lakes = z.compile(z.array(z.object({ name: z.string() })));
 const status = z.compile(z.object({ hostPid: z.number() }));
-const frame = z.compile(z.object({ ok: z.boolean() }));
+const worker = z.object({ pid: z.number() });
+const frame = z.compile(
+  z.discriminatedUnion("ok", [
+    z.object({ ok: z.literal(true), result: worker }),
+    z.object({ ok: z.literal(false) }),
+  ]),
+);
+const workerStatus = z.compile(worker);
 
 test("workers publish readiness after registration and report cleanup failures while preserving sibling workspaces", async () => {
   const host = await system();
@@ -85,25 +92,32 @@ export default {name:"probe",activate(ctx){
     const alpha = await host.bl("alpha", "instance", {});
     const beta = await host.bl("beta", "instance", {});
     const hostPid = status.parse(await host.botlake(["status"])).hostPid;
+    const oldPid = workerStatus.parse(
+      await host.botlake(["lake", "status", "--workspace", "alpha"]),
+    ).pid;
     expect(await host.bl("alpha", "crash", {}, false)).toContain("response ended");
 
-    // Query readiness through the live daemon; never replay the interrupted op.
+    // The old publication can still answer status while the supervisor reaps it and probes the
+    // lease. Wait for the new PID, without replaying the interrupted operation.
     let ready = false;
     for (let attempt = 0; attempt < 1000; attempt++) {
       const response = frame.parse(
         JSON.parse(
-          await host.wire({
-            protocol_version: 1,
-            request_id: crypto.randomUUID(),
-            operation: "lake-status",
-            workspace: "alpha",
-          }),
+          await host.wire(
+            requestLine({
+              protocol_version: 1,
+              request_id: crypto.randomUUID(),
+              operation: "lake-status",
+              workspace: "alpha",
+            }),
+          ),
         ),
       );
-      if (response.ok) {
+      if (response.ok && response.result.pid !== oldPid) {
         ready = true;
         break;
       }
+      await Bun.sleep(5);
     }
     expect(ready).toBe(true);
     expect(await host.bl("alpha", "instance", {})).not.toBe(alpha);

@@ -91,7 +91,9 @@ export function pi(options: BuiltinProviderOptions = {}): Provider {
             : failed
               ? typeof last.errorMessage === "string"
                 ? last.errorMessage
-                : (JSON.stringify(last.errorMessage) ?? "Pi assistant failed")
+                : last.errorMessage === undefined
+                  ? "Pi assistant failed"
+                  : JSON.stringify(last.errorMessage)
               : (decoded.error ?? (observed === null ? "Pi returned no session id" : null)),
         );
       } catch (error) {

@@ -14,6 +14,7 @@ Global flags (before the operation):
   --json                  Force JSON output, including help and errors
   --dry-run               Print the request without invoking it
   --version               Print this CLI's build/protocol versions (offline)
+  --completions zsh       Print the zsh completion script (offline)
   -h, --help              Show this dispatcher help without a running workspace
 
 Workspace selection: --workspace overrides BL_WORKSPACE; otherwise Git's common

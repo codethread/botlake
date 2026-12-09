@@ -150,10 +150,11 @@ export function referenceSync(ctx: Context, options: Required<ReferenceOptions>)
 
   async function run(follow: Follow): Promise<void> {
     const signal = follow.controller.signal;
-    while (!signal.aborted) {
+    const aborted = () => signal.aborted;
+    while (!aborted()) {
       ctx.graph.invalidateReferences({ lakeId: follow.lakeId });
       await attemptConnection(follow);
-      if (signal.aborted) break;
+      if (aborted()) break;
       try {
         await pause(ctx, options.reconnectMs, signal);
       } catch {

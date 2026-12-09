@@ -43,7 +43,7 @@ export const persistedJob = z.compile(
 export const persistedJobsSchema = z.compile(z.array(persistedJob));
 
 /** Persisted cron_occurrences row. */
-export const occurrenceSchema = z.compile(
+const occurrenceSchema = z.compile(
   z.object({
     id: z.string(),
     job: z.string(),
