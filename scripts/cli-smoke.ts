@@ -1,15 +1,11 @@
-// Usage: bun scripts/cli-smoke.ts [WORLD_DB]
-// Audits help and exercises every operation in a fresh disposable lake. With WORLD_DB (such as the
-// main checkout's .botlake/world.db), repeats that on this checkout's lake configuration over a copy
-// of the database. Opt-in: the copy is real data, so its pending work can launch agents.
+// Run against a fresh lake and a clone of a disposable seed. Never activate a copied live lake.
 import { Database } from "bun:sqlite";
 import assert from "node:assert/strict";
-import { cp } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 import { z } from "zod";
 
-import { install, source, system } from "../tests/blackbox/fixtures/system.ts";
+import { install, system } from "../tests/blackbox/fixtures/system.ts";
 import { writeWorkflowExtension } from "../tests/blackbox/fixtures/workflows.ts";
 
 const commandSchema: z.ZodType<Command> = z.lazy(() =>
@@ -61,7 +57,8 @@ const expected = [
   "work-agent",
   "workflow",
 ].toSorted();
-const snapshot = Bun.argv[2] === undefined ? undefined : resolve(Bun.argv[2]);
+if (Bun.argv.length !== 2)
+  throw new Error("Usage: bun scripts/cli-smoke.ts (disposable data only)");
 const host = await system();
 const measurements: Record<string, unknown> = {};
 try {
@@ -112,41 +109,9 @@ try {
   );
   measurements["cloneNodes"] = cloned.total;
   await exercise("cli-clone", clone);
-  if (snapshot !== undefined) await exerciseSnapshot(snapshot);
   console.log(JSON.stringify({ ok: true, measurements }));
 } finally {
   await host.close();
-}
-
-async function exerciseSnapshot(path: string): Promise<void> {
-  const clone = await host.workspace("cli-snapshot", []);
-  await cp(join(source, ".botlake"), join(clone, ".botlake"), {
-    recursive: true,
-    filter: (file) =>
-      !["node_modules", "world.db", "world.db-wal", "world.db-shm"].includes(
-        file.split("/").at(-1) ?? "",
-      ),
-  });
-  // serialize() uses SQLite's consistent online backup, including committed WAL data.
-  const database = new Database(path, { readonly: true });
-  try {
-    await Bun.write(join(clone, ".botlake/world.db"), database.serialize());
-  } finally {
-    database.close();
-  }
-  await writeWorkflowExtension(clone, ["@botlake/extension-workflow/examples/parallel"]);
-  await Bun.write(
-    join(clone, ".botlake/src/workflow.ts"),
-    'export { default } from "../../workflow-extension.ts";\n',
-  );
-  const clonedLake = z
-    .object({ name: z.string() })
-    .parse(await host.botlake(["lake", "start", "--workspace", clone])).name;
-  await audit(clonedLake, [...expected, "mail"].toSorted());
-  const cloned = nodePage.parse(await call(clonedLake, "node", { command: "list", limit: 3 }));
-  assert.ok(cloned.total > 0, "The cloned lake must retain real data");
-  measurements["snapshotNodes"] = cloned.total;
-  await exercise(clonedLake, clone);
 }
 
 async function smokeWorkspace(name: "cli-smoke" | "cli-seed" | "cli-clone"): Promise<string> {
