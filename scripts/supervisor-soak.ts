@@ -174,56 +174,76 @@ async function drive(
   origin = start;
   steadyStartedAt = new Date().toISOString();
   const end = start + seconds * 1000;
-  let churnAt = start;
-  let failedRecovery = false;
-  const maintain = async () => {
-    if (performance.now() >= churnAt) {
-      await child.churn(!failedRecovery);
-      const underPressure = await sibling.pressure(() => sample(h, start));
-      await write({ held: underPressure });
-      // The concurrent ping can queue a few bytes, but only this reply exceeds a MiB.
-      if (underPressure.invocationQueuedBytes < 1024 * 1024)
-        throw new Error("Paused 2 MiB reply not observed in the invocation queue");
-      held.push(underPressure);
-      failedRecovery = true;
-      churnAt += intervals.churnMs;
-    }
-    await child.probe();
-    const snapshot = await sample(h, start);
-    samples.push(snapshot);
-    await write({
-      elapsedMs: Math.round(performance.now() - start),
-      sample: snapshot,
-      custody: child.stats,
-      traffic: sibling.stats,
-    });
-  };
-  // Keep serving the sibling while a different member goes through recovery. Join both
-  // bounded operations on failure before dismantling the fixture underneath either one.
-  async function loop(period: number, maxGap: number, run: () => Promise<void>) {
+  async function maintain() {
+    const { sampleMs, churnMs, maxSampleGapMs } = intervals;
+    if (churnMs % sampleMs !== 0) throw new RangeError("Churn must align with maintenance ticks");
+    const ticksPerChurn = churnMs / sampleMs;
     let previous = start;
-    let target = start;
-    try {
-      while (target < end) {
-        if (stop) break;
-        const now = performance.now();
-        if (now - previous > maxGap)
-          throw new Error(`Sampling gap ${now - previous}ms exceeds ${maxGap}ms`);
-        previous = now;
-        await run();
-        target = Math.max(target + period, performance.now());
-        await Bun.sleep(Math.max(0, Math.ceil(Math.min(end, target) - performance.now())));
+    for (let tick = 0; ; tick++) {
+      const target = start + tick * sampleMs;
+      const wakeAt = Math.min(target, end);
+      let now = performance.now();
+      while (now < wakeAt) {
+        if (stop) return;
+        await Bun.sleep(Math.ceil(wakeAt - now));
+        now = performance.now();
       }
-      if (!stop && performance.now() - previous > maxGap)
-        throw new Error(`Final sampling gap exceeds ${maxGap}ms`);
-    } catch (error) {
-      stop = true;
-      throw error;
+      if (stop) return;
+      if (now - previous > maxSampleGapMs)
+        throw new Error(`Maintenance gap ${now - previous}ms exceeds ${maxSampleGapMs}ms`);
+      if (target >= end) return;
+      // Do not skip, replay, or rebase a tick that missed its slot.
+      if (now >= Math.min(target + sampleMs, end))
+        throw new Error(`Missed maintenance tick ${tick}: woke ${now - target}ms late`);
+      previous = now;
+
+      // Churn is part of every eighth tick, even if the timer initially woke early.
+      if (tick % ticksPerChurn === 0) {
+        await child.churn(tick === 0);
+        const underPressure = await sibling.pressure(() => sample(h, start));
+        await write({ held: underPressure });
+        // The concurrent ping can queue a few bytes, but only this reply exceeds a MiB.
+        if (underPressure.invocationQueuedBytes < 1024 * 1024)
+          throw new Error("Paused 2 MiB reply not observed in the invocation queue");
+        held.push(underPressure);
+      }
+      await child.probe();
+      const snapshot = await sample(h, start);
+      samples.push(snapshot);
+      await write({
+        elapsedMs: Math.round(performance.now() - start),
+        sample: snapshot,
+        custody: child.stats,
+        traffic: sibling.stats,
+      });
     }
   }
+  async function probe() {
+    const { probeMs, maxProbeGapMs } = intervals;
+    let previous = start;
+    let target = start;
+    while (target < end) {
+      if (stop) break;
+      const now = performance.now();
+      if (now - previous > maxProbeGapMs)
+        throw new Error(`Probe gap ${now - previous}ms exceeds ${maxProbeGapMs}ms`);
+      previous = now;
+      await sibling.probe();
+      target = Math.max(target + probeMs, performance.now());
+      await Bun.sleep(Math.max(0, Math.ceil(Math.min(end, target) - performance.now())));
+    }
+    if (!stop && performance.now() - previous > maxProbeGapMs)
+      throw new Error(`Final probe gap exceeds ${maxProbeGapMs}ms`);
+  }
+  // Keep serving the sibling while a different member goes through recovery. Join both
+  // bounded operations on failure before dismantling the fixture underneath either one.
+  const onLoopError = (error: unknown): never => {
+    stop = true;
+    throw error;
+  };
   const outcomes = await Promise.allSettled([
-    loop(intervals.probeMs, intervals.maxProbeGapMs, () => sibling.probe()),
-    loop(intervals.sampleMs, intervals.maxSampleGapMs, maintain),
+    probe().catch(onLoopError),
+    maintain().catch(onLoopError),
   ]);
   steadyMs = Math.round(performance.now() - start);
   for (const outcome of outcomes)
