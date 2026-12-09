@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -35,10 +35,19 @@ test("compiled Bun executables ignore .env and bunfig.toml in the working direct
     );
 
     const bin = await builtCli();
-    const go = await run([join(bin, "botlake-go"), "--version"], cwd);
+    expect((await readdir(bin)).toSorted()).toEqual(["bl", "botlake"]);
     const bl = await run([join(bin, "bl"), "--version"], cwd);
-    expect(JSON.parse(bl.stdout)).toEqual(JSON.parse(go.stdout));
-    expect(await run([join(bin, "botlake"), "--version"], cwd)).toEqual(go);
+    const botlake = await run([join(bin, "botlake"), "--version"], cwd);
+    const version = (await Bun.file(new URL("../../cli/VERSION", import.meta.url)).text()).trim();
+    expect(bl.stderr).toBe("");
+    expect(botlake.stderr).toBe("");
+    const buildId: unknown = expect.stringMatching(/\S/u);
+    expect(JSON.parse(bl.stdout)).toEqual({
+      cli_version: version,
+      cli_build_id: buildId,
+      protocol_version: 1,
+    });
+    expect(JSON.parse(botlake.stdout)).toEqual(JSON.parse(bl.stdout));
     expect(await Bun.file(marker).exists()).toBe(false);
 
     // The shipped executable cannot print its environment, so a probe built the same way does.

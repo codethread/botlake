@@ -366,7 +366,7 @@ test("built mail plugin stays off for the session in lakes whose Mail is too old
     ] as const) {
       await Bun.write(
         join(dir, "botlake"),
-        `#!/bin/sh\necho botlake >> ${JSON.stringify(calls)}\n${JSON.stringify(host.adminBin)} "$@"${filter}\n`,
+        `#!/bin/sh\necho botlake >> ${JSON.stringify(calls)}\n${JSON.stringify(host.botlakeBin)} "$@"${filter}\n`,
       );
       await chmod(join(dir, "botlake"), 0o755);
     }

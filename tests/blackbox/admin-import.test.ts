@@ -16,13 +16,13 @@ const dummyEndpoint = "http://127.0.0.1:1/v1/traces";
 // This tests the actual entrypoint and Bun's compiled module initialization, not source
 // text, startup timing or a production probe flag. `start` is the positive control.
 test("compiled admin commands leave the supervisor graph unevaluated", async () => {
-  const host = await system({ supervisor: "go", admin: "go" });
+  const host = await system();
   try {
     const { addon } = await buildRust(["--quiet"]);
     const stagedAddon = join(host.dir, "botlake-native.node");
     await copyFile(addon, stagedAddon);
     const probe = join(host.dir, "botlake-probe");
-    const version = await run(host.supervisorBin, ["--version"]);
+    const version = await run(host.botlakeBin, ["--version"]);
     expect(version.code).toBe(0);
     const { cli_build_id: buildId } = z
       .object({ cli_build_id: z.string().min(1) })
@@ -68,7 +68,7 @@ test("compiled admin commands leave the supervisor graph unevaluated", async () 
     await host.botlake(["lake", "start", "--workspace", workspace]);
     // Exercise both ordinary socket I/O and the native addon path for Git discovery.
     for (const args of [["status"], ["lake", "status"]]) {
-      const expected = await run(host.supervisorBin, args, host.home, workspace);
+      const expected = await run(host.botlakeBin, args, host.home, workspace);
       expect(expected).toMatchObject({ code: 0, stderr: "" });
       expect(await run(probe, args, host.home, workspace)).toEqual(expected);
     }
@@ -82,7 +82,6 @@ test("compiled admin commands leave the supervisor graph unevaluated", async () 
     const exportOn = { BL_TRAP_SUPERVISOR: undefined, BL_OTLP_ENDPOINT: dummyEndpoint };
     for (const args of [
       ["--version"],
-      ["completions", "zsh"],
       ["status"],
       ["inspect"],
       ["lake", "eval", "return 1"],
@@ -93,6 +92,10 @@ test("compiled admin commands leave the supervisor graph unevaluated", async () 
       expect(result.stderr).not.toContain(exporter);
       expect(result.stderr).not.toContain(trap);
     }
+    const completion = await run(probe, ["--completions", "zsh"], offline, host.dir, exportOn);
+    expect(completion).toMatchObject({ code: 0, stderr: "" });
+    expect(completion.stdout).toContain("compdef _botlake botlake");
+
     const offEnv = { BL_TRAP_SUPERVISOR: undefined };
     const daemon = Bun.spawn([probe, "start"], {
       cwd: host.dir,

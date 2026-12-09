@@ -9,10 +9,12 @@ import { buildSupervisor } from "./build-cli.ts";
 
 // CLI and npm releases are independent. npm-v0.7.5 was current when v0.3.4 shipped.
 const blTag = "v0.3.4";
-const goAdminTag = "v0.3.5";
+const flags = Bun.argv.slice(2);
+const legacyGoAdmin = flags[0] === "--legacy-go-admin";
+if (flags.length !== (legacyGoAdmin ? 1 : 0))
+  throw new Error("usage: bun scripts/test-compat.ts [--legacy-go-admin]");
+
 const cases = [
-  // Both admins can manage either supervisor on wire v1.
-  "go-admin-compat",
   // Invocations, drain, start/stop/restart, and typed errors.
   "standalone-lake",
   // Crash recovery and route publication.
@@ -27,9 +29,8 @@ const stage = await mkdtemp(join(tmpdir(), "botlake-compat-"));
 try {
   const candidate = (await capture(["git", "rev-parse", "HEAD"])).trim();
   const released = (await capture(["git", "rev-parse", `${blTag}^{commit}`])).trim();
-  const goRelease = (await capture(["git", "rev-parse", `${goAdminTag}^{commit}`])).trim();
   console.log(
-    `Candidate ${candidate}; released Go admin ${goAdminTag} (${goRelease}), bl ${blTag} (${released}), Core ${releasedCoreVersion}`,
+    `Candidate ${candidate}; released bl ${blTag} (${released}), Core ${releasedCoreVersion}`,
   );
 
   const archive = join(stage, "release.tar");
@@ -40,6 +41,7 @@ try {
     archive,
     released,
     "cli/bl",
+    // From the historical tag, not the candidate's cli/VERSION.
     "cli/internal/app/VERSION",
   ]);
   await run(["tar", "-xf", archive, "-C", stage]);
@@ -57,10 +59,44 @@ try {
   await copyFile(join(target, "debug/bl"), bl);
   await verifyTag(bl, blTag);
 
-  const goSource = join(stage, "go-release");
-  const goAdmin = join(stage, "botlake-go");
+  const goAdmin = legacyGoAdmin ? await buildReleasedGoAdmin(stage) : undefined;
+  await buildSupervisor(stage, candidate);
+  await run(
+    [
+      "bun",
+      "test",
+      // This case intentionally edits installed Core; it is not a released-peer test.
+      "--test-name-pattern",
+      "^(?!incompatible runner wire versions)",
+      ...(legacyGoAdmin ? ["go-admin-compat"] : cases).map(
+        (file) => `tests/blackbox/${file}.test.ts`,
+      ),
+    ],
+    { ...process.env, [compatBinEnv]: stage, BOTLAKE_TEST_GO_ADMIN: goAdmin },
+  );
+} finally {
+  await rm(stage, { recursive: true, force: true });
+}
+
+async function buildReleasedGoAdmin(destination: string): Promise<string> {
+  const tag = "v0.3.5";
+  const goRelease = (await capture(["git", "rev-parse", `${tag}^{commit}`])).trim();
+  console.log(`Released Go admin ${tag} (${goRelease})`);
+  const goSource = join(destination, "go-release");
+  const goAdmin = join(destination, "released-go-admin");
   await mkdir(goSource);
-  await run(["git", "archive", "--output", archive, goRelease, "cli"]);
+  const archive = join(goSource, "source.tar");
+  await run([
+    "git",
+    "archive",
+    "--output",
+    archive,
+    goRelease,
+    "cli/cmd",
+    "cli/internal",
+    "cli/go.mod",
+    "cli/go.sum",
+  ]);
   await run(["tar", "-xf", archive, "-C", goSource]);
   await run([
     "go",
@@ -72,22 +108,8 @@ try {
     goAdmin,
     "./cmd/botlake",
   ]);
-  await verifyTag(goAdmin, goAdminTag);
-
-  await buildSupervisor(stage, candidate);
-  await run(
-    [
-      "bun",
-      "test",
-      // This case intentionally edits installed Core; it is not a released-peer test.
-      "--test-name-pattern",
-      "^(?!incompatible runner wire versions)",
-      ...cases.map((file) => `tests/blackbox/${file}.test.ts`),
-    ],
-    { ...process.env, [compatBinEnv]: stage },
-  );
-} finally {
-  await rm(stage, { recursive: true, force: true });
+  await verifyTag(goAdmin, tag);
+  return goAdmin;
 }
 
 async function verifyTag(binary: string, tag: string): Promise<void> {

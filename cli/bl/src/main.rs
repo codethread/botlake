@@ -15,7 +15,7 @@ use std::{
     process::ExitCode,
 };
 
-const VERSION: &str = include_str!("../../internal/app/VERSION");
+const VERSION: &str = include_str!("../../VERSION");
 const BUILD_ID: &str = git_version::git_version!(
     args = ["--always", "--abbrev=40", "--exclude=*"],
     fallback = "development"

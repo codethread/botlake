@@ -16,7 +16,7 @@ brew tap codethread/botlake https://github.com/codethread/botlake
 brew install codethread/botlake/botlake
 ```
 
-The formula builds and installs the released `botlake` and `bl` from a source archive. Compilers are build-only; Bun remains a runtime dependency. Core and extensions stay in each lake's dependency installation, not in Homebrew.
+The formula builds and installs the released `botlake` and `bl` from a source archive. Compilers are build-only; Bun remains a runtime dependency. Core and extensions stay in each lake's dependency installation, not in Homebrew. CLI 0.4.0 targets macOS on Apple silicon; Linux and Intel Macs are unverified.
 
 Start the supervisor, then initialize and start a lake:
 
@@ -29,7 +29,7 @@ bl --workspace /absolute/path/to/project help
 
 Alternatively, run `botlake start` in a separate terminal instead of using Homebrew services. Installing the formula does not start services or activate extensions. See [workspace configuration](docs/usage.md) for dependency-install guidance when the project already has a Bun lockfile.
 
-Upgrade with `brew upgrade codethread/botlake/botlake`. A running supervisor keeps its old executable until restarted; restart it explicitly, then start its lakes again. For a Homebrew-managed supervisor, use `brew services restart codethread/botlake/botlake`. Restarting ends its managed processes, so finish active work first.
+Upgrade with `brew upgrade codethread/botlake/botlake`. A running supervisor keeps its old executable until restarted; restart it explicitly, then start its lakes again. For a Homebrew-managed supervisor, use `brew services restart codethread/botlake/botlake`. Restarting ends its managed processes, so finish active work first. Check the [CLI changelog](cli/CHANGELOG.md) for breaking changes, and regenerate [shell completion](docs/usage.md#shell-completion) when moving from 0.3.x.
 
 ## Development setup
 

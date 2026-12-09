@@ -1,0 +1,49 @@
+class Botlake < Formula
+  desc "Programmable lakes of connected nodes with structured CLI operations"
+  homepage "https://github.com/codethread/botlake"
+  url "@SOURCE_URL@"
+  sha256 "@SOURCE_SHA256@"
+  license "MIT"
+
+  depends_on "rust" => :build
+  depends_on arch: :arm64
+  depends_on :macos
+  depends_on "oven-sh/bun/bun"
+
+  resource "dependency-sources" do
+    url "@BUNDLE_URL@"
+    sha256 "@BUNDLE_SHA256@"
+  end
+
+  deny_network_access! :build
+
+  def install
+    sources = buildpath/"dependency-sources"
+    resource("dependency-sources").stage sources
+    system "bun", "scripts/release/homebrew/build.ts", sources, bin, version.to_s
+  end
+
+  service do
+    run [opt_bin/"botlake", "start"]
+    keep_alive true
+    environment_variables PATH: std_service_path_env
+    log_path var/"log/botlake.log"
+    error_log_path var/"log/botlake.log"
+  end
+
+  test do
+    versions = %w[botlake bl].map do |command|
+      system "/usr/bin/codesign", "--verify", "--strict", bin/command
+      output = JSON.parse(shell_output("#{bin}/#{command} --version"))
+      assert_equal version.to_s, output.fetch("cli_version")
+      assert_equal 1, output.fetch("protocol_version")
+      assert_equal "development", output.fetch("cli_build_id")
+      output
+    end
+    assert_equal versions.first, versions.last
+    assert_match(/^Usage:$/, shell_output("#{bin}/bl --help"))
+    assert_match(/^USAGE$/, shell_output("#{bin}/botlake --help"))
+    assert_match "compdef _bl bl", shell_output("#{bin}/bl --completions zsh")
+    assert_match "#compdef botlake", shell_output("#{bin}/botlake --completions zsh")
+  end
+end

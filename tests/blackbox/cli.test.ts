@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 
 import { z } from "zod";
 
-import { executables, selectedPairing } from "./fixtures/executables.ts";
+import { builtCli, executables } from "./fixtures/executables.ts";
 import { install, requestLine, system } from "./fixtures/system.ts";
 
 interface CliResult {
@@ -44,7 +44,7 @@ export default {name:"caller",activate(ctx){ctx.register(defineOp({name:"caller"
       ["lake", "start", "--workspace", workspace],
       "",
       { BL_ACTOR: "lake-startup" },
-      host.adminBin,
+      host.botlakeBin,
     );
     expect(started.code).toBe(0);
 
@@ -94,7 +94,7 @@ export default {name:"caller",activate(ctx){ctx.register(defineOp({name:"caller"
       ],
       "",
       {},
-      host.adminBin,
+      host.botlakeBin,
     );
     expect(evaluated.code).toBe(0);
     expect(evaluated.stderr).toContain("diagnostic");
@@ -110,7 +110,7 @@ export default {name:"caller",activate(ctx){ctx.register(defineOp({name:"caller"
       ],
       "",
       { BL_ACTOR: "eval-environment" },
-      host.adminBin,
+      host.botlakeBin,
     );
     expect(JSON.parse(evalCaller.stdout)).toEqual({
       forwarded: {
@@ -129,10 +129,10 @@ export default {name:"caller",activate(ctx){ctx.register(defineOp({name:"caller"
       ["lake", "eval", "--workspace", "nodes", "--identity", "invalid", "return null;"],
       "",
       {},
-      host.adminBin,
+      host.botlakeBin,
     );
     expect(evalIdentityFlag.code).toBe(1);
-    expect(evalIdentityFlag.stderr).toMatch(/(?:--identity|not defined: -identity)/u);
+    expect(evalIdentityFlag.stderr).toContain("Unrecognized flag: --identity");
     const rejected = await runCli(host, ["--workspace", "nodes", "--json", "eval", "return 1;"]);
     expect(rejected.code).toBe(1);
     expect(rejected.stdout).toBe("");
@@ -192,6 +192,25 @@ export default {name:"commands",activate(ctx){
       "deadline",
     );
 
+    // Released admins send null for requests without arguments; current ones omit it.
+    const hostStatus = await host.botlake(["host-status"]);
+    expect(hostStatus).toMatchObject({ members: 1 });
+    for (const options of [{}, { payload: null }]) {
+      expect(
+        JSON.parse(
+          await host.wire(
+            requestLine({
+              protocol_version: 1,
+              request_id: "host-status",
+              operation: "host-status",
+              ...options,
+            }),
+          ),
+        ),
+      ).toEqual({ ok: true, result: hostStatus });
+    }
+
+    // Invoke, unlike an optionless admin operation, requires an object payload.
     const invalid: unknown = JSON.parse(
       await host.wire(
         requestLine({
@@ -203,9 +222,9 @@ export default {name:"commands",activate(ctx){
         }),
       ),
     );
-    expect(invalid).toMatchObject({
+    expect(invalid).toEqual({
       ok: false,
-      error: { message: "invoke payload must be an object" },
+      error: { type: "error", code: "botlake", message: "invoke payload must be an object" },
     });
     expect(await host.bl("cli", "echo", { value: "still running" })).toBe("still running");
     const root = idResult.parse(await host.cli(["--workspace", "cli", "node", "add", "Root"]));
@@ -310,12 +329,9 @@ process.exit(Number(process.env.BIN_EXIT??0));
       exit: 0,
     });
     const args = ["--workspace", "literal", "@not-a-file", ":stdin", "--", "", "--help"];
-    // Go stops parsing at NAME; Bun accepts flags after NAME and consumes the first --.
-    const runArgs =
-      selectedPairing().admin === "bun"
-        ? ["probe", "--workspace", "executables", "--", ...args]
-        : ["--workspace", "executables", "probe", ...args];
-    const child = Bun.spawn([host.adminBin, "bin", "run", ...runArgs], {
+    // Flags can follow NAME; after the first -- they stay literal.
+    const runArgs = ["probe", "--workspace", "executables", "--", ...args];
+    const child = Bun.spawn([host.botlakeBin, "bin", "run", ...runArgs], {
       cwd: host.dir,
       env: { ...host.env, BIN_VALUE: "caller", BIN_EXIT: "7" },
       stdin: new Blob(["raw stdin\n"]),
@@ -341,11 +357,11 @@ process.exit(Number(process.env.BIN_EXIT??0));
       host,
       ["bin", "run", "--workspace", "executables", "probe"],
       true,
-      host.adminBin,
+      host.botlakeBin,
     );
     expect(terminal.code).toBe(0);
     expect(JSON.parse(terminal.output)).toMatchObject({ tty: true, columns: 64, input: null });
-    const cat = Bun.spawn([host.adminBin, "bin", "run", "--workspace", "executables", "cat"], {
+    const cat = Bun.spawn([host.botlakeBin, "bin", "run", "--workspace", "executables", "cat"], {
       cwd: host.dir,
       env: host.env,
       stdin: new Blob(["unquoted text\n"]),
@@ -372,7 +388,7 @@ process.exit(Number(process.env.BIN_EXIT??0));
 }
 
 test("Bun admin explains help and usage errors offline", async () => {
-  const { admin } = await executables({ supervisor: "bun", admin: "bun" });
+  const { botlake: admin } = executables(await builtCli());
   for (const path of [[], ["lake"], ["env"], ["bin"]]) {
     const help = runOffline(admin, [...path, "-h"]);
     expect(help).toMatchObject({ code: 0, stderr: "" });
@@ -423,7 +439,7 @@ test("Bun admin explains help and usage errors offline", async () => {
 }, 60000);
 
 test("lake start and restart report workspace selection failure without an audience warning", async () => {
-  const { admin } = await executables({ supervisor: "bun", admin: "bun" });
+  const { botlake: admin } = executables(await builtCli());
   const error = {
     code: "cli",
     details: null,
@@ -441,18 +457,17 @@ test("lake start and restart report workspace selection failure without an audie
   }
 }, 60000);
 
-test("Bun admin version accepts a trailing argument offline that Go rejects", async () => {
-  const { admin, supervisor: go } = await executables({ supervisor: "go", admin: "bun" });
+test("botlake --version works offline, even with a trailing argument", async () => {
+  const { botlake: admin } = executables(await builtCli());
   const args = ["--version", "extra"];
   const version = runOffline(admin, ["--version"]);
   expect(version).toMatchObject({ code: 0, stderr: "" });
   expect(cliVersion.parse(JSON.parse(version.stdout)).protocol_version).toBe(1);
   expect(runOffline(admin, args)).toEqual(version);
-  expect(runOffline(go, args)).toMatchObject({ code: 1, stdout: "" });
 }, 60000);
 
 test("botlake and bl provide separate offline completions", async () => {
-  const { admin, bl } = await executables({ supervisor: "bun", admin: "bun" });
+  const { botlake: admin, bl } = executables(await builtCli());
   for (const [shell, evalCompletion] of [
     ["zsh", "_botlake_lake_eval("],
     ["bash", "_botlake_lake_eval("],
@@ -516,7 +531,7 @@ test("botlake init bootstraps Batteries without replacing selected configuration
       ["init", "--workspace", workspace, "--name", "fresh"],
       "",
       {},
-      host.adminBin,
+      host.botlakeBin,
     );
     expect(initialized.code).toBe(0);
     expect(JSON.parse(initialized.stdout)).toMatchObject({ created: true, name: "fresh" });

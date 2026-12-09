@@ -25,7 +25,7 @@ const rssHeadroom = 32 * 1024 * 1024;
 const exitBudgetMs = 2_000;
 
 test("refused and stalled trace collectors neither block 1,000 real invocations nor prevent stop", async () => {
-  const host = await system({ supervisor: "bun", admin: "bun" });
+  const host = await system();
   const pending = Promise.withResolvers<Response>();
   const seen = Promise.withResolvers<void>();
   const hung = Bun.serve({

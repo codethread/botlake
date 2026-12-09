@@ -312,7 +312,7 @@ export const workAutoBot = createWorkAutoBot({agents, work});
   );
   run(join(root, "node_modules/.bin/tsc"), ["--project", join(config, "tsconfig.json")], config);
   await buildCli(bin);
-  const cliVersion = (await readFile(join(root, "cli/internal/app/VERSION"), "utf8")).trim();
+  const cliVersion = (await readFile(join(root, "cli/VERSION"), "utf8")).trim();
   for (const command of ["botlake", "bl"]) {
     const version: unknown = JSON.parse(run(join(bin, command), ["--version"], workspace));
     assertRecord(version, `${command} version`);
