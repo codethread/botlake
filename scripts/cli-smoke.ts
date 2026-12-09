@@ -192,7 +192,7 @@ async function auditOfflineHelp(): Promise<void> {
   ];
   const commands = [["--help"], ...paths.map((path) => [...path, "--help"])];
   for (const args of commands) {
-    const process = Bun.spawn([host.adminBin, ...args], {
+    const process = Bun.spawn([host.botlakeBin, ...args], {
       env: { ...host.env, BL_HOME: join(host.dir, "offline") },
       stdout: "pipe",
       stderr: "pipe",

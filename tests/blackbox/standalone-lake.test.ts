@@ -316,7 +316,7 @@ test("an overdue resource stop is force killed and releases its lease", async ()
     const secondEnv = { ...host.env, BL_HOME: secondHome };
     second = await host.startSupervisor(secondEnv);
     expect(
-      (await run(host.adminBin, ["lake", "start", "--workspace", workspace], secondEnv)).code,
+      (await run(host.botlakeBin, ["lake", "start", "--workspace", workspace], secondEnv)).code,
     ).toBe(0);
     await second.stop();
     second = undefined;
@@ -377,17 +377,17 @@ test("failed and competing starts do not publish or retain the database lease", 
     second = await host.startSupervisor(secondEnv);
     const alias = join(host.dir, "first-alias");
     await symlink(first, alias);
-    const rejected = await run(host.adminBin, ["lake", "start", "--workspace", alias], secondEnv);
+    const rejected = await run(host.botlakeBin, ["lake", "start", "--workspace", alias], secondEnv);
     expect(rejected.code).not.toBe(0);
     expect(rejected.stderr).toContain("already owned by another supervisor");
 
     await host.botlake(["lake", "stop", "--workspace", first]);
     expect(
-      (await run(host.adminBin, ["lake", "start", "--workspace", alias], secondEnv)).code,
+      (await run(host.botlakeBin, ["lake", "start", "--workspace", alias], secondEnv)).code,
     ).toBe(0);
-    expect((await run(host.adminBin, ["lake", "stop", "--workspace", alias], secondEnv)).code).toBe(
-      0,
-    );
+    expect(
+      (await run(host.botlakeBin, ["lake", "stop", "--workspace", alias], secondEnv)).code,
+    ).toBe(0);
     await second.stop();
     second = undefined;
   } finally {

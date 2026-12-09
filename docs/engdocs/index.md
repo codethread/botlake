@@ -2,7 +2,6 @@
 
 - [Overview, development and limits](overview.md)
 - [CLI and Homebrew releases](cli-release.md)
-- [Compare the Go and Bun supervisors](supervisor-comparison.md)
 
 ## Decisions
 

@@ -9,7 +9,7 @@ test("installed CLIs start and evaluate a lake without a global Core", async () 
     await host.botlake(["lake", "start", "--workspace", workspace]);
     const child = Bun.spawn(
       [
-        host.adminBin,
+        host.botlakeBin,
         "lake",
         "eval",
         "--workspace",

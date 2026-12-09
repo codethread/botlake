@@ -1,5 +1,132 @@
 [
   {
+    "version": "0.4.0",
+    "date": "2026-12-09",
+    "changes": [
+      {
+        "commit": "b179c1d",
+        "category": "changed",
+        "summary": "Replace the Go supervisor with a Bun executable",
+        "body": "botlake is now a compiled Bun executable with native process custody in Rust. Homebrew still builds it and bl from source, and no longer needs Go. Wire protocol 1 is unchanged, so the released bl and existing lakes keep working without a runtime or database change. In measurements of earlier builds on macOS arm64, the new supervisor used more memory than Go, simple admin commands took about 16 to 18 ms instead of 6 to 7 ms, and 99th-percentile relay latency was roughly two to four times Go's.",
+        "breaking": [],
+        "adoption": [
+          {
+            "requirement": "required",
+            "text": "Finish active work, upgrade with brew upgrade codethread/botlake/botlake, then restart the supervisor and start your lakes again. The upgrade alone leaves the old supervisor running; restarting it ends its managed processes."
+          },
+          {
+            "requirement": "required",
+            "text": "This release targets macOS on Apple silicon. Linux and Intel Macs are unverified; stay on 0.3.5 there."
+          }
+        ]
+      },
+      {
+        "commit": "b179c1d",
+        "category": "changed",
+        "summary": "Stricter botlake command line",
+        "body": "The command tree now owns parsing, help and usage errors. Existing commands keep their names and JSON results, apart from the changes below.",
+        "breaking": [
+          "botlake completions zsh is removed. Use botlake --completions zsh and bl --completions zsh; each script covers only its own command.",
+          "botlake bin run NAME reads flags that follow NAME as its own. Put the program's flags after --, as in botlake bin run NAME -- --help.",
+          "The help subcommand is removed. Use --help after any command instead of botlake help COMMAND.",
+          "Long flags need two dashes: --workspace works, -workspace does not.",
+          "botlake, botlake lake, botlake env and botlake bin without a subcommand still print help but exit 1.",
+          "Commands refuse an unknown BL_ERROR_FORMAT instead of using the default. Use plain, pretty or json. Help and --version still work."
+        ],
+        "adoption": [
+          {
+            "requirement": "required",
+            "text": "Regenerate zsh completion: write botlake --completions zsh and bl --completions zsh to separate files and source both after compinit."
+          },
+          {
+            "requirement": "required",
+            "text": "Add -- before program flags in scripts that call botlake bin run."
+          }
+        ]
+      },
+      {
+        "commit": "b179c1d",
+        "category": "added",
+        "summary": "Shell completion from each command",
+        "body": "botlake --completions accepts bash, zsh, fish and powershell. bl --completions accepts zsh. Both work offline.",
+        "breaking": [],
+        "adoption": [
+          {
+            "requirement": "optional",
+            "text": "Source the generated scripts from your shell configuration."
+          }
+        ]
+      },
+      {
+        "commit": "b179c1d",
+        "category": "added",
+        "summary": "Inspect and trace a running supervisor",
+        "body": "botlake inspect prints a read-only snapshot of lake states and recent transitions, in-flight calls, buffers, process custody, dropped log lines and memory. It answers even while a lake command is waiting. The supervisor logs JSON lines on stderr, reports every unintentional lake exit and keeps the last three crashed lakes' logs in BL_HOME/lake-crashes; they used to be deleted.",
+        "breaking": [],
+        "adoption": [
+          {
+            "requirement": "optional",
+            "text": "Set BL_OTLP_ENDPOINT to a full HTTP or HTTPS traces URL before botlake start to export OpenTelemetry spans. Export is off by default."
+          }
+        ]
+      },
+      {
+        "commit": "b179c1d",
+        "category": "fixed",
+        "summary": "Forward values exactly and refuse ambiguous requests",
+        "body": "Values passed between bl and a lake keep their original bytes, so integers beyond 2^53 are no longer rounded. A request line still incomplete after ten seconds is closed instead of run. When a caller disconnects, its quiet or pending call is cancelled promptly. Redirects from a lake are not followed, and a lake that sends a plain result inside a stream now ends the response without a terminal frame.",
+        "breaking": [
+          "Protocol member names must match exactly, including case, in requests, lake replies and bin plans. Repeated members and malformed UTF-8 are refused in wire messages. The released botlake and bl already comply; check only hand-written clients.",
+          "The supervisor holds at most 1,024 open calls across all lakes and refuses more with an error."
+        ],
+        "adoption": []
+      },
+      {
+        "commit": "b179c1d",
+        "category": "fixed",
+        "summary": "Contain lakes that hang, crash or fail to start",
+        "body": "A runner that hangs after stopping is killed after two seconds instead of holding its database lease. A runner that breaks off its stop is killed and reaped. A lake whose process exits during startup is never published, and calls stop reaching an exited lake sooner. Starting a lake during shutdown fails with supervisor is stopping. Workspace paths that differ only in case now select one lake on a case-insensitive filesystem.",
+        "breaking": [],
+        "adoption": []
+      },
+      {
+        "commit": "b179c1d",
+        "category": "changed",
+        "summary": "Isolate lake start --install",
+        "body": "An install locks only its own workspace, so other lakes can start and recover meanwhile. Up to 1 MiB of its output is kept, with any gap marked. If the supervisor cannot confirm that an install exited, it refuses to start that workspace until the supervisor is restarted.",
+        "breaking": [],
+        "adoption": []
+      },
+      {
+        "commit": "b179c1d",
+        "category": "changed",
+        "summary": "Protect managed processes from uncertain signals",
+        "body": "The supervisor no longer signals a process group once it has lost track of the group's leader; it reports that stop as uncertain. A custody fault refuses new launches in that workspace only and appears as custodyFaults in botlake status, where it used to end the supervisor. lake eval says when it could not stop its process group.",
+        "breaking": [
+          "A managed process receives its input as a private read-only file, or /dev/null when empty, instead of a pipe.",
+          "Relaunching with the same owner and key treats a missing environment variable and an empty one as different.",
+          "Command lookup through PATH accepts only executable regular files. Environment names containing = fail the launch."
+        ],
+        "adoption": []
+      },
+      {
+        "commit": "b179c1d",
+        "category": "changed",
+        "summary": "Make supervisor exits explicit",
+        "body": "A second termination signal ends a stuck shutdown with exit status 1. If the supervisor loses its instance lock or fails fatally, it tries to log the managed processes it leaves running and exits nonzero. A closed or stalled stderr reader no longer stops it; log lines are dropped and counted instead.",
+        "breaking": [
+          "botlake start refuses to run while BUN_FEATURE_FLAG_NO_ORPHANS is defined, even if empty."
+        ],
+        "adoption": [
+          {
+            "requirement": "required",
+            "text": "Remove BUN_FEATURE_FLAG_NO_ORPHANS from the supervisor's environment if you set it."
+          }
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.3.5",
     "date": "2026-12-08",
     "changes": [

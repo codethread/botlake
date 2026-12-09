@@ -5,40 +5,14 @@ import { join } from "node:path";
 
 import { buildCli } from "../../../scripts/build-cli.ts";
 
-type Implementation = "go" | "bun";
-
-export interface Pairing {
-  supervisor: Implementation;
-  admin: Implementation;
-}
-
 export interface Executables {
-  /** Runs `start`; chosen by BOTLAKE_SUPERVISOR. */
-  supervisor: string;
-  /** Runs every other `botlake` command; chosen by BOTLAKE_ADMIN. */
-  admin: string;
+  botlake: string;
   bl: string;
 }
 
-export function selectedPairing(): Pairing {
-  return {
-    supervisor: implementation("BOTLAKE_SUPERVISOR"),
-    admin: implementation("BOTLAKE_ADMIN"),
-  };
-}
-
-/** The CLIs this test run built, with the supervisor and admin implementations selected independently. */
-export async function executables(pairing = selectedPairing()): Promise<Executables> {
-  const bin = await builtCli();
-  const path = (selected: Implementation) =>
-    join(bin, selected === "go" ? "botlake-go" : "botlake");
-  return { supervisor: path(pairing.supervisor), admin: path(pairing.admin), bl: join(bin, "bl") };
-}
-
-function implementation(variable: "BOTLAKE_SUPERVISOR" | "BOTLAKE_ADMIN"): Implementation {
-  const value = process.env[variable] ?? "bun";
-  if (value === "go" || value === "bun") return value;
-  throw new Error(`${variable} must be go or bun, not ${JSON.stringify(value)}`);
+/** The two CLIs under a build or install prefix. */
+export function executables(bin: string): Executables {
+  return { botlake: join(bin, "botlake"), bl: join(bin, "bl") };
 }
 
 const builds = join(tmpdir(), "botlake-cli-builds");

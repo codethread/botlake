@@ -13,7 +13,7 @@ function terminal(host: Host, args: string[]) {
   const ended = Promise.withResolvers<void>();
   const waiters: { text: string; resolve: () => void }[] = [];
   let output = "";
-  const child = Bun.spawn([host.adminBin, ...args], {
+  const child = Bun.spawn([host.botlakeBin, ...args], {
     cwd: host.dir,
     env: { ...host.env, TERM: "xterm-256color", NO_COLOR: "1", BL_ERROR_FORMAT: "plain" },
     terminal: {

@@ -11,7 +11,7 @@ Extend a lake with a TypeScript module exporting an `Extension`: register typed 
 - [Configured local modules](usage.md#configured-local-modules)
 - [Applying configuration](usage.md#applying-configuration)
 - [Environment](usage.md#environment)
-- [Zsh completion](usage.md#zsh-completion)
+- [Shell completion](usage.md#shell-completion)
 
 ## Core
 

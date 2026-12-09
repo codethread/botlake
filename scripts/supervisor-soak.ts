@@ -1,10 +1,10 @@
 /**
- * bun scripts/supervisor-soak.ts SUPERVISOR ADMIN DURATION_SECONDS REPORT.json
+ * bun scripts/supervisor-soak.ts BOTLAKE DURATION_SECONDS REPORT.json
  *
  * Use absolute or cwd-relative paths to the release artifacts; the matching `bl` must be
- * beside ADMIN. Run from a bootstrapped checkout with a fresh report path. All lakes, DBs
- * and the supervisor's BL_HOME are disposable, under TMPDIR. The Bun admin and supervisor
- * must support `inspect`. Resource sampling supports macOS and Linux.
+ * beside BOTLAKE. Run from a bootstrapped checkout with a fresh report path. All lakes,
+ * DBs and the supervisor's BL_HOME are disposable, under TMPDIR. Resource sampling
+ * supports macOS and Linux.
  *
  * The verdict is fixed before startup (see the policy in REPORT.json.samples.jsonl):
  * keep one busy and one quiet invocation connected; deliver every numbered event and wake
@@ -35,21 +35,13 @@ import { startCustody } from "./soak/custody.ts";
 import { assess, policy, sample, type Sample } from "./soak/resources.ts";
 import { setupSibling, startTraffic } from "./soak/traffic.ts";
 
-const [supervisor, admin, seconds, reportPath] = z
-  .tuple([
-    z.string().min(1),
-    z.string().min(1),
-    z.coerce.number().int().positive().max(604800),
-    z.string().min(1),
-  ])
+const [botlake, seconds, reportPath] = z
+  .tuple([z.string().min(1), z.coerce.number().int().positive().max(604800), z.string().min(1)])
   .parse(Bun.argv.slice(2));
 const profile = seconds >= 86400 ? "day" : seconds >= 3600 ? "hour" : "short";
 const report = resolve(reportPath);
-const bins = {
-  supervisor: resolve(supervisor),
-  admin: resolve(admin),
-  bl: resolve(dirname(admin), "bl"),
-};
+const botlakeBin = resolve(botlake);
+const bins = { botlake: botlakeBin, bl: join(dirname(botlakeBin), "bl") };
 if (existsSync(report)) throw new Error(`Report already exists: ${report}`);
 const journalPath = `${report}.samples.jsonl`;
 const journal = await open(journalPath, "wx");

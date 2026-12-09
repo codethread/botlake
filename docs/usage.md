@@ -99,7 +99,7 @@ After editing `lake.ts`, configured modules or lake environment, use `botlake la
 
 If the replacement fails to start, the lake stays stopped. Restore the definition and dependency installation, then run `botlake lake start --workspace /absolute/workspace`.
 
-The Bun supervisor, built from source until its first release, also helps diagnose this: `botlake inspect` shows the lifecycle state, last exit and recent transitions of the supervisor's current lakes (up to 64), and logs from the three most recent unintentional lake exits are kept in `BL_HOME/lake-crashes/`.
+To diagnose a failure, run `botlake inspect` (CLI 0.4.0 or later). It shows the state, last exit and recent transitions of up to 64 of the supervisor's current lakes. Logs from the three most recent unintentional lake exits are kept in `BL_HOME/lake-crashes/`.
 
 ## Environment
 
@@ -118,33 +118,21 @@ botlake env remove MY_SETTING
 
 `add` replaces an existing value. These changes last until the supervisor exits and apply to new processes that inherit its environment, including new managed processes launched by an already-running lake. They do not affect running processes, `ctx.env.lake`, or `ctx.env.bl`. Avoid passing secrets as command arguments: they may be visible in shell history or process listings.
 
-## Zsh completion
+## Shell completion
 
-After installing or upgrading the CLIs, create a directory for the scripts:
+Each command prints its own script, offline. This needs CLI 0.4.0 or later; check with `botlake --version`. For zsh, generate both after installing or upgrading:
 
 ```sh
 mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/zsh"
-```
-
-The current Homebrew release uses Go `botlake`. Generate one script for both commands:
-
-```sh
-botlake completions zsh > "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/botlake.zsh"
-```
-
-If you installed the Bun build from this checkout, generate separate scripts instead:
-
-```sh
 botlake --completions zsh > "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/botlake.zsh"
 bl --completions zsh > "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/bl.zsh"
 ```
 
-In `~/.zshrc`, source the script after `compinit`:
+In `~/.zshrc`, source them after `compinit`:
 
 ```zsh
 source "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/botlake.zsh"
+source "${XDG_CACHE_HOME:-$HOME/.cache}/zsh/bl.zsh"
 ```
 
-With the Bun build, also source `"${XDG_CACHE_HOME:-$HOME/.cache}/zsh/bl.zsh"`.
-
-Generation works offline. Dynamic `bl` completion needs `jq` and a running lake. Bun `botlake` also accepts `bash`, `fish` and `powershell` with `--completions`.
+Completing `bl` operations needs `jq` and a running lake. `botlake --completions` also accepts `bash`, `fish` and `powershell`; `bl` supports only zsh.

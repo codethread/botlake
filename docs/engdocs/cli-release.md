@@ -1,10 +1,12 @@
 # Release the CLIs
 
-The `botlake` (Bun) and `bl` (Rust) executables share the version in [`cli/internal/app/VERSION`](../../cli/internal/app/VERSION). The `bl` crate is not published; its Cargo package version is not the CLI release version. CLI tags use `vVERSION`; npm Core and extension versions are independent.
+The `botlake` (Bun) and `bl` (Rust) executables share the version in [`cli/VERSION`](../../cli/VERSION). The `bl` crate is not published; its Cargo package version is not the CLI release version. CLI tags use `vVERSION`; npm Core and extension versions are independent.
 
-1. Work on a release branch. Check existing tags and releases before choosing a version. Update `cli/internal/app/VERSION` and curate `cli/changelog.json`, run `bun run changelog:generate`, and commit the candidate.
+Homebrew builds both executables from source on the user's machine; there are no prebuilt binaries or bottles. `botlake` embeds the Bun that compiles it, so qualify with Homebrew's Bun and Rust rather than only the versions mise pins. For 0.4.0 that means Bun 1.4.5 and Rust 1.100.1 on native macOS arm64. Requalify if Homebrew moves to another Bun before the release.
+
+1. Work on a release branch. Check existing tags and releases before choosing a version. Update `cli/VERSION` and curate `cli/changelog.json`, run `bun run changelog:generate`, and commit the candidate.
 2. Verify the candidate with `mise run verify`, which also builds the CLIs into `out/`, then run the [supervisor checks](#supervisor-checks). Qualify the exact commit you will tag; results from an earlier commit or from before a merge do not carry over.
-3. Build from an archive. Extract `git archive HEAD` into a clean directory outside any checkout. With the pinned toolchains on `PATH` and `prefix` set to a disposable absolute path, run from that directory, without installing the root workspace:
+3. Build from an archive. Extract `git archive HEAD` into a clean directory outside any checkout. With Homebrew's Bun and Rust first on `PATH` and `prefix` set to a disposable absolute path, run from that directory, without installing the root workspace:
 
    ```sh
    (cd cli/botlake && bun install --frozen-lockfile --ignore-scripts)
@@ -15,21 +17,21 @@ The `botlake` (Bun) and `bl` (Rust) executables share the version in [`cli/inter
    bun scripts/installed-cli-smoke.ts "$prefix/bin"
    ```
 
-   An archive build reports `development` as its `cli_build_id`. Build and smoke each shipping architecture natively. On macOS, check both installed files with `codesign --verify --strict`. Never use the host service for the smoke.
+   An archive build reports `development` as its `cli_build_id`. Build and smoke each shipping architecture natively; do not cross-compile. On macOS the build leaves both files ad hoc signed, with no Developer ID or notarization, and the smoke checks them with `codesign --verify --strict`. Never use the host service for the smoke.
 
 4. From a bootstrapped checkout, soak the installed archive binaries for 24 hours. Use a fresh report path:
 
    ```sh
-   bun scripts/supervisor-soak.ts "$prefix/bin/botlake" "$prefix/bin/botlake" 86400 REPORT.json
+   bun scripts/supervisor-soak.ts "$prefix/bin/botlake" 86400 REPORT.json
    ```
 
-   Only a final report with verdict `pass` and exit status 0 counts, not elapsed time or a live sample journal.
+   The matching `bl` must sit beside `botlake`. Only a final report with verdict `pass` and exit status 0 counts, not elapsed time or a live sample journal.
 
-5. Integrate and push the verified candidate. Create an annotated `vVERSION` tag at that exact commit, push the tag, and create the GitHub release with curated notes. A draft release may stay unpublished while verifying the formula.
+5. Integrate and push the verified candidate. Create an annotated `vVERSION` tag at that exact commit, push the tag, and create the GitHub release with curated notes. Record its provenance there: the commit, platform, Bun and Rust versions, checks run and soak verdict. A draft release may stay unpublished while verifying the formula.
 6. Download the tagged source archive and calculate its checksum:
 
    ```sh
-   version=0.2.0
+   version=$(cat cli/VERSION)
    state=$(mktemp -d)
    curl -fL "https://github.com/codethread/botlake/archive/refs/tags/v${version}.tar.gz" \
      -o "$state/botlake.tar.gz"
@@ -41,20 +43,34 @@ The `botlake` (Bun) and `bl` (Rust) executables share the version in [`cli/inter
 
 The formula update follows the tag because its checksum describes that tagged archive. Users install the formula from the tap's default branch, not from inside the release archive. See [installation](../../README.md#install-with-homebrew) for the public commands and explicit supervisor-restart guidance.
 
-## First release with the Bun supervisor
+## Formula change for 0.4.0
 
-The live formula builds Go from the last tag. Leave that recipe alone until it points at a tag that ships the Bun supervisor, then change it in the same commit:
+The live formula still builds the Go `botlake` from `v0.3.5`. Leave that recipe alone until the `v0.4.0` tag exists, then change it in the same commit as the URL and checksum:
 
-- Build both executables from source with the release build driver and install only `out/botlake` and `out/bl`. Remove the Go dependency; the driver must no longer build the Go reference.
-- Supply checksum-pinned npm and Cargo sources for an offline build. A frozen lockfile alone still downloads them.
-- Keep the service command and its `PATH`. Replace the `botlake completions zsh` assertion with checks of `botlake --completions zsh` and `bl --completions zsh`.
+- Build from source with `scripts/build-cli.ts` and install only `out/botlake` and `out/bl`. Drop the Go dependency; keep Rust build-only and Bun a runtime dependency.
+- Supply the npm and Cargo dependencies as a checksum-pinned source asset, so the build runs offline. A frozen lockfile alone still downloads them.
+- Keep the service command and its `PATH`. In the formula test, check `botlake --completions zsh` and `bl --completions zsh`; `botlake` no longer prints completion for `bl`.
+
+## Roll back
+
+Never move or replace a tag. Revert the formula commit on the default branch, which restores the previous URL, checksum and recipe together, then publish a fixed version. `brew upgrade` does not downgrade, so anyone already on the bad version must reinstall. If a supervisor from the previous release is still running, leave it running and reinstall only the commands; both releases speak protocol 1. Otherwise finish active work first, because stopping the supervisor ends its managed processes:
+
+```sh
+brew services stop codethread/botlake/botlake # or botlake stop, if you started it yourself
+brew update
+brew uninstall codethread/botlake/botlake
+brew install codethread/botlake/botlake
+```
+
+Then start the supervisor if you stopped it, and each lake from the environment it needs. The supervisor does not own lake databases or dependencies, so neither needs to change. Going from 0.4.0 back to 0.3.5 also restores its single completion script; regenerate it as that version's `botlake --help` describes.
 
 ## Supervisor checks
 
 `mise run verify` does not cover these. Also run them when changing the supervisor, its adapters or the Rust crates:
 
 ```sh
-bun run test:compat # released peers; needs their tags and registry access
+bun run test:compat # released bl and Core; needs their tags and registry access
+bun run test:compat --legacy-go-admin # released v0.3.5 Go admin; also needs Go, which mise does not pin
 (cd cli/botlake && bun run test:contract)
 (cd cli/botlake/test/contract && BOTLAKE_QUIET_CONTRACT=1 bun test transport/quiet.test.ts) # 310 s of silence
 bash cli/botlake/test/standalone-lake-host-contract.sh

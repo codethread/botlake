@@ -10,7 +10,7 @@ Botlake runs one lake per workspace. These layers cooperate, and each README or 
 | Extensions | One domain each; a lake selects them explicitly | Each `extensions/*/README.md`, or `botlake lake info` |
 | Harness plugins | Identity and mail adapters for native agent sessions | Each `plugins/*/README.md`, [native session protocol](../../packages/native-session/README.md) |
 
-The Go supervisor in `cli/cmd` and `cli/internal` is a reference, built as `out/botlake-go` for [comparison](supervisor-comparison.md). Homebrew still installs a Go release; the Bun supervisor is unreleased.
+The Bun supervisor first ships in CLI 0.4.0. What Homebrew installs is whatever tag [`Formula/botlake.rb`](../../Formula/botlake.rb) points at, which can be older than this checkout.
 
 Blackbox tests in `tests/blackbox` and the `scripts/*-smoke.ts` scripts drive real CLIs against disposable databases. The private `.botlake` workspace dogfoods the packages from this checkout.
 

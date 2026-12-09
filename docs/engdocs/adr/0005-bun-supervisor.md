@@ -1,6 +1,6 @@
 # 5. The supervisor is a compiled Bun executable with native custody
 
-Status: accepted 9 December 2026. Implemented in `cli/botlake` (TypeScript) and `cli/crates` (Rust). The Go supervisor stays buildable as a reference until a later change removes it.
+Status: accepted 9 December 2026. Implemented in `cli/botlake` (TypeScript) and `cli/crates` (Rust). CLI 0.4.0 is the first release to carry it and removes the Go supervisor it replaces; the [CLI changelog](../../../cli/CHANGELOG.md) lists what changed for users.
 
 ## Context
 
@@ -10,10 +10,11 @@ A supervisor holds client streams for days and keeps managed processes alive whi
 
 - **Runtime:** `botlake` is one Bun executable compiled with bytecode, built on Effect. Pure domain code, ports, application, adapters and entrypoints are separate layers, and Oxlint enforces their imports. The supervisor never imports `@botlake/core`; each lake installs its own.
 - **Lifecycle:** one pure XState machine per member chooses every command, and one interpreter executes them. Results carry the member's generation and are dropped once it has moved on.
-- **Wire contract:** both protocols stay at version 1. The contract is member names, the JSON value and presence of each member, frame order, size limits, `delivery` values, and an error's `type`, `code` and `details`. Key order, whitespace and most error prose are not. Forwarded values are the sender's original bytes. `bun run test:compat` checks released peers.
+- **Wire contract:** both protocols stay at version 1. The contract is member names, the JSON value and presence of each member, frame order, size limits, `delivery` values, and an error's `type`, `code` and `details`. Key order, whitespace and most error prose are not. Forwarded values are the sender's original bytes. `bun run test:compat` checks the released `bl` and Core, and `--legacy-go-admin` checks the last Go admin, v0.3.5.
 - **Native code:** process custody, owned jobs, file locks and workspace discovery live in Rust crates behind a coarse N-API addon embedded in the executable. `bl` shares the discovery crate.
 - **Failure:** each failure is contained in the smallest safe scope. Only an orderly shutdown terminates custody processes. A fatal exit refuses new launches, reports the live ones and leaves them running.
 - **Streams:** no stream has an idle timeout. The supervisor refuses calls loudly at its own limit of 1,024 open exchanges instead of queueing them.
+- **Distribution:** Homebrew builds both executables from source on the user's machine, where they are ad hoc signed. There are no prebuilt binaries. The executable embeds the Bun that compiled it, so Homebrew's Bun is part of what a release qualifies.
 
 ## Why
 
@@ -32,7 +33,7 @@ Probes on macOS arm64 with Bun 1.4.2 and 1.4.4 decided the main choices.
 
 ## Measured cost
 
-All figures are from one loaded macOS arm64 host. Each belongs to the build named, not to later builds or to the merge with main, and none is a guarantee.
+All figures are from one loaded macOS arm64 host. Each belongs to the build named, and none is a guarantee. Those builds predate 0.4.0 and pinned Bun 1.4.2, not the Bun 1.4.5 that 0.4.0 targets.
 
 **Relay tail latency misses the target of twice Go.** Raw socket-to-runner p99 at eight concurrent calls, Bun/Go in ms, from two reversed-order pairs on the first candidate (recorded in `a695383`):
 
@@ -63,13 +64,13 @@ On a clean-archive build under heavier load, p99 was 2.8 to 3.0 times Go's for s
 | `95c21f1`, the branch before its merge with main | 1 hour | Passed: 107.5 to 116.9 MiB |
 | `95c21f1` | 24 hours | Failed: one gap between pressure samples was 135.014 s (limit 135 s). The final stream and custody checks passed. |
 
-The 30-minute failure was neither reproduced nor explained. No leak was shown, and runs this short cannot exclude a slow one.
+The 30-minute failure was neither reproduced nor explained. No leak was shown, and runs this short cannot exclude a slow one. A release's own soak verdict is recorded in its GitHub release, not here.
 
 ## Consequences
 
 - The [supervisor limits](../overview.md#supervisor-limits) are accepted, not solved.
 - Custody must be the only reaper of its children, so `botlake start` refuses to run while `BUN_FEATURE_FLAG_NO_ORPHANS` is defined. Custody ships on a platform only after its wait-ownership proof passes there.
-- Only macOS arm64 ran the full set of checks, on `95c21f1`; the merged build needs its own run. Linux arm64 passed a subset on the earlier candidate and was not run on `95c21f1`. Linux x64 and macOS x64 are unverified. Linux needs glibc 2.34, kernel 5.4 and a visible `/proc`.
+- CLI 0.4.0 targets macOS arm64, the only platform that has run the full set of checks (on `95c21f1`). A release needs [its own run](../cli-release.md). Linux arm64 passed a subset on a build before the Effect rework and has not been tested since. Linux x64 and macOS x64 are unverified. Linux needs glibc 2.34, kernel 5.4 and a visible `/proc`.
 - Supervisor unit tests and adapter contracts are kept, unlike the usual cycle of deleting tests, because a long-lived process needs a fast regression check.
 - Effect's platform modules are marked unstable, so they are pinned and confined to adapters.
 - Later work has a place to attach. `LakeHost` carries members and each database lease is a per-member descriptor, which is where a [pool](0003-standalone-lakes-opt-in-pools.md) host fits. The custody crate does not depend on N-API, so a separate process could host it. Membership changes pass through one registry, where restoring lakes after a supervisor restart would attach.

@@ -12,8 +12,6 @@
       ],
       // Follow the same config as the Effect launcher, not just Knip's default Oxlint filename.
       "oxlint": { "config": ".oxlintrc.effect.json" },
-      // Go is installed by mise, not Bun.
-      "ignoreBinaries": ["go"],
       "ignoreDependencies": [
         // The custody proof requires the Rust addon staged by its build.
         "botlake-native.node",

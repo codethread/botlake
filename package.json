@@ -25,7 +25,6 @@
     "test": "bun test tests/blackbox --parallel --randomize",
     "test:compat": "bun scripts/test-compat.ts",
     "test:botlake": "cd cli/botlake && bun test",
-    "check:go": "cd cli && go vet ./...",
     "check:rust": "cd cli && cargo fmt --all --check && cargo clippy --workspace --locked --all-targets -- -D warnings"
   },
   "devDependencies": {
@@ -71,7 +70,7 @@
     ],
     "*.{json,jsonc,json5,md,markdown,mdx,yml,yaml,toml}": "oxfmt --write"
   },
-  "packageManager": "bun@1.4.2",
+  "packageManager": "bun@1.4.5",
   "patchedDependencies": {
     "xstate@5.33.3": "patches/xstate@5.33.3.patch"
   }

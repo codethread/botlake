@@ -20,8 +20,7 @@ export async function buildCli(destination: string, profile: "dev" | "release" =
   await mkdir(output, { recursive: true });
   const { bl, addon } = await buildRust([profile === "release" ? "--release" : "--quiet"]);
   await run(["install", "-m", "755", bl, join(output, "bl")], root);
-  // bl stamps the worktree revision (or "development" outside Git). Go's own VCS
-  // discovery can pick the main checkout when a linked worktree sits underneath it.
+  // Both CLIs use the same build ID, stamped by bl.
   const version: unknown = JSON.parse(await run([bl, "--version"], root));
   if (
     !record(version) ||
@@ -31,23 +30,9 @@ export async function buildCli(destination: string, profile: "dev" | "release" =
     throw new Error("bl --version did not report a cli_build_id");
   const buildId = version["cli_build_id"];
   await buildBunSupervisor(output, addon, buildId);
-  await run(
-    [
-      "go",
-      "build",
-      ...(profile === "dev" ? ["-trimpath"] : []),
-      "-ldflags",
-      `-X botlake/internal/app.packagedBuildID=${buildId}`,
-      "-o",
-      join(output, "botlake-go"),
-      "./cmd/botlake",
-    ],
-    join(root, "cli"),
-    profile === "dev" ? { ...process.env, GOPROXY: "off" } : process.env,
-  );
 }
 
-/** Build the candidate supervisor without building either client or the Go reference. */
+/** Build the candidate supervisor without building the bl client. */
 export async function buildSupervisor(destination: string, buildId: string): Promise<void> {
   const output = resolve(destination);
   await mkdir(output, { recursive: true });

@@ -3,7 +3,7 @@ import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { executables, type Executables, type Pairing } from "./executables.ts";
+import { builtCli, executables, type Executables } from "./executables.ts";
 
 export const source = resolve(import.meta.dir, "../../..");
 
@@ -31,10 +31,8 @@ export interface Supervisor {
 export interface System {
   dir: string;
   home: string;
-  /** Selected by BOTLAKE_SUPERVISOR; only ever runs `start`. */
-  supervisorBin: string;
-  /** Selected by BOTLAKE_ADMIN; also the `botlake` found through PATH. */
-  adminBin: string;
+  /** Used for both `start` and admin commands; also the `botlake` found through PATH. */
+  botlakeBin: string;
   blBin: string;
   env: Env;
   packages: Record<string, string>;
@@ -102,21 +100,11 @@ async function within<T>(pending: Promise<T>, ms: number, message: string): Prom
   }
 }
 
-export async function system(pairing?: Pairing): Promise<System> {
+export async function system(): Promise<System> {
   const compatBin = process.env[compatBinEnv];
-  if (compatBin === undefined) return systemWithExecutables(await executables(pairing));
-  const compatAdmin = (selected: "go" | "bun" | undefined) =>
-    join(compatBin, selected === "go" ? "botlake-go" : "botlake");
-  return createSystem(
-    {
-      supervisor: compatAdmin(pairing?.supervisor),
-      admin: compatAdmin(pairing?.admin),
-      bl: join(compatBin, "bl"),
-    },
-    {
-      packages: releasedPackages,
-    },
-  );
+  if (compatBin !== undefined)
+    return createSystem(executables(compatBin), { packages: releasedPackages });
+  return systemWithExecutables(executables(await builtCli()));
 }
 
 /** Exercise already-built artifacts (e.g. a clean-archive candidate) without rebuilding them. */
@@ -145,12 +133,12 @@ async function createSystem(bins: Executables, options: FixtureOptions): Promise
 async function setup(dir: string, bins: Executables, options: FixtureOptions): Promise<System> {
   const { commandTimeoutMs } = options;
   const home = join(dir, "botlake");
-  const { supervisor: supervisorBin, admin: adminBin, bl } = bins;
-  // PATH finds the selected admin as `botlake`. Tests may add fake programs beside `blBin`.
+  const { botlake: botlakeBin, bl } = bins;
+  // Tests may add fake programs beside `blBin`.
   const bin = join(dir, "bin");
   const blBin = join(bin, "bl");
   await mkdir(bin);
-  await symlink(adminBin, join(bin, "botlake"));
+  await symlink(botlakeBin, join(bin, "botlake"));
   await symlink(bl, blBin);
 
   async function pack(path: string, name: string): Promise<string> {
@@ -212,7 +200,7 @@ async function setup(dir: string, bins: Executables, options: FixtureOptions): P
   async function startSupervisor(supervisorEnv: Env): Promise<Supervisor> {
     // Keep diagnostics without waiting for stderr EOF from any descendants.
     const stderr = Bun.file(join(dir, `supervisor-${++supervisorCount}.stderr`));
-    const daemon = Bun.spawn([supervisorBin, "start"], {
+    const daemon = Bun.spawn([botlakeBin, "start"], {
       env: supervisorEnv,
       stdout: "pipe",
       stderr,
@@ -239,7 +227,7 @@ async function setup(dir: string, bins: Executables, options: FixtureOptions): P
     } catch (cause) {
       kill();
       await daemon.exited;
-      throw new Error(`${supervisorBin} start did not become ready:\n${await stderr.text()}`, {
+      throw new Error(`${botlakeBin} start did not become ready:\n${await stderr.text()}`, {
         cause,
       });
     } finally {
@@ -251,7 +239,7 @@ async function setup(dir: string, bins: Executables, options: FixtureOptions): P
       const stopAndWait = async () => {
         if (running()) {
           if (issueStop === undefined)
-            await run(adminBin, ["stop"], true, supervisorEnv, admin.signal);
+            await run(botlakeBin, ["stop"], true, supervisorEnv, admin.signal);
           else await issueStop();
         }
         await daemon.exited;
@@ -322,8 +310,7 @@ async function setup(dir: string, bins: Executables, options: FixtureOptions): P
   return {
     dir,
     home,
-    supervisorBin,
-    adminBin,
+    botlakeBin,
     blBin,
     env,
     packages,
@@ -349,7 +336,7 @@ async function setup(dir: string, bins: Executables, options: FixtureOptions): P
       await install(path, { ...packages, zod: "^4.6.7" }, commandTimeoutMs);
       return path;
     },
-    botlake: (args, ok) => run(adminBin, args, ok),
+    botlake: (args, ok) => run(botlakeBin, args, ok),
     bl: (workspace, op, input, ok) =>
       run(blBin, ["--workspace", workspace, "--input", JSON.stringify(input), op], ok),
     cli: (args, ok) => run(blBin, args, ok),
