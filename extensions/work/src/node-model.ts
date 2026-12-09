@@ -84,7 +84,7 @@ export const gatePolicySchema = z.object({
   timeoutMs: z.number().int().positive(),
 });
 const evidence = { evidence: jsonObjectSchema.optional() };
-export const gateAttemptSchema = z.object({
+const gateAttemptSchema = z.object({
   at: z.iso.datetime(),
   outcome: z.enum(["failed", "errored"]),
   message: text,

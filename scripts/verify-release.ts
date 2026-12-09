@@ -54,12 +54,15 @@ if (values.help) {
 Verify every public Botlake runtime package, its archive contents, a fresh consumer
 install and disposable SQLite operation. Default mode checks exact versions on npm
 before installing them. --packed installs the locally packed archives instead.
+Both modes require mise and network access to check the locked Rust workspace.
 
 Published mode reports all available and unavailable artifacts together, then exits
 without publishing or attempting duplicate publication when the release is partial.
 The archive directory defaults to dist/release.`);
   process.exit(0);
 }
+
+run("mise", ["run", "check:advisories"], root);
 
 const archives = resolve(root, values.archives);
 const license = await readFile(join(root, "LICENSE"), "utf8");
@@ -352,27 +355,14 @@ export const workAutoBot = createWorkAutoBot({agents, work});
     },
   ]);
   assert.equal(
-    info.extensions.length,
+    info.extensionPaths.length,
     packages.filter(({ directory }) => directory.startsWith("extensions/")).length,
   );
-  assert.deepEqual(
-    info.extensions
-      .filter(({ name, packageJson }) => name !== "ui" && packageJson === null)
-      .map(({ name }) => name),
-    [],
-    "Only the external UI descriptor may lack direct package provenance",
-  );
-  for (const extension of info.extensions) {
-    assert.equal(extension.specifier, null);
-    assert.equal(extension.module, null);
-    for (const path of [extension.source, extension.packageJson]) {
-      if (path === null) continue;
-      assert.ok(
-        path.startsWith(`${installedRoot}${sep}`),
-        `Lake resolved outside the fresh consumer: ${path}`,
-      );
-    }
-  }
+  for (const path of info.extensionPaths.flat())
+    assert.ok(
+      path.startsWith(`${installedRoot}${sep}`),
+      `Lake resolved outside the fresh consumer: ${path}`,
+    );
   const created = nodeResult(
     JSON.parse(
       run(
@@ -450,7 +440,7 @@ export const workAutoBot = createWorkAutoBot({agents, work});
   assert.equal(acknowledged["status"], "acknowledged");
   const uiHelp = run(
     join(bin, "botlake"),
-    ["bin", "run", "--workspace", workspace, "ui", "--help"],
+    ["bin", "run", "--workspace", workspace, "ui", "--", "--help"],
     workspace,
     env,
   );
@@ -538,13 +528,7 @@ function registryMetadata(value: unknown): RegistryMetadata {
 
 function lakeInfo(value: unknown): {
   packageJson: string;
-  extensions: Array<{
-    name: string;
-    specifier: null;
-    module: null;
-    source: string | null;
-    packageJson: string | null;
-  }>;
+  extensionPaths: string[][];
 } {
   assertRecord(value, "lake info");
   const packageJson = value["packageJson"];
@@ -553,20 +537,20 @@ function lakeInfo(value: unknown): {
   assert.ok(Array.isArray(extensions), "lake extensions must be an array");
   return {
     packageJson,
-    extensions: extensions.map((extension) => {
+    extensionPaths: extensions.map((extension) => {
       assertRecord(extension, "lake extension");
-      const name = extension["name"];
+      assertNonEmptyString(extension["name"], "extension name");
       const specifier = extension["specifier"];
       const module = extension["module"];
       const source = extension["source"];
       const extensionPackageJson = extension["packageJson"];
-      assertNonEmptyString(name, "extension name");
       assert.equal(specifier, null);
       assert.equal(module, null);
-      if (source !== null) assertNonEmptyString(source, "extension source");
-      if (extensionPackageJson !== null)
-        assertNonEmptyString(extensionPackageJson, "extension packageJson");
-      return { name, specifier, module, source, packageJson: extensionPackageJson };
+      // ct-config accepts extension-ui ^0.1.3. Its factory first supplied a source in 0.1.4.
+      if (extension["name"] === "ui" && source === null && extensionPackageJson === null) return [];
+      assertNonEmptyString(source, "extension source");
+      assertNonEmptyString(extensionPackageJson, "extension packageJson");
+      return [source, extensionPackageJson];
     }),
   };
 }

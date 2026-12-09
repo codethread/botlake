@@ -1,14 +1,16 @@
 # Overview
 
-Botlake runs one lake per workspace. Three layers cooperate, and each README or directory below is the place to start reading:
+Botlake runs one lake per workspace. These layers cooperate, and each README or directory below is the place to start reading:
 
 | Layer | Owns | Start at |
 | --- | --- | --- |
-| Supervisor (`botlake`, Go) | Lake routing, generations, admission and process custody | `cli/cmd/botlake`, `cli/internal` |
+| Supervisor (`botlake`, Bun with a Rust addon) | Lake routing, generations, admission and process custody | `cli/botlake/src/entrypoints`, `cli/crates` |
 | Client (`bl`, Rust) | Invoking a lake's structured operations | `cli/bl` |
 | Lake (Bun process) | One SQLite graph, operations, events, wakes and the extension API | [Core](../../packages/core/README.md) |
 | Extensions | One domain each; a lake selects them explicitly | Each `extensions/*/README.md`, or `botlake lake info` |
 | Harness plugins | Identity and mail adapters for native agent sessions | Each `plugins/*/README.md`, [native session protocol](../../packages/native-session/README.md) |
+
+The Go supervisor in `cli/cmd` and `cli/internal` is a reference, built as `out/botlake-go` for [comparison](supervisor-comparison.md). Homebrew still installs a Go release; the Bun supervisor is unreleased.
 
 Blackbox tests in `tests/blackbox` and the `scripts/*-smoke.ts` scripts drive real CLIs against disposable databases. The private `.botlake` workspace dogfoods the packages from this checkout.
 
@@ -20,18 +22,43 @@ Botlake began as a port of [millstrand](https://github.com/codethread/millstrand
 
 - **Shared lake:** linked worktrees use the main checkout's `.botlake` configuration and `world.db`, so the running lake does not load a worktree's changes.
 - **After a Core, extension or `.botlake` change:** run `botlake lake restart`.
+- **Supervisor dependencies:** `cli/botlake` sits outside the root Bun workspace with its own `bun.lock`. `bl` and the addon share the Cargo workspace in `cli/`.
 - **After a CLI change:** run `bun run build:cli`. `bl` changes apply at the next invocation; `botlake` changes also need the supervisor replaced.
 - **Replacing the supervisor** ends process custody and stops every lake on the host. Get authorization first, then start the lakes again.
+
+### Inspect a running supervisor
+
+`botlake inspect` prints a read-only snapshot: member states and recent transitions, in-flight calls, buffers, custody, dropped log lines and memory. It takes no lifecycle lock, so it still answers when a lake command is waiting. Each sample holds at most 64 entries and reports the full count. The memory figures overlap, so do not add them.
+
+Logs are JSON lines on stderr. The three most recent crashed-lake logs are kept in `BL_HOME/lake-crashes/`. Set `BL_OTLP_ENDPOINT` to a full OTLP traces URL to export spans; export is off by default.
 
 ## Limits
 
 These are deliberate gaps, not defects:
 
 - **Data:** only the current database generation is supported. There are no migrations and no compatibility layer.
-- **Setup:** `botlake init` writes empty configuration; it installs and selects nothing. Durable auto-start registration is not implemented.
+- **Setup:** `botlake init` selects Batteries and installs its dependencies, unless a root `bun.lock` exists. Durable auto-start registration is not implemented.
 - **Deadlines:** operation deadlines signal cancellation cooperatively. Evaluation runs in a separate caller-side process with an enforced deadline; it is trusted code, not a sandbox, and completed mutations stay committed when a script fails.
 - **Delivery:** wakes and crash-recovered Cron actions are at least once. Deduplicate external effects using occurrence IDs.
-- **Custody:** process custody lasts for the supervisor's lifetime. A lake restart adopts retained processes; replacing the supervisor does not.
+- **Custody:** process custody lasts for the supervisor's lifetime. A lake restart adopts retained processes; replacing the supervisor does not. An orderly stop sends `SIGTERM` to each process group, then `SIGKILL` two seconds later. A fatal supervisor exit leaves them running.
 - **Agents:** managed launches are headless, and provider defaults do not bypass approval prompts. Caller-sensitive seat visibility, live alias registration and arbitrary overlays are not implemented.
 - **Work:** there is no dashboard, automatic dispatch or notification delivery. Cross-lake identity replication is not implemented.
 - **Provider tests:** they use deterministic subprocess fixtures, so a configured model name does not prove the CLI or model is installed.
+
+### Supervisor limits
+
+The [supervisor decision](adr/0005-bun-supervisor.md) records the measured costs. These limits are accepted:
+
+- **Lifecycle lock:** starts, stops, restarts, `lake status` and `lake info` share one lock. A runner that survives `SIGKILL`, or a filesystem that stops answering, can hold it without limit. Running calls continue, and a second termination signal still exits.
+- **Runner launch:** Bun spawns a runner synchronously, so a filesystem stall at that moment can block the whole supervisor. This has not been measured.
+- **Custody threads:** custody calls and owned jobs share four native threads across all workspaces. A launch stalled on a hung filesystem can delay the others.
+- **Stalled readers:** a client that stops reading keeps its upstream slot, even after its lake has gone. When all 1,024 slots are held, calls to healthy lakes are refused. `inspect` marks such calls `blockedOnReader`.
+- **Crash loops:** each unintentional exit gets one replacement, with no backoff, so a lake that crashes after every start loops. A replacement that fails to start is not retried.
+- **Exiting lakes:** a call admitted while its runner is exiting can fail with `delivery uncertain`, because the route stays published until exit handling finishes.
+- **Orphaned descendants:** when a managed process exits on its own, descendants left in its group keep running, and neither cancel nor shutdown signals them.
+- **Renamed workspaces:** renaming a workspace directory strands its managed processes until the supervisor shuts down.
+- **Retained state:** custody ledgers and acknowledged records last for the supervisor's lifetime. If a crash log cannot be archived, its run directory stays behind.
+- **Fatal reports:** the report of surviving processes has two seconds, so it can be incomplete. During an orderly stop it can also list a process that the stop then terminates.
+- **Instance lock:** checking the lock and removing the socket are separate system calls. If the lock path is replaced between them, the old supervisor can remove its successor's socket.
+- **Endless rejections:** a lake's rejection body is read until 4 MiB without a deadline.
+- **Failed evaluation:** `lake eval` reports the original failure, not later failures while its process is cleaned up.

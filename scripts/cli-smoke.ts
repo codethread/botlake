@@ -1,15 +1,11 @@
-// Usage: bun scripts/cli-smoke.ts [WORLD_DB]
-// Audits help and exercises every operation in a fresh disposable lake. With WORLD_DB (such as the
-// main checkout's .botlake/world.db), repeats that on this checkout's lake configuration over a copy
-// of the database. Opt-in: the copy is real data, so its pending work can launch agents.
+// Run against a fresh lake and a clone of a disposable seed. Never activate a copied live lake.
 import { Database } from "bun:sqlite";
 import assert from "node:assert/strict";
-import { cp } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 
 import { z } from "zod";
 
-import { source, system } from "../tests/blackbox/fixtures/system.ts";
+import { install, system } from "../tests/blackbox/fixtures/system.ts";
 import { writeWorkflowExtension } from "../tests/blackbox/fixtures/workflows.ts";
 
 const commandSchema: z.ZodType<Command> = z.lazy(() =>
@@ -61,67 +57,121 @@ const expected = [
   "work-agent",
   "workflow",
 ].toSorted();
-// Pack/install outside the checkout. The source lake is read-only; mutations target copies.
-const snapshot = Bun.argv[2] === undefined ? undefined : resolve(Bun.argv[2]);
+if (Bun.argv.length !== 2)
+  throw new Error("Usage: bun scripts/cli-smoke.ts (disposable data only)");
 const host = await system();
 const measurements: Record<string, unknown> = {};
 try {
   await auditOfflineHelp();
-  const fresh = await host.workspace("cli-smoke", [
-    "@botlake/extension-batteries",
-    "@botlake/extension-identity",
-    "@botlake/extension-diary",
-    "@botlake/extension-flags",
-    "@botlake/extension-agents",
-    "@botlake/extension-work",
-    "./work-agents.ts",
-    "./workflow-extension.ts",
-    "@botlake/extension-cron",
-  ]);
-  await Bun.write(
-    join(fresh, "work-agents.ts"),
-    'import {workAgents} from "@botlake/extension-work-agents"; export default workAgents({checkIntervalMs:60000});',
-  );
-  await writeWorkflowExtension(fresh, ["@botlake/extension-workflow/examples/parallel"]);
+  const fresh = await smokeWorkspace("cli-smoke");
   await host.botlake(["lake", "start", "--workspace", fresh]);
+  assert.equal(nodePage.parse(await call("cli-smoke", "node", { command: "list" })).total, 0);
   await audit("cli-smoke");
   await exercise("cli-smoke", fresh);
 
-  if (snapshot !== undefined) await exerciseSnapshot(snapshot);
+  const seed = await smokeWorkspace("cli-seed");
+  const clone = await smokeWorkspace("cli-clone");
+  await host.botlake(["lake", "start", "--workspace", seed]);
+  await call("cli-seed", "node", { command: "add", title: "Sample project" });
+  const task = identifier.parse(
+    await call("cli-seed", "work", { command: "create", title: "Seed finished work" }),
+  );
+  await call("cli-seed", "work", { command: "close", id: task.id });
+  const message = identifier.parse(
+    await call("cli-seed", "mail", {
+      command: "send",
+      to: "smoke-recipient",
+      subject: "Seed completion notice",
+      body: "This synthetic task is finished.",
+      about: task.id,
+    }),
+  );
+  const listNodes = { command: "list", limit: 3 };
+  const seeded = nodePage.parse(await call("cli-seed", "node", listNodes));
+  assert.equal(seeded.total, 3);
+  await host.botlake(["lake", "stop", "--workspace", seed]);
+  // SQLite writes a consistent standalone snapshot; don't copy WAL files or lake config.
+  const database = new Database(join(seed, ".botlake/world.db"), { readonly: true });
+  try {
+    database.run("VACUUM INTO ?", [join(clone, ".botlake/world.db")]);
+  } finally {
+    database.close();
+  }
+
+  await host.botlake(["lake", "start", "--workspace", clone]);
+  await audit("cli-clone", [...expected, "mail"].toSorted());
+  const cloned = nodePage.parse(await call("cli-clone", "node", listNodes));
+  assert.deepEqual(cloned, seeded);
+  const mail = z.object({ about: z.array(z.string()) });
+  assert.deepEqual(
+    mail.parse(await call("cli-clone", "mail", { command: "read", id: message.id })).about,
+    [task.id],
+  );
+  measurements["cloneNodes"] = cloned.total;
+  await exercise("cli-clone", clone);
   console.log(JSON.stringify({ ok: true, measurements }));
 } finally {
   await host.close();
 }
 
-async function exerciseSnapshot(path: string): Promise<void> {
-  const clone = await host.workspace("cli-clone", []);
-  await cp(join(source, ".botlake"), join(clone, ".botlake"), {
-    recursive: true,
-    filter: (file) =>
-      !["node_modules", "world.db", "world.db-wal", "world.db-shm"].includes(
-        file.split("/").at(-1) ?? "",
-      ),
-  });
-  // serialize() uses SQLite's consistent online backup, including committed WAL data.
-  const database = new Database(path, { readonly: true });
-  try {
-    await Bun.write(join(clone, ".botlake/world.db"), database.serialize());
-  } finally {
-    database.close();
-  }
-  await writeWorkflowExtension(clone, ["@botlake/extension-workflow/examples/parallel"]);
-  await Bun.write(
-    join(clone, ".botlake/src/workflow.ts"),
-    'export { default } from "../../workflow-extension.ts";\n',
+async function smokeWorkspace(name: "cli-smoke" | "cli-seed" | "cli-clone"): Promise<string> {
+  const workspace = join(host.dir, name);
+  const config = join(workspace, ".botlake");
+  // The seed only selects data extensions: no agent reconciliation or workflow wakes to copy.
+  const exerciseLake = name !== "cli-seed";
+  const defaults = ["batteries", "identity", "work"];
+  if (name !== "cli-smoke") defaults.push("mail");
+  if (exerciseLake) defaults.push("cron", "diary", "flags");
+  const packages = [
+    "@botlake/core",
+    "@botlake/native-session",
+    ...[
+      ...defaults,
+      // Package dependency of Work, not selected in this fixture.
+      "references",
+      ...(exerciseLake ? ["agents", "work-agents", "workflow"] : []),
+    ].map((extension) => `@botlake/extension-${extension}`),
+  ];
+  const dependencies = Object.fromEntries(
+    packages.map((pkg) => {
+      const tarball = host.packages[pkg];
+      assert.ok(tarball !== undefined, `Missing packed package ${pkg}`);
+      return [pkg, tarball];
+    }),
   );
-  const clonedLake = z
-    .object({ name: z.string() })
-    .parse(await host.botlake(["lake", "start", "--workspace", clone])).name;
-  await audit(clonedLake, [...expected, "mail"].toSorted());
-  const cloned = nodePage.parse(await call(clonedLake, "node", { command: "list", limit: 3 }));
-  assert.ok(cloned.total > 0, "The cloned lake must retain real data");
-  measurements["cloneNodes"] = cloned.total;
-  await exercise(clonedLake, clone);
+  await install(config, {
+    ...dependencies,
+    ...(exerciseLake ? { xstate: "5.33.3", zod: "^4.6.7" } : {}),
+  });
+  const imports = defaults.map(
+    (extension) => `import ${extension} from "@botlake/extension-${extension}";`,
+  );
+  const extensions = [...defaults];
+  if (exerciseLake) {
+    await writeWorkflowExtension(config, ["@botlake/extension-workflow/examples/parallel"]);
+    imports.push(
+      'import { agents } from "@botlake/extension-agents";',
+      'import { workAgents } from "@botlake/extension-work-agents";',
+      'import workflow from "./workflow-extension.ts";',
+    );
+    extensions.push(
+      "agents({ providers: [] })",
+      "workAgents({ checkIntervalMs: 60_000 })",
+      "workflow",
+    );
+  }
+  await Bun.write(
+    join(config, "lake.ts"),
+    `import { createLake } from "@botlake/core";
+${imports.join("\n")}
+
+export const lake = createLake({
+  name: ${JSON.stringify(name)},
+  extensions: [${extensions.join(", ")}],
+});
+`,
+  );
+  return workspace;
 }
 
 async function auditOfflineHelp(): Promise<void> {
@@ -132,24 +182,17 @@ async function auditOfflineHelp(): Promise<void> {
     ["stop"],
     ["restart-host"],
     ["host-status"],
-    ["completions"],
-    ["completions", "zsh"],
+    ["env"],
+    ["env", "add"],
+    ["env", "remove"],
     ["lake"],
-    ...["start", "restart", "stop", "status", "list", "eval"].map((name) => ["lake", name]),
+    ...["start", "restart", "stop", "status", "info", "list", "eval"].map((name) => ["lake", name]),
     ["bin"],
     ...["list", "build", "run"].map((name) => ["bin", name]),
   ];
-  const commands = [
-    ["--help"],
-    ["help"],
-    ["bin", "--help", "build", "never-execute"],
-    ...paths.flatMap((path) => [
-      [...path, "--help"],
-      ["help", ...path],
-    ]),
-  ];
+  const commands = [["--help"], ...paths.map((path) => [...path, "--help"])];
   for (const args of commands) {
-    const process = Bun.spawn([host.botlakeBin, ...args], {
+    const process = Bun.spawn([host.adminBin, ...args], {
       env: { ...host.env, BL_HOME: join(host.dir, "offline") },
       stdout: "pipe",
       stderr: "pipe",
@@ -160,7 +203,7 @@ async function auditOfflineHelp(): Promise<void> {
       new Response(process.stderr).text(),
     ]);
     assert.equal(code, 0, `${args.join(" ")}: ${stderr}`);
-    assert.ok(stdout.includes("Usage:"));
+    assert.match(stdout, /^USAGE:?$/imu);
     assert.equal(stderr, "");
   }
   measurements["offlineHelpPaths"] = commands.length;

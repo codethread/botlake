@@ -2,17 +2,19 @@
 bun = "1.4.2"
 go = "1.26.8"
 rust = "1.100.1"
+"cargo:cargo-deny" = "0.22.3"
 
 # Repository bootstrap must not install unrelated global tools.
 [settings]
-enable_tools = ["bun", "go", "rust"]
+enable_tools = ["bun", "go", "rust", "cargo:cargo-deny"]
 
 # Shared by the tasks below, so only `bootstrap` prints the next steps.
 [tasks.prepare]
 hide = true
-description = "Restore agent skills, install workspace dependencies and build the Botlake CLIs"
+description = "Restore agent skills, install workspace and supervisor dependencies and build the Botlake CLIs"
 run = '''
 bun install --frozen-lockfile
+(cd cli/botlake && bun install --frozen-lockfile)
 bun run -- skillbox sync --frozen || {
   echo "If skillbox/lock.json is out of date, refresh it with: mise run skills" >&2
   exit 1
@@ -63,13 +65,14 @@ env -u BL_WORKSPACE botlake lake start
 '''
 
 [tasks.verify]
-description = "Run every check: types, lint, format, changelog, Go vet, Rust lints, Cargo tests and blackbox tests"
+description = "Run every check: types, lint, format, changelog, Go vet, Rust lints, Cargo, supervisor and blackbox tests"
 depends = ["prepare"]
 run = [
   "bun run check",
   "bun run check:go",
   "bun run check:rust",
-  "cargo test --manifest-path cli/bl/Cargo.toml --locked",
+  "cargo test --manifest-path cli/Cargo.toml --workspace --locked",
+  "bun run test:botlake",
   "bun run test",
 ]
 
@@ -123,3 +126,8 @@ echo "Review any skillbox/ diff, then commit the sources and skillbox/lock.json 
 description = "Build the self-contained Claude Code, Codex and Pi plugin marketplace into out/plugins"
 depends = ["prepare"]
 run = "bun scripts/plugins.ts"
+
+[tasks."check:advisories"]
+description = "Check the locked Rust workspace for advisories, licenses, bans and sources (requires network)"
+dir = "cli"
+run = "cargo-deny --manifest-path Cargo.toml --config deny.toml --locked check"

@@ -26,5 +26,5 @@
     "skipLibCheck": false
   },
   "include": ["**/*.ts", "**/*.mts", "**/*.cts", ".botlake/**/*.ts"],
-  "exclude": ["node_modules", "dist", "out", "coverage"]
+  "exclude": ["node_modules", "dist", "out", "coverage", "cli/botlake"]
 }

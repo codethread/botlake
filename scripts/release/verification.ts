@@ -36,7 +36,7 @@ export async function readVerification(
   return text === null ? null : verificationSchema.parse(JSON.parse(text));
 }
 
-export async function writeVerification(
+async function writeVerification(
   evidence: string,
   stage: Stage,
   state: Verification,

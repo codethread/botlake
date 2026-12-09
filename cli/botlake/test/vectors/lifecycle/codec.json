@@ -1,0 +1,37 @@
+{
+  "launch": {
+    "workspace": "/lake",
+    "socket": "/home/lake.sock",
+    "botlakeSocket": "/home/botlake.sock",
+    "generation": "generation-1",
+    "env": {
+      "Z": "<&>",
+      "A": "line sep ",
+      "é": "accent",
+      "😀": "astral",
+      "ﬀ": "above the surrogates",
+      "B": "\b\f\t\n\r\u0001\u001f\"\\/"
+    }
+  },
+  "controls": [
+    {
+      "generation": "generation-1",
+      "kind": "activate",
+      "v": 1
+    },
+    {
+      "finish_ms": 5000,
+      "generation": "generation-1",
+      "kind": "drain",
+      "reason": "restart",
+      "v": 1
+    },
+    {
+      "v": 1,
+      "generation": "generation-2",
+      "kind": "drain",
+      "reason": "stop",
+      "finish_ms": 5000
+    }
+  ]
+}

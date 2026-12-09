@@ -33,7 +33,7 @@ const packageMetadataSchema = z.compile(
 
 export const workspaceSchema = z.compile(z.looseObject({ botlake: configSchema }));
 
-export const extensionInfoSchema = z.compile(
+const extensionInfoSchema = z.compile(
   z.object({
     name: z.string(),
     description: z.string().nullable(),

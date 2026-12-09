@@ -35,7 +35,7 @@ export interface TopologySource {
   dependencyEdges: readonly TopologyEdge[];
 }
 
-export interface TopologyEdge {
+interface TopologyEdge {
   from: string;
   to: string;
 }

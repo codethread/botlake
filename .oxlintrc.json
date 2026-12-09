@@ -12,6 +12,10 @@
     "perf": "error"
   },
   "rules": {
+    "typescript/no-unnecessary-condition": [
+      "error",
+      { "allowConstantLoopConditions": "only-allowed-literals" }
+    ],
     "eqeqeq": ["error", "always"],
     "typescript/consistent-type-imports": "error",
     "typescript/no-explicit-any": "error",
@@ -112,6 +116,346 @@
       "files": ["tests/blackbox/**/*.ts"],
       "rules": {
         "import/max-dependencies": "off"
+      }
+    },
+    {
+      "files": ["cli/botlake/src/domain/**/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/ports/*", "**/application/*", "**/adapters/*", "**/entrypoints/*"],
+                "message": "The domain is pure: it imports only the domain."
+              },
+              {
+                "group": [
+                  "node:*",
+                  "!node:path",
+                  "bun",
+                  "bun:*",
+                  "assert",
+                  "buffer",
+                  "child_process",
+                  "crypto",
+                  "dgram",
+                  "dns",
+                  "events",
+                  "fs",
+                  "http",
+                  "http2",
+                  "https",
+                  "module",
+                  "net",
+                  "os",
+                  "perf_hooks",
+                  "process",
+                  "readline",
+                  "timers",
+                  "tls",
+                  "tty",
+                  "url",
+                  "util",
+                  "v8",
+                  "vm",
+                  "worker_threads",
+                  "zlib"
+                ],
+                "message": "Runtime APIs belong in adapters; take them through a port or an Effect service."
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "process",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "Bun",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "performance",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "crypto",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "fetch",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "setTimeout",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "setInterval",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "setImmediate",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "clearTimeout",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "clearInterval",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "Date",
+            "message": "Take time from Effect's Clock so it follows the test clock."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["cli/botlake/src/ports/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/application/*", "**/adapters/*", "**/entrypoints/*"],
+                "message": "Ports depend only on the domain."
+              },
+              {
+                "group": [
+                  "node:*",
+                  "!node:path",
+                  "bun",
+                  "bun:*",
+                  "assert",
+                  "buffer",
+                  "child_process",
+                  "crypto",
+                  "dgram",
+                  "dns",
+                  "events",
+                  "fs",
+                  "http",
+                  "http2",
+                  "https",
+                  "module",
+                  "net",
+                  "os",
+                  "perf_hooks",
+                  "process",
+                  "readline",
+                  "timers",
+                  "tls",
+                  "tty",
+                  "url",
+                  "util",
+                  "v8",
+                  "vm",
+                  "worker_threads",
+                  "zlib"
+                ],
+                "message": "Runtime APIs belong in adapters; take them through a port or an Effect service."
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "process",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "Bun",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "performance",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "crypto",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "fetch",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "setTimeout",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "setInterval",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "setImmediate",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "clearTimeout",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "clearInterval",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "Date",
+            "message": "Take time from Effect's Clock so it follows the test clock."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["cli/botlake/src/application/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/adapters/*", "**/entrypoints/*"],
+                "message": "The application reaches adapters only through ports."
+              },
+              {
+                "group": [
+                  "node:*",
+                  "!node:path",
+                  "bun",
+                  "bun:*",
+                  "assert",
+                  "buffer",
+                  "child_process",
+                  "crypto",
+                  "dgram",
+                  "dns",
+                  "events",
+                  "fs",
+                  "http",
+                  "http2",
+                  "https",
+                  "module",
+                  "net",
+                  "os",
+                  "perf_hooks",
+                  "process",
+                  "readline",
+                  "timers",
+                  "tls",
+                  "tty",
+                  "url",
+                  "util",
+                  "v8",
+                  "vm",
+                  "worker_threads",
+                  "zlib"
+                ],
+                "message": "Runtime APIs belong in adapters; take them through a port or an Effect service."
+              }
+            ]
+          }
+        ],
+        "no-restricted-globals": [
+          "error",
+          {
+            "name": "process",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "Bun",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "performance",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "crypto",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "fetch",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "setTimeout",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "setInterval",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "setImmediate",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "clearTimeout",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "clearInterval",
+            "message": "Runtime APIs belong in adapters; take them through a port or an Effect service (Clock for time)."
+          },
+          {
+            "name": "Date",
+            "message": "Take time from Effect's Clock so it follows the test clock."
+          }
+        ]
+      }
+    },
+    {
+      "files": ["cli/botlake/src/adapters/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": ["**/application/*", "**/entrypoints/*"],
+                "message": "Adapters implement ports; they do not import the application."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["cli/botlake/src/entrypoints/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "group": [
+                  "**/start.ts",
+                  "**/application/*",
+                  "!**/application/evaluation.ts",
+                  "**/adapters/*",
+                  "!**/adapters/filesystem.ts",
+                  "!**/adapters/jobs.ts",
+                  "!**/adapters/native.ts"
+                ],
+                "message": "Admin commands do not import the supervisor graph; main loads start.ts lazily."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["cli/botlake/src/entrypoints/start.ts"],
+      "rules": {
+        "no-restricted-imports": "off"
       }
     }
   ]
