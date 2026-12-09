@@ -5,6 +5,7 @@
     ".": {
       "entry": [
         "scripts/*.ts",
+        "scripts/release/homebrew/{build,bundle,render,smoke}.ts",
         "scripts/mail-graph/!({fixture,peers}).ts",
         "scripts/profiling/ts-hotpaths.ts",
         "cli/crates/custody/proof/{run,probe}.ts",

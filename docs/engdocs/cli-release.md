@@ -43,13 +43,31 @@ Homebrew builds both executables from source on the user's machine; there are no
 
 The formula update follows the tag because its checksum describes that tagged archive. Users install the formula from the tap's default branch, not from inside the release archive. See [installation](../../README.md#install-with-homebrew) for the public commands and explicit supervisor-restart guidance.
 
-## Formula change for 0.4.0
+## Build the Homebrew dependency resource
 
-The live formula still builds the Go `botlake` from `v0.3.5`. Leave that recipe alone until the `v0.4.0` tag exists, then change it in the same commit as the URL and checksum:
+Homebrew compiles the two executables locally. The tagged source provides the CLI code, lockfiles and XState patch. One immutable release asset provides the locked Rust and npm dependency sources for a network-free build. It contains neither Botlake executable.
 
-- Build from source with `scripts/build-cli.ts` and install only `out/botlake` and `out/bl`. Drop the Go dependency; keep Rust build-only and Bun a runtime dependency.
-- Supply the npm and Cargo dependencies as a checksum-pinned source asset, so the build runs offline. A frozen lockfile alone still downloads them.
-- Keep the service command and its `PATH`. In the formula test, check `botlake --completions zsh` and `bl --completions zsh`; `botlake` no longer prints completion for `bl`.
+Before tagging, rehearse on macOS arm64 with an archive of the candidate. Use a short temporary path for Unix sockets:
+
+```sh
+export PATH="$(brew --prefix rust)/bin:$(brew --prefix oven-sh/bun/bun)/bin:$PATH"
+state=$(mktemp -d /private/tmp/bl-brew.XXXXXX)
+p=scripts/release/homebrew
+git archive --prefix=botlake/ HEAD | gzip -n > "$state/source.tar.gz"
+bundle=$(bun "$p/bundle.ts" "$state/source.tar.gz" "$state")
+bun "$p/smoke.ts" "$state/source.tar.gz" "$bundle"
+```
+
+After pushing the tag, repeat with a new empty directory and **the downloaded tag archive** from step 6 instead of the local archive. The asset records the archive's checksum. Upload it under the generated basename without replacing an existing asset. Render the formula with the published URLs and verified checksums:
+
+```sh
+tag=v$(cat cli/VERSION)
+gh release upload "$tag" "$bundle"
+bun "$p/render.ts" "$tag" "$bundle" > "$state/botlake.rb"
+ruby -c "$state/botlake.rb"
+```
+
+Test the rendered formula in an isolated tap before installing it on a host that serves lakes. A draft release's assets are not public. Keep the default tap formula on its prior recipe until the tagged source, public asset and install have been verified.
 
 ## Roll back
 
