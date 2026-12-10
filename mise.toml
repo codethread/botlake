@@ -91,13 +91,15 @@ run = [
   "bun scripts/mail-graph/lifecycle-smoke.ts",
 ]
 
-[tasks."smoke:runtime-release"]
-description = "Smoke the runtime-release workflow (needs npm access and an unreleased version at HEAD)"
-run = "bun scripts/runtime-release-smoke.ts"
+[tasks.release]
+description = "Show what is unreleased, or release it: mise run release <runtime|plugins> <patch|minor|major>"
+quiet = true
+raw = true # ct confirms a major version at the terminal
+run = "bun scripts/release.ts"
 
-[tasks."smoke:plugin-release"]
-description = "Smoke the plugin-release workflow from HEAD (needs npm access)"
-run = "bun scripts/plugin-release-smoke.ts"
+[tasks."smoke:release"]
+description = "Rehearse releases against a disposable origin and npm; append --full to run every real check"
+run = "bun scripts/release-smoke.ts"
 
 [tasks."smoke:plugins"]
 description = "Smoke the harness plugins in throwaway Claude Code, Codex and Pi configs (no login or tokens); pass a built DIR or --only claude,codex,pi"

@@ -2,7 +2,7 @@
 
 This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.md) is separate.
 
-## 0.7.8 — Unreleased
+## Unreleased
 
 ## 0.7.7 — Run usage and cost
 

@@ -18,7 +18,7 @@ import {
   publicNames,
   registry,
 } from "./release/packages.ts";
-import { fail, record, succeeds } from "./release/shell.ts";
+import { record, Stop, succeeds } from "./release/shell.ts";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -26,16 +26,17 @@ const { values, positionals } = parseArgs({
 });
 const version = /^npm-v(\d+\.\d+\.\d+)$/u.exec(positionals[0] ?? "")?.[1];
 if (version === undefined)
-  fail("Usage: bun scripts/publish-runtime.ts npm-vVERSION [--dry-run]   (--dry-run only packs)");
+  throw new Stop(
+    "Usage: bun scripts/publish-runtime.ts npm-vVERSION [--dry-run]   (--dry-run only packs)",
+  );
 
 const root = join(import.meta.dirname, "..");
 if (!(await manifestVersions(root)).every((item) => item === version))
-  fail(`The public manifests do not all carry ${version}`);
-const heading = firstHeading(await readFile(join(root, "CHANGELOG.md"), "utf8"));
-if (heading?.version !== version || heading.title === "Unreleased")
-  fail(`CHANGELOG.md must open with a titled ## ${version} entry`);
+  throw new Stop(`The public manifests do not all carry ${version}`);
+if (firstHeading(await readFile(join(root, "CHANGELOG.md"), "utf8")) !== version)
+  throw new Stop(`CHANGELOG.md must open with a ## ${version} entry`);
 if (!succeeds(["merge-base", "--is-ancestor", "HEAD", "origin/main"], root))
-  fail("The tagged commit is not on origin/main");
+  throw new Stop("The tagged commit is not on origin/main");
 
 const archives = await mkdtemp(join(tmpdir(), "botlake-publish-"));
 try {

@@ -144,7 +144,7 @@
           "path": "skillbox/botlake/release"
         }
       ],
-      "sourceHash": "b017b898b036f1b59e33ea2f0145d08291dcb52258bdff99edf91dde3819e172"
+      "sourceHash": "1ceddce509709baf051e1fb94fc36c0d435ce8e996a2de6917fd2f2c94d704df"
     },
     "development": {
       "members": [
@@ -329,7 +329,7 @@
     "release": {
       "bundle": "botlake",
       "directory": "release",
-      "hash": "1563c1496d29cdeea5235207a1ca30af982b9b89fb36d408f4f847c46eb60977"
+      "hash": "dca0736722bd7850a2ed809e1d661f102816880f5b50b6f77adbd1ca4d2bbe72"
     },
     "agent-browser": {
       "bundle": "development",

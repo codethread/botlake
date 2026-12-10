@@ -3,27 +3,22 @@ name: release
 description: Use when asked to land a branch, release, publish or cut a version of Botlake's npm runtime packages, CLIs or harness plugins.
 ---
 
-# Release and land
+# Land and release
 
-Map the request to its entry point; each one owns its procedure.
+**Land:** run `wktree finish --title "type(scope): summary"` from the branch's worktree.
 
-| Term | Entry point | Tag |
-| --- | --- | --- |
-| Land a branch | Finish its worktree with the repository's finish policy (`wktree config explain` shows it). | none |
-| Release, publish or cut the runtime (npm) | Start the `runtime-release` workflow in this repository's lake, then follow `bl prime workflow`. | `npm-vX.Y.Z` |
-| Release the CLIs (`botlake`, `bl`) | `docs/engdocs/cli-release.md` | `vX.Y.Z` |
-| Release the harness plugins (Claude Code, Codex, Pi) | Start the `plugin-release` workflow in this repository's lake, then follow `bl prime workflow`. | `plugins-vX.Y.Z` on `dist-plugins` |
-
-"Release" alone means the npm runtime. Start it with the version main carries, the first `CHANGELOG.md` heading, unless ct names another:
+**Release:** from an up-to-date checkout of main, run `mise run release` to see what is unreleased, then release the target you worked on. ct asking is the approval; ask only when the target or bump is in doubt.
 
 ```sh
-bl workflow start runtime-release --input '{"version":"X.Y.Z"}'
+mise run release <runtime|plugins> <patch|minor>
 ```
 
-ct asking for a release is the approval; do not ask again. **Pushing an `npm-v*` tag publishes to npm**, so only the workflow's `release.ts tag` step pushes one. See `docs/engdocs/npm-release.md` for adding a package or a failed publish.
+| Bump    | When                               |
+| ------- | ---------------------------------- |
+| `minor` | a new feature or a breaking change |
+| `patch` | anything else users receive        |
+| `major` | ct declares 1.0 and runs it        |
 
-Test the plugins before releasing them with `mise run smoke:plugins`, which installs a build into throwaway Claude Code, Codex and Pi configs. Start a plugin release with the next version after the latest `plugins-v*` tag unless ct names one. Use `"approval":"ask"` only when ct asks to confirm the candidate first:
+Run it in the background: it takes many minutes. It is finished when it prints `Released and verified`. If it fails or is interrupted, do what it prints and rerun the same command; this is always safe. If it finished an earlier release instead, rerun it to release yours.
 
-```sh
-bl workflow start plugin-release --input '{"version":"X.Y.Z","approval":"granted"}'
-```
+For the CLIs (`botlake`, `bl`), follow `docs/engdocs/cli-release.md`.

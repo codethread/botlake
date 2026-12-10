@@ -23,6 +23,8 @@ Run `mise run` in a new checkout or worktree and follow the steps it prints. `mi
 5. delete tests
 6. align and prune docs
 
+Land, release or publish with the `release` skill. A change npm users will notice lands with its `CHANGELOG.md` entry under `## Unreleased`.
+
 ## Doc guidance
 
 - best docs are no docs, build on good DDD with well structured modules and folders.

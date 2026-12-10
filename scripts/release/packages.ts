@@ -65,12 +65,15 @@ export async function manifestVersions(root: string): Promise<string[]> {
   );
 }
 
-/** The newest changelog entry; a releasable one is titled, not "Unreleased". */
-export function firstHeading(changelog: string): { version: string; title: string } | null {
-  const match = /^## (\S+) — (.+)$/mu.exec(changelog);
-  return match?.[1] === undefined || match[2] === undefined
-    ? null
-    : { version: match[1], title: match[2] };
+/** What the newest changelog heading names: a version, or "Unreleased". */
+export function firstHeading(changelog: string): string | undefined {
+  return /^## (\S+)/mu.exec(changelog)?.[1];
+}
+
+/** The text under a leading ## Unreleased heading, or "" when there is nothing to release. */
+export function unreleasedEntry(changelog: string): string {
+  const [, newest = ""] = changelog.split(/^(?=## )/mu);
+  return newest.startsWith("## Unreleased\n") ? newest.slice("## Unreleased\n".length).trim() : "";
 }
 
 export async function packTree(tree: string, destination: string): Promise<void> {

@@ -1,77 +1,59 @@
-/** Process, git and extracted-tree helpers shared by the release scripts. */
-import { mkdir, rm, writeFile } from "node:fs/promises";
+/** Process and git helpers shared by the release scripts. publish-runtime.ts needs this to import no installed package. */
+import { openSync, realpathSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/** Every release script mode prints one of these and exits 0 when ok, 1 otherwise. */
-export interface Verdict {
-  ok: boolean;
-  message: string;
-  evidence?: Record<string, unknown>;
-}
-
-export function report(verdict: Verdict): never {
-  console.log(JSON.stringify(verdict, null, 2));
-  process.exit(verdict.ok ? 0 : 1);
-}
-
 export const bun = process.execPath;
-/** Extracted commits, reused across runs on this machine. */
-const trees = join(tmpdir(), "botlake-release");
+/** Holds one directory per release process, named by its pid, so a later run can tell which are stale. */
+export const scratchRoot = join(realpathSync(tmpdir()), "botlake-release");
+export const scratch = join(scratchRoot, String(process.pid));
 
-/** Extract a commit once per machine; packing needs no install, verification and builds do. */
-export async function materialize(repo: string, commit: string): Promise<string> {
-  const tree = join(trees, commit);
-  if (await exists(join(tree, ".extracted"))) return tree;
-  await rm(tree, { recursive: true, force: true });
-  await extract(repo, commit, tree);
-  await writeFile(join(tree, ".extracted"), "");
-  return tree;
+/** An expected stop whose message tells the caller what to do; printed without a stack. */
+export class Stop extends Error {}
+
+export function progress(message: string): void {
+  console.log(`[${new Date().toTimeString().slice(0, 8)}] ${message}`);
 }
 
-export async function extract(repo: string, commit: string, tree: string): Promise<void> {
-  await mkdir(tree, { recursive: true });
-  const archive = Bun.spawn(["git", "archive", commit], { cwd: repo, stdout: "pipe" });
-  const tar = Bun.spawn(["tar", "-x", "-C", tree], { stdin: archive.stdout });
-  if ((await archive.exited) !== 0 || (await tar.exited) !== 0)
-    throw new Error(`Could not extract ${commit}`);
-}
-
-export async function install(tree: string): Promise<void> {
-  if (await exists(join(tree, ".installed"))) return;
-  run([bun, "install", "--frozen-lockfile", "--ignore-scripts"], tree);
-  // build:cli compiles the Bun supervisor, whose package has its own lockfile.
-  const supervisor = join(tree, "cli/botlake");
-  if (await exists(join(supervisor, "bun.lock")))
-    run([bun, "install", "--frozen-lockfile", "--ignore-scripts"], supervisor);
-  await writeFile(join(tree, ".installed"), "");
-}
-
-export function run(
-  argv: string[],
-  cwd: string,
-  env: Record<string, string> = {},
-  stdin?: string,
-): string {
+/** Run a short command and return its stdout. */
+export function run(argv: string[], cwd: string, stdin?: string): string {
   const child = Bun.spawnSync(argv, {
     cwd,
-    env: { ...environment(), ...env },
+    env: environment(),
     stdin: stdin === undefined ? "ignore" : Buffer.from(stdin),
     stdout: "pipe",
     stderr: "pipe",
   });
   if (child.exitCode !== 0)
-    throw new Error(`${argv.join(" ")} failed in ${cwd}: ${tail(child.stderr.toString())}`);
+    throw new Stop(`${argv.join(" ")} failed in ${cwd}:\n${tail(child.stderr.toString())}`);
   return child.stdout.toString();
 }
 
-// Extracted trees carry the repository's mise.toml; trust them without recording trust globally.
-export function environment(): Record<string, string | undefined> {
-  return { ...process.env, MISE_TRUSTED_CONFIG_PATHS: trees };
+/** Run a long command with its output in a log file, shown only when it fails. */
+export async function step(title: string, argv: string[], cwd: string): Promise<void> {
+  await mkdir(scratch, { recursive: true });
+  const log = join(scratch, `${title.toLowerCase().replaceAll(/[^a-z0-9.]+/gu, "-")}.log`);
+  progress(`${title} (output: ${log})`);
+  const output = openSync(log, "w");
+  const child = Bun.spawn(argv, {
+    cwd,
+    env: environment(),
+    stdio: ["ignore", output, output],
+  });
+  if ((await child.exited) !== 0)
+    throw new Stop(`${title} failed. Full output: ${log}\n${tail(await Bun.file(log).text())}`);
 }
 
-export function git(args: string[], cwd: string, env?: Record<string, string>): string {
-  return run(["git", ...args], cwd, env);
+/** Queue a heavy command behind the other agents on this machine, where qlock is installed. */
+export function queued(argv: string[]): string[] {
+  return Bun.which("qlock") === null
+    ? argv
+    : ["qlock", "exec", "--lock", "/tmp/agent-cpu.lock", "-w", "-1", "--", ...argv];
+}
+
+export function git(args: string[], cwd: string, stdin?: string): string {
+  return run(["git", ...args], cwd, stdin).trimEnd();
 }
 
 export function succeeds(args: string[], cwd: string): boolean {
@@ -80,22 +62,17 @@ export function succeeds(args: string[], cwd: string): boolean {
   );
 }
 
-async function exists(path: string): Promise<boolean> {
-  return Bun.file(path).exists();
-}
-
-export function tail(text: string): string {
-  return text.trim().split("\n").slice(-12).join("\n");
-}
-
 export function record(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value))
     throw new Error("Expected a JSON object");
   return Object.fromEntries(Object.entries(value));
 }
 
-/** Usage errors exit 2 so probes can tell them from a failed condition. */
-export function fail(message: string): never {
-  console.error(message);
-  process.exit(2);
+export function tail(text: string): string {
+  return text.trim().split("\n").slice(-12).join("\n");
+}
+
+// Private worktrees carry the repository's mise.toml; trust them without recording trust globally.
+function environment(): Record<string, string | undefined> {
+  return { ...process.env, MISE_TRUSTED_CONFIG_PATHS: scratchRoot };
 }
