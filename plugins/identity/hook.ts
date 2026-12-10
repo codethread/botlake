@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { claude } from "./adapters/claude.ts";
 import { codex } from "./adapters/codex.ts";
+import { withSessionUsage } from "./adapters/contract.ts";
 import { hookEventSchema } from "./adapters/events.ts";
 import { reportNative } from "./session.ts";
 
@@ -13,7 +14,7 @@ try {
   const input = hookEventSchema.parse(await Bun.stdin.json());
   if (input.agent_id !== undefined) process.stdout.write("{}\n");
   else {
-    const event = adapter.decode(input);
+    const event = await withSessionUsage(adapter, adapter.decode(input), process.env);
     const report = await reportNative(event.observation, process.env, event.unmanaged);
     process.stdout.write(`${JSON.stringify(await adapter.deliver(event, report, process.env))}\n`);
   }

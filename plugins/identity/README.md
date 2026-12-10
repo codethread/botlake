@@ -8,9 +8,9 @@ The target workspace must select Identity, Flags and Agents. Discovery uses the 
 
 | Adapter | Identity delivery | Observations when supported by the host |
 | --- | --- | --- |
-| Pi | Prompt section (full-prompt fallback), shell env | Start/end, turns, tools, visible messages, reported usage, model/effort |
-| Codex | Session context; no hook shell-env export | Start/end, prompt/stop, tools, available user/final assistant text and model |
-| Claude | Session context; optional `CLAUDE_ENV_FILE` | Start/end, prompt/stop, tools, available user/final assistant text and model |
+| Pi | Prompt section (full-prompt fallback), shell env | Start/end, turns, tools, visible messages, one session usage figure at shutdown, model/effort |
+| Codex | Session context; no hook shell-env export | Start/end, prompt/stop, tools, available user/final assistant text, model and session token usage |
+| Claude | Session context; optional `CLAUDE_ENV_FILE` | Start/end, prompt/stop, tools, available user/final assistant text, model and session usage |
 
 Pi and Claude shell injection sets `BL_ACTOR` to the native identity and supplies `BL_AGENT_SEAT`, `BL_MODEL` and `BL_EFFORT` when known. Pi refreshes these on metadata changes and does not modify the status line; use `BL_ACTOR` in your own status-line configuration to display the identity. Codex and Claude hosts without `CLAUDE_ENV_FILE` receive guidance to invoke `bl --identity IDENTITY OP`; operation-specific `--by`, assignee and subject flags retain their separate meanings.
 
@@ -20,6 +20,10 @@ Missing metadata stays unknown; capabilities describe adapter support, not proof
 
 Native subagents appear only as tool calls in the caller's activity. Identified child callbacks are ignored; these adapters do not register child sessions or inspect their transcripts.
 
-Adapters report compact [run activity](../../extensions/agents/README.md#run-activity), including native session/transcript references. A turn is the outer prompt-to-stop/agent-end cycle; internal model iterations are not separately tracked. Messages and tool inputs become bounded excerpts; full transcripts, tool results and reasoning stay with the harness. Pi reports usage as supplied on completed assistant messages; hooks without usage fields leave it unknown.
+Adapters report compact [run activity](../../extensions/agents/README.md#run-activity), including native session/transcript references. A turn is the outer prompt-to-stop/agent-end cycle; internal model iterations are not separately tracked. Messages and tool inputs become bounded excerpts; full transcripts, tool results and reasoning stay with the harness. Each session reports one cumulative `session` usage figure, which the Agents extension keeps latest-wins:
+
+- Pi sums the usage its harness supplies on assistant messages and sends the per-process total at shutdown.
+- Claude and Codex hooks carry no usage, so Stop and SessionEnd read the end of `transcript_path` instead. Claude uses the last `cost-state` line (cost and tokens), an undocumented line written when the session exits, so an unresumed Claude Stop reports nothing. Codex uses the last `token_count` total (tokens only, no cost). Unrecognised or unreadable lines report nothing and never block the host.
+- Inside a managed run (`BL_RUN_REFERENCE`) Claude and Codex hooks report no usage; the run's settlement does.
 
 Database unavailability retains deterministic local identity and reports a tracking warning on stderr; it does not block native work. Without executed hooks, Botlake cannot inject context or observe unmanaged sessions. Managed output can still establish identity, labeled `agent/integration: output`. GUI support depends on that specific host executing the integration; installation alone proves nothing.

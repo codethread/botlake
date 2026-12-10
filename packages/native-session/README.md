@@ -6,4 +6,4 @@ Shared native-session protocol for Botlake adapters and extensions. No runtime a
 
 Activity is the last reported observation, not liveness, process ownership or completion. Missing metadata and unsupported events remain unknown.
 
-`runActivityDetailSchema` describes bounded tool/message observations and scoped harness-reported usage. `activityExcerpt()` caps searchable text at 2,048 characters and marks truncation. Adapters retain native session/transcript references rather than translating complete transcripts. `runUsageSchema` preserves unknown values as null and does not estimate prices or combine reports.
+`runActivityDetailSchema` describes bounded tool/message observations and scoped harness-reported usage. `activityExcerpt()` caps searchable text at 2,048 characters and marks truncation. Adapters retain native session/transcript references rather than translating complete transcripts. `runUsageSchema` preserves unknown values as null and does not estimate prices or combine reports. `claudeUsage()` and `codexUsage()` map those harnesses' session totals to it, so process output and transcripts yield the same units; unrecognised input returns null.

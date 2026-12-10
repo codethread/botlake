@@ -1,5 +1,5 @@
 import type { FlagDefinition } from "@botlake/extension-flags";
-import type { ProviderName } from "@botlake/native-session";
+import type { ProviderName, RunUsage } from "@botlake/native-session";
 import { z } from "zod";
 
 export type { ProviderName } from "@botlake/native-session";
@@ -58,6 +58,8 @@ export interface Outcome {
   result: string | null;
   sessionId: string | null;
   error: string | null;
+  /** Session-scope usage as the harness reports it; run activity owns the per-invocation figure. */
+  usage?: RunUsage | null;
 }
 
 export interface Provider {

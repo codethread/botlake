@@ -5,6 +5,7 @@ import { identityInstruction } from "@botlake/native-session";
 import { sessionEnvironment } from "../session.ts";
 import { contextOutput, type HookAdapter } from "./contract.ts";
 import { hookObservation } from "./events.ts";
+import { claudeSessionUsage } from "./usage.ts";
 
 export const claude: HookAdapter = {
   provider: "claude",
@@ -20,6 +21,7 @@ export const claude: HookAdapter = {
       },
     };
   },
+  sessionUsage: claudeSessionUsage,
   async deliver(event, report, env) {
     const path = env["CLAUDE_ENV_FILE"];
     if (event.nativeEvent === "SessionStart" && path !== undefined) {

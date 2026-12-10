@@ -6,6 +6,8 @@ import { basename, dirname, join } from "node:path";
 import { adjectives, animals, uniqueNamesGenerator } from "unique-names-generator";
 import { z } from "zod";
 
+export { claudeUsage, codexUsage } from "./usage.ts";
+
 const text = z.compile(z.string().trim().min(1));
 
 export const providerSchema = z.compile(z.string().trim().min(1));
@@ -82,6 +84,8 @@ export const runActivityDetailSchema = z.compile(
     z.strictObject({ kind: z.literal("usage"), ...turn, usage: runUsageSchema }),
   ]),
 );
+
+export type RunUsage = z.infer<typeof runUsageSchema>;
 
 export type RunActivityDetail = z.infer<typeof runActivityDetailSchema>;
 

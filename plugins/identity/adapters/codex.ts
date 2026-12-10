@@ -1,5 +1,6 @@
 import { contextOutput, type HookAdapter } from "./contract.ts";
 import { hookObservation } from "./events.ts";
+import { codexSessionUsage } from "./usage.ts";
 
 export const codex: HookAdapter = {
   provider: "codex",
@@ -15,6 +16,7 @@ export const codex: HookAdapter = {
       },
     };
   },
+  sessionUsage: codexSessionUsage,
   async deliver(event, report) {
     // Codex hooks cannot export identity into later tool shells; context is the native transport.
     return contextOutput(event, report);

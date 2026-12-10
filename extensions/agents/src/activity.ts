@@ -1,5 +1,11 @@
 import { Fault, q, sql, type Context, type Node } from "@botlake/core";
-import { providerSchema, type NativeRegistration } from "@botlake/native-session";
+import {
+  providerSchema,
+  runUsageSchema,
+  type NativeRegistration,
+  type RunActivityDetail,
+  type RunUsage,
+} from "@botlake/native-session";
 import { z } from "zod";
 
 import {
@@ -12,6 +18,7 @@ import {
 
 const headers = z.compile(z.array(runActivityStreamSchema));
 const events = z.compile(z.array(runActivityEventSchema));
+const totals = z.compile(z.object({ usage: z.string() }));
 const wakeSchema = z.compile(z.object({ id: z.string() }));
 const boundaries = {
   "session-start": "session-started",
@@ -20,6 +27,15 @@ const boundaries = {
   "agent-end": "turn-ended",
   metadata: null,
 } as const;
+/** Harnesses whose session figures cover every earlier invocation of the same native session. */
+const cumulativeProviders = new Set(["claude", "codex"]);
+const tokenFields = [
+  "inputTokens",
+  "outputTokens",
+  "cacheReadTokens",
+  "cacheWriteTokens",
+  "totalTokens",
+] as const;
 const headerColumns = sql`
   id, run_id AS run, invocation, identity, provider, session_id AS sessionId,
   session_path AS sessionPath, capabilities, started_at AS startedAt,
@@ -57,6 +73,12 @@ export const activityReadSchema = z.compile(
 
 export type ActivityRead = z.infer<typeof activityReadSchema>;
 
+type Stream = z.infer<typeof runActivityStreamSchema>;
+type Boundary = NonNullable<(typeof boundaries)[keyof typeof boundaries]>;
+type Entry =
+  | RunActivityDetail
+  | { kind: Boundary; turnId: string | null; summary: string; truncated: boolean };
+
 /** SQL owns log volume; one graph handle survives each stream's eventual expiry. */
 export class RunActivity {
   constructor(
@@ -74,8 +96,13 @@ export class RunActivity {
       );
       CREATE INDEX IF NOT EXISTS run_activity_runs ON run_activity(run_id);
       CREATE INDEX IF NOT EXISTS run_activity_identities ON run_activity(identity);
+      CREATE INDEX IF NOT EXISTS run_activity_sessions ON run_activity(session_id);
       CREATE INDEX IF NOT EXISTS run_activity_expiry ON run_activity(expires_at)
         WHERE expired_at IS NULL;
+      -- Unadjusted harness totals. They outlive event expiry: a later resume subtracts them.
+      CREATE TABLE IF NOT EXISTS run_activity_totals (
+        activity_id TEXT PRIMARY KEY REFERENCES run_activity(id), usage TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS run_activity_events (
         sequence INTEGER PRIMARY KEY AUTOINCREMENT,
         activity_id TEXT NOT NULL REFERENCES run_activity(id), at INTEGER NOT NULL,
@@ -186,34 +213,18 @@ export class RunActivity {
         input.event === "agent-end" || input.event === "session-end"
           ? [...details, ...boundary]
           : [...boundary, ...details];
-      for (const entry of rows) {
-        this.ctx.graph.db
-          .query(sql`
-          INSERT INTO run_activity_events(activity_id, at, kind, turn_id, call_id, tool, role, summary, outcome, truncated, usage)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `)
-          .run(
-            stream.id,
-            this.ctx.clock.now(),
-            entry.kind,
-            entry.turnId,
-            "callId" in entry ? entry.callId : null,
-            "tool" in entry ? entry.tool : null,
-            "role" in entry ? entry.role : null,
-            "summary" in entry ? entry.summary : "",
-            "outcome" in entry ? entry.outcome : null,
-            Number("truncated" in entry && entry.truncated),
-            "usage" in entry ? JSON.stringify(entry.usage) : null,
-          );
-      }
-      if (rows.length > 0)
-        this.ctx.graph.db
-          .query(sql`
-        UPDATE run_activity SET last_observed_at = ?, event_count = event_count + ? WHERE id = ?
-      `)
-          .run(this.ctx.clock.now(), rows.length, stream.id);
+      this.append(stream, rows);
       if (input.event === "session-end" && run.attributes[agentAttributes.external] === true)
         this.end(stream.id);
+    }, this.authority);
+  }
+
+  /** Usage a managed process reported in its output, recorded before its stream settles. */
+  recordUsage(run: Node, usage: RunUsage): void {
+    const reference = run.attributes[agentAttributes.activity];
+    if (typeof reference !== "string") return;
+    this.ctx.graph.atomic(() => {
+      this.append(this.header(reference), [{ kind: "usage", turnId: null, usage }]);
     }, this.authority);
   }
 
@@ -266,6 +277,69 @@ export class RunActivity {
 
   // -- Private helpers --
 
+  private append(stream: Stream, entries: Entry[]): void {
+    if (entries.length === 0) return;
+    const at = this.ctx.clock.now();
+    let added = entries.length;
+    for (const entry of entries) {
+      let usage = "usage" in entry ? entry.usage : null;
+      if (usage?.scope === "session") {
+        // A stream holds one session figure, so a later report replaces an earlier one.
+        added -= this.ctx.graph.db
+          .query(sql`
+          DELETE FROM run_activity_events
+          WHERE activity_id = ? AND kind = 'usage' AND json_extract(usage, '$.scope') = 'session'
+        `)
+          .run(stream.id).changes;
+        if (cumulativeProviders.has(stream.provider))
+          usage = this.invocationUsage(stream.id, usage);
+      }
+      this.ctx.graph.db
+        .query(sql`
+        INSERT INTO run_activity_events(activity_id, at, kind, turn_id, call_id, tool, role, summary, outcome, truncated, usage)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `)
+        .run(
+          stream.id,
+          at,
+          entry.kind,
+          entry.turnId,
+          "callId" in entry ? entry.callId : null,
+          "tool" in entry ? entry.tool : null,
+          "role" in entry ? entry.role : null,
+          "summary" in entry ? entry.summary : "",
+          "outcome" in entry ? entry.outcome : null,
+          Number("truncated" in entry && entry.truncated),
+          usage === null ? null : JSON.stringify(usage),
+        );
+    }
+    this.ctx.graph.db
+      .query(sql`
+      UPDATE run_activity SET last_observed_at = ?, event_count = event_count + ? WHERE id = ?
+    `)
+      .run(at, added, stream.id);
+  }
+
+  /** Keep the harness total, and return what it adds to the session's previous stream. */
+  private invocationUsage(id: string, total: RunUsage): RunUsage {
+    this.ctx.graph.db
+      .query(sql`INSERT OR REPLACE INTO run_activity_totals(activity_id, usage) VALUES (?, ?)`)
+      .run(id, JSON.stringify(total));
+    const previous = this.ctx.graph.db
+      .query(sql`
+      SELECT usage FROM run_activity_totals
+      JOIN run_activity AS earlier ON earlier.id = activity_id
+      JOIN run_activity AS current ON current.id = ?
+      WHERE earlier.provider = current.provider AND earlier.session_id = current.session_id
+        AND earlier.rowid < current.rowid
+      ORDER BY earlier.rowid DESC LIMIT 1
+    `)
+      .get(id);
+    return previous === null
+      ? total
+      : usageSince(total, runUsageSchema.parse(JSON.parse(totals.parse(previous).usage)));
+  }
+
   private resolve(id: string) {
     const run = this.ctx.graph.all({
       where: q.and(q.eq("id", id), q.eq(q.attr(agentAttributes.run), true)),
@@ -286,7 +360,7 @@ export class RunActivity {
   }
 
   private peek(
-    stream: z.infer<typeof runActivityStreamSchema>,
+    stream: Stream,
     { limit: pageLimit, showEvents, showStream }: Extract<ActivityRead, { operation: "peek" }>,
   ) {
     const recent = events
@@ -387,4 +461,23 @@ export class RunActivity {
       this.ctx.scheduler.cancel(`agents/activity/${id}`);
     }, this.authority);
   }
+}
+
+// -- Private helpers --
+
+function usageSince(total: RunUsage, previous: RunUsage): RunUsage {
+  const since = (now: number | null, before: number | null) =>
+    now === null || before === null ? null : now - before;
+  const tokens = tokenFields.map((field) => [field, since(total[field], previous[field])] as const);
+  const amount = since(total.cost?.amount ?? null, previous.cost?.amount ?? null);
+
+  // A total that shrank was reset by the harness, so it already covers only this invocation.
+  if ([amount, ...tokens.map(([, value]) => value)].some((value) => value !== null && value < 0))
+    return total;
+  return runUsageSchema.parse({
+    ...total,
+    ...Object.fromEntries(tokens),
+    // Trim binary floating point noise; harnesses report far coarser amounts.
+    cost: amount === null ? null : { ...total.cost, amount: Number(amount.toFixed(10)) },
+  });
 }

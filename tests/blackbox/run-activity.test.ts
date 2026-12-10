@@ -365,14 +365,49 @@ test("packed native plugins report tools, visible message excerpts and harness-r
       expect(exit).toBe(0);
       return stdout;
     }
+    // Minimal lines in the shape each host writes; the last totals are the session figure.
+    const transcripts = {
+      claude: [
+        `{"type":"cost-state","totalCostUSD":0.5,"modelUsage":{"a":{"inputTokens":1,"outputTokens":1,"cacheReadInputTokens":1,"cacheCreationInputTokens":1}}}`,
+        `{"type":"user"}`,
+        `{"type":"cost-state","sessionId":"s","totalCostUSD":0.25,"modelUsage":{"claude-a":{"inputTokens":10,"outputTokens":2,"thinkingTokens":1,"cacheReadInputTokens":100,"cacheCreationInputTokens":4,"costUSD":0.2},"claude-b":{"inputTokens":1,"outputTokens":2,"cacheReadInputTokens":1,"cacheCreationInputTokens":4,"costUSD":0.05}}}`,
+      ],
+      codex: [
+        `{"type":"event_msg","payload":{"type":"token_count","info":null}}`,
+        `{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"cached_input_tokens":800,"cache_write_input_tokens":0,"output_tokens":50,"reasoning_output_tokens":20,"total_tokens":1050}}}}`,
+        `{"type":"event_msg","payload":{"type":"task_complete"}}`,
+      ],
+    };
+    const sessionUsage = {
+      claude: {
+        scope: "session",
+        inputTokens: 11,
+        outputTokens: 4,
+        cacheReadTokens: 101,
+        cacheWriteTokens: 8,
+        totalTokens: 124,
+        cost: { amount: 0.25, currency: "USD" },
+      },
+      codex: {
+        scope: "session",
+        inputTokens: 200,
+        outputTokens: 50,
+        cacheReadTokens: 800,
+        cacheWriteTokens: 0,
+        totalTokens: 1050,
+        cost: null,
+      },
+    };
     for (const provider of ["codex", "claude"] as const) {
       const nativeSessionId = `${provider}-activity`;
+      const transcript = join(workspace, `${provider}.jsonl`);
+      await Bun.write(transcript, `${transcripts[provider].join("\n")}\n`);
       const send = (name: string, extra: Record<string, unknown> = {}) =>
         run(["bun", join(plugin, "hook.ts"), provider], {
           hook_event_name: name,
           session_id: nativeSessionId,
           cwd: workspace,
-          transcript_path: `/native/${provider}.jsonl`,
+          transcript_path: transcript,
           ...(provider === "codex" ? { turn_id: "turn" } : { prompt_id: "turn" }),
           ...extra,
         });
@@ -387,7 +422,7 @@ test("packed native plugins report tools, visible message excerpts and harness-r
             hook_event_name: "SessionStart",
             session_id: nativeSessionId,
             cwd: workspace,
-            transcript_path: `/native/${provider}.jsonl`,
+            transcript_path: transcript,
             prompt_id: "turn",
           },
           { CLAUDE_ENV_FILE: envFile },
@@ -454,7 +489,20 @@ test("packed native plugins report tools, visible message excerpts and harness-r
       const recorded = page.parse(
         await host.cli(["--workspace", "activity", "agent", "activity", "list", id]),
       );
-      expect(recorded.stream.sessionPath).toBe(`/native/${provider}.jsonl`);
+      expect(recorded.stream.sessionPath).toBe(transcript);
+      const usageEvents = z
+        .object({ events: z.array(z.object({ kind: z.string(), usage: z.unknown() })) })
+        .parse(
+          await host.bl("activity", "agent", {
+            command: "activity",
+            operation: "list",
+            id,
+            limit: 100,
+          }),
+        )
+        .events.filter((event) => event.kind === "usage");
+      // Stop snapshots and SessionEnd settles; the later session figure replaces the earlier.
+      expect(usageEvents.map((event) => event.usage)).toEqual([sessionUsage[provider]]);
       expect(
         recorded.events.filter((event) => event.kind === "message").map((event) => event.role),
       ).toEqual(["user", "assistant"]);
@@ -534,7 +582,7 @@ await emit("agent_end");await emit("session_shutdown");`,
       pi.recent.filter((event) => event.kind === "message").map((event) => event.summary),
     ).toEqual(["Investigate VPN access", "VPN findings"]);
     expect(pi.latestUsage).toEqual({
-      scope: "message",
+      scope: "session",
       inputTokens: 10,
       outputTokens: 5,
       cacheReadTokens: 2,
@@ -554,15 +602,8 @@ await emit("agent_end");await emit("session_shutdown");`,
           limit: 100,
         }),
       );
-    expect(usageRows.events.find((event) => event.kind === "usage")?.usage).toEqual({
-      scope: "message",
-      inputTokens: 0,
-      outputTokens: 0,
-      totalTokens: 0,
-      cacheReadTokens: null,
-      cacheWriteTokens: null,
-      cost: null,
-    });
+    // One session figure at shutdown replaces the per-message events.
+    expect(usageRows.events.filter((event) => event.kind === "usage")).toHaveLength(1);
     expect(
       await host.cli(["--workspace", "activity", "agent", "activity", "peek"], false),
     ).toContain("Required positional: target");

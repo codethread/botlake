@@ -566,6 +566,8 @@ export class Agents {
             integrationError = String(error);
           }
         }
+        if (outcome.usage !== undefined && outcome.usage !== null)
+          this.activity.recordUsage(this.run(run.id), outcome.usage);
 
         this.advance(
           run.id,

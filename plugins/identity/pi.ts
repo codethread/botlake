@@ -4,6 +4,7 @@ import {
   type NativeEvent,
   type NativeObservation,
   type RunActivityDetail,
+  type RunUsage,
 } from "@botlake/native-session";
 import { z } from "zod";
 
@@ -66,10 +67,36 @@ interface PiApi {
   ): void;
 }
 
+function emptyUsage() {
+  return {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    total: 0,
+    cost: null as number | null,
+    messages: 0,
+  };
+}
+
+function sessionUsage(used: ReturnType<typeof emptyUsage>): RunUsage {
+  return {
+    scope: "session",
+    inputTokens: used.input,
+    outputTokens: used.output,
+    cacheReadTokens: used.cacheRead,
+    cacheWriteTokens: used.cacheWrite,
+    totalTokens: used.total,
+    cost: used.cost === null ? null : { amount: used.cost, currency: "USD" },
+  };
+}
+
 export default function identityExtension(pi: PiApi): void {
   if (process.env["PI_SUBAGENT"] === "1" || process.env["PI_SUBAGENT_CHILD"] === "1") return;
   let managedSession = process.env["BL_NATIVE_SESSION_ID"];
   let turnId: string | undefined;
+  // Pi reports usage per message; one session figure for this process is sent at shutdown.
+  let used = emptyUsage();
   function observation(ctx: PiContext, event: NativeEvent): NativeObservation {
     return {
       provider: "pi",
@@ -169,23 +196,15 @@ export default function identityExtension(pi: PiApi): void {
             },
           ];
     const usage = usageSchema.safeParse(message.data.usage);
-    if (message.data.role === "assistant" && usage.success)
-      details.push({
-        kind: "usage",
-        turnId: turnId ?? null,
-        usage: {
-          scope: "message",
-          inputTokens: usage.data.input ?? null,
-          outputTokens: usage.data.output ?? null,
-          cacheReadTokens: usage.data.cacheRead ?? null,
-          cacheWriteTokens: usage.data.cacheWrite ?? null,
-          totalTokens: usage.data.totalTokens ?? null,
-          cost:
-            usage.data.cost === undefined
-              ? null
-              : { amount: usage.data.cost.total, currency: "USD" },
-        },
-      });
+    if (message.data.role === "assistant" && usage.success) {
+      used.input += usage.data.input ?? 0;
+      used.output += usage.data.output ?? 0;
+      used.cacheRead += usage.data.cacheRead ?? 0;
+      used.cacheWrite += usage.data.cacheWrite ?? 0;
+      used.total += usage.data.totalTokens ?? 0;
+      if (usage.data.cost !== undefined) used.cost = (used.cost ?? 0) + usage.data.cost.total;
+      used.messages += 1;
+    }
     if (details.length > 0) await report(ctx, "metadata", "message_end", details);
   });
   pi.on("model_select", async (_, ctx) => {
@@ -195,7 +214,14 @@ export default function identityExtension(pi: PiApi): void {
     await report(ctx, "metadata", "thinking_level_select");
   });
   pi.on("session_shutdown", async (_, ctx) => {
-    await report(ctx, "session-end", "session_shutdown");
+    const usage = used.messages === 0 ? undefined : sessionUsage(used);
+    used = emptyUsage();
+    await report(
+      ctx,
+      "session-end",
+      "session_shutdown",
+      usage === undefined ? [] : [{ kind: "usage", turnId: null, usage }],
+    );
   });
   pi.on("before_agent_start", async (event, ctx) => {
     const result = await report(ctx, "metadata", "before_agent_start");

@@ -1,3 +1,4 @@
+import { codexUsage } from "@botlake/native-session";
 import { z } from "zod";
 
 import { providerCommand, type BuiltinProviderOptions, type Provider } from "./contract.ts";
@@ -50,18 +51,23 @@ export function codex(options: BuiltinProviderOptions = {}): Provider {
         const failure = events.find(
           (event) => event["type"] === "turn.failed" || event["type"] === "error",
         );
-        return result(
-          exitCode === 0 && failure === undefined && decoded.error === null && observed !== null,
-          messages.at(-1)?.text,
-          sessionId,
-          exitCode !== 0
-            ? stderr.length > 0
-              ? stderr
-              : `Codex exited ${exitCode}`
-            : failure !== undefined
-              ? JSON.stringify(failure)
-              : (decoded.error ?? (observed === null ? "Codex returned no thread id" : null)),
-        );
+        return {
+          ...result(
+            exitCode === 0 && failure === undefined && decoded.error === null && observed !== null,
+            messages.at(-1)?.text,
+            sessionId,
+            exitCode !== 0
+              ? stderr.length > 0
+                ? stderr
+                : `Codex exited ${exitCode}`
+              : failure !== undefined
+                ? JSON.stringify(failure)
+                : (decoded.error ?? (observed === null ? "Codex returned no thread id" : null)),
+          ),
+          usage: codexUsage(
+            events.findLast((event) => event["type"] === "turn.completed")?.["usage"],
+          ),
+        };
       } catch (error) {
         return malformedOutput("codex", sessionId, error);
       }

@@ -1,3 +1,4 @@
+import { claudeUsage } from "@botlake/native-session";
 import { z } from "zod";
 
 import { providerCommand, type BuiltinProviderOptions, type Provider } from "./contract.ts";
@@ -8,6 +9,8 @@ const envelopeSchema = z.compile(
     session_id: z.string().optional(),
     result: z.string().optional(),
     is_error: z.boolean().optional(),
+    total_cost_usd: z.unknown().optional(),
+    modelUsage: z.unknown().optional(),
   }),
 );
 
@@ -44,18 +47,21 @@ export function claude(options: BuiltinProviderOptions = {}): Provider {
         const envelope = envelopeSchema.parse(JSON.parse(stdout));
         const observed = envelope.session_id !== undefined && envelope.session_id.trim().length > 0;
 
-        return result(
-          exitCode === 0 && envelope.is_error !== true && observed,
-          envelope.result,
-          observed ? envelope.session_id : null,
-          exitCode !== 0 || envelope.is_error === true
-            ? stderr.length > 0
-              ? stderr
-              : "Provider failed"
-            : observed
-              ? null
-              : "Provider returned no session id",
-        );
+        return {
+          ...result(
+            exitCode === 0 && envelope.is_error !== true && observed,
+            envelope.result,
+            observed ? envelope.session_id : null,
+            exitCode !== 0 || envelope.is_error === true
+              ? stderr.length > 0
+                ? stderr
+                : "Provider failed"
+              : observed
+                ? null
+                : "Provider returned no session id",
+          ),
+          usage: claudeUsage(envelope.total_cost_usd, envelope.modelUsage),
+        };
       } catch (error) {
         return malformedOutput("claude", null, error);
       }

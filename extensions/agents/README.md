@@ -211,7 +211,7 @@ Each factory accepts either `bin?: string` for one executable resolved normally 
 A custom `Provider` supplies a unique `name`, `doc`, optional `flag`, and:
 
 - `prepare(run)` → `{ command: string[], stdin: string, env: Record<string, string> }`.
-- `finish(run, exitCode, stdout, stderr)` → `{ success, result, sessionId, error }`; the latter three values are strings or null.
+- `finish(run, exitCode, stdout, stderr)` → `{ success, result, sessionId, error, usage? }`; `result`, `sessionId` and `error` are strings or null. `usage` is an optional session-scope `RunUsage` from `@botlake/native-session`, recorded as [the run's usage](#usage-and-cost). Report what this invocation spent, unless the provider is named `claude` or `codex`: those figures are read as totals for the whole native session.
 
 Those methods permit execution; an observed output `sessionId` can bind identity after exit. Full in-session identity/activity or unmanaged observation requires **harness-native reporting**, not necessarily a separate plugin artifact.
 
@@ -232,9 +232,32 @@ bl --input '{"command":"activity","operation":"search","query":"VPN access","aft
 # {"stream":null,"events":[],"nextCursor":null}
 ```
 
-A run selects its current invocation, an identity its latest stream, and a handle that exact stream. Omit the list/search target for all retained events. `nextCursor` is a received sequence, not time/offset. Peek returns up to five recent events and five outstanding starts, with 160-character previews (`truncated` marks clipping), the stream handle, retained-stream expiry and latest scoped usage. `moreRecent` and `moreOutstandingTools` indicate omitted retained rows. Use `--show-events` for the full retained rows and `--show-stream` for session/retention metadata; set `--limit` up to 100 or page `activity list` for older events. These are snapshots; observations prove neither progress nor liveness.
+A run selects its current invocation, an identity its latest stream, and a handle that exact stream. Omit the list/search target for all retained events. `nextCursor` is a received sequence, not time/offset. Peek returns up to five recent events and five outstanding starts, with 160-character previews (`truncated` marks clipping), the stream handle, retained-stream expiry and [latest usage](#usage-and-cost). `moreRecent` and `moreOutstandingTools` indicate omitted retained rows. Use `--show-events` for the full retained rows and `--show-stream` for session/retention metadata; set `--limit` up to 100 or page `activity list` for older events. These are snapshots; observations prove neither progress nor liveness.
 
-Optional native reporting supplies turn/tool events and visible excerpts capped at 2,048 characters (`truncated` marks clipping). Tool output/reasoning stay in the native transcript, referenced by `sessionId`/`sessionPath` when available. Stdout results are not an activity feed. Native subagents appear only as caller tool events. Pi reports harness-supplied usage/cost; Claude/Codex currently do not. Unknown values stay null; peek does not sum cumulative and incremental usage.
+Optional native reporting supplies turn/tool events and visible excerpts capped at 2,048 characters (`truncated` marks clipping). Tool output/reasoning stay in the native transcript, referenced by `sessionId`/`sessionPath` when available. Stdout results are not an activity feed. Native subagents appear only as caller tool events.
+
+### Usage and cost
+
+`latestUsage` in a peek is what that run spent:
+
+```sh
+bl agent activity peek RUN_ID
+# "latestUsage":{"scope":"session","inputTokens":2,"outputTokens":3,"cacheReadTokens":9824,
+#   "cacheWriteTokens":2837,"totalTokens":12666,"cost":{"amount":0.00066734,"currency":"USD"}}
+```
+
+Each activity stream keeps one `session` usage event; a later report replaces it. `inputTokens` excludes cache reads. Figures come from the harness and are never estimated, so anything it does not report is null, and `latestUsage` is null when it reports nothing.
+
+| Harness | Managed run | Direct session, with the [native plugin](#native-integration) | Cost |
+| --- | --- | --- | --- |
+| Claude | Process output, at settlement | Transcript totals | Yes |
+| Codex | Process output, at settlement | Transcript totals | Always null |
+| Pi | Native plugin | Native plugin | When Pi supplies it |
+
+Claude and Codex report totals for the whole native session. Botlake subtracts the total it last recorded for that session, so a resumed run shows only its own spend. Two cases show more than that:
+
+- **Earlier spend Botlake never recorded** counts towards the next run that reports. This includes sessions started before tracking, and runs killed before they printed a total.
+- **A Claude fork** gets a new session ID but inherits its parent's total, so its first run includes the parent's spend.
 
 ```ts
 agents({ activity: { retentionMs: 7 * 24 * 60 * 60 * 1000 } }); // Default: seven days.
