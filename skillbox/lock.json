@@ -6,13 +6,13 @@
         "type": "skills",
         "id": "development",
         "source": "https://github.com/codethread/agents",
-        "ref": "1b768451b78cfe42cdca1632f2542676851424f7",
+        "ref": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
         "path": "skillbox/coding"
       },
       "pin": {
         "type": "git",
-        "revision": "1b768451b78cfe42cdca1632f2542676851424f7",
-        "tree": "316344776ec83ef6b5ae4bb41cebb41d23a016e0"
+        "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
+        "tree": "d1a34da6321adde898a959840f7c65705131076d"
       }
     },
     "[\"skills\",\"development\",\"https://github.com/codethread/agents\",\"skillbox/dev\"]": {
@@ -20,13 +20,13 @@
         "type": "skills",
         "id": "development",
         "source": "https://github.com/codethread/agents",
-        "ref": "1b768451b78cfe42cdca1632f2542676851424f7",
+        "ref": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
         "path": "skillbox/dev"
       },
       "pin": {
         "type": "git",
-        "revision": "1b768451b78cfe42cdca1632f2542676851424f7",
-        "tree": "316344776ec83ef6b5ae4bb41cebb41d23a016e0"
+        "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
+        "tree": "d1a34da6321adde898a959840f7c65705131076d"
       }
     },
     "[\"skills\",\"development\",\"https://github.com/codethread/agents\",\"skillbox/harness\"]": {
@@ -34,13 +34,13 @@
         "type": "skills",
         "id": "development",
         "source": "https://github.com/codethread/agents",
-        "ref": "1b768451b78cfe42cdca1632f2542676851424f7",
+        "ref": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
         "path": "skillbox/harness"
       },
       "pin": {
         "type": "git",
-        "revision": "1b768451b78cfe42cdca1632f2542676851424f7",
-        "tree": "316344776ec83ef6b5ae4bb41cebb41d23a016e0"
+        "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
+        "tree": "d1a34da6321adde898a959840f7c65705131076d"
       }
     },
     "[\"skills\",\"development\",\"https://github.com/codethread/agents\",\"skillbox/projects\"]": {
@@ -48,13 +48,13 @@
         "type": "skills",
         "id": "development",
         "source": "https://github.com/codethread/agents",
-        "ref": "1b768451b78cfe42cdca1632f2542676851424f7",
+        "ref": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
         "path": "skillbox/projects"
       },
       "pin": {
         "type": "git",
-        "revision": "1b768451b78cfe42cdca1632f2542676851424f7",
-        "tree": "316344776ec83ef6b5ae4bb41cebb41d23a016e0"
+        "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
+        "tree": "d1a34da6321adde898a959840f7c65705131076d"
       }
     },
     "[\"skills\",\"development\",\"https://github.com/codethread/agents\",\"skillbox/writing\"]": {
@@ -62,13 +62,69 @@
         "type": "skills",
         "id": "development",
         "source": "https://github.com/codethread/agents",
-        "ref": "1b768451b78cfe42cdca1632f2542676851424f7",
+        "ref": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
         "path": "skillbox/writing"
       },
       "pin": {
         "type": "git",
-        "revision": "1b768451b78cfe42cdca1632f2542676851424f7",
-        "tree": "316344776ec83ef6b5ae4bb41cebb41d23a016e0"
+        "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
+        "tree": "d1a34da6321adde898a959840f7c65705131076d"
+      }
+    },
+    "[\"skills\",\"development\",\"https://github.com/codethread/agents\",\"skillbox/ssj\"]": {
+      "contribution": {
+        "type": "skills",
+        "id": "development",
+        "source": "https://github.com/codethread/agents",
+        "ref": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
+        "path": "skillbox/ssj"
+      },
+      "pin": {
+        "type": "git",
+        "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
+        "tree": "d1a34da6321adde898a959840f7c65705131076d"
+      }
+    },
+    "[\"skills\",\"development\",\"https://github.com/codethread/agents\",\"skillbox/discussion\"]": {
+      "contribution": {
+        "type": "skills",
+        "id": "development",
+        "source": "https://github.com/codethread/agents",
+        "ref": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
+        "path": "skillbox/discussion"
+      },
+      "pin": {
+        "type": "git",
+        "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
+        "tree": "d1a34da6321adde898a959840f7c65705131076d"
+      }
+    },
+    "[\"skills\",\"development\",\"mattpocock/skills\",\"skills/engineering\"]": {
+      "contribution": {
+        "type": "skills",
+        "id": "development",
+        "source": "mattpocock/skills",
+        "path": "skills/engineering",
+        "pick": ["codebase-design"]
+      },
+      "pin": {
+        "type": "git",
+        "revision": "de544d8daf3a6da0c6e55fee8b0c136bef0b1b8e",
+        "tree": "554a1a9f519faf64b6829ea59ba6374a9e10ebf3"
+      }
+    },
+    "[\"skills\",\"development\",\"mattpocock/skills\",\"skills/productivity\"]": {
+      "contribution": {
+        "type": "skills",
+        "id": "development",
+        "source": "mattpocock/skills",
+        "path": "skills/productivity",
+        "pick": ["writing-for-agents"]
+      },
+      "pin": {
+        "type": "git",
+        "revision": "de544d8daf3a6da0c6e55fee8b0c136bef0b1b8e",
+        "tree": "554a1a9f519faf64b6829ea59ba6374a9e10ebf3"
       }
     }
   },
@@ -103,150 +159,150 @@
           "directory": "agent-browser",
           "source": "https://github.com/codethread/agents",
           "path": "skillbox/harness/agent-browser",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
+          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
         },
         {
           "name": "agent-clis",
           "directory": "agent-clis",
           "source": "https://github.com/codethread/agents",
           "path": "skillbox/writing/agent-clis",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
+          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
         },
         {
           "name": "agent-docs-hotpath",
           "directory": "agent-docs-hotpath",
           "source": "https://github.com/codethread/agents",
           "path": "skillbox/writing/agent-docs-hotpath",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
+          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
+        },
+        {
+          "name": "agent-session-introspection",
+          "directory": "agent-session-introspection",
+          "source": "https://github.com/codethread/agents",
+          "path": "skillbox/harness/agent-session-introspection",
+          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
         },
         {
           "name": "bench",
           "directory": "bench",
           "source": "https://github.com/codethread/agents",
           "path": "skillbox/harness/bench",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
+          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
         },
         {
           "name": "codebase-design",
           "directory": "codebase-design",
-          "source": "https://github.com/codethread/agents",
-          "path": "skillbox/coding/codebase-design",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
+          "source": "mattpocock/skills",
+          "path": "skills/engineering/codebase-design",
+          "revision": "de544d8daf3a6da0c6e55fee8b0c136bef0b1b8e"
         },
         {
           "name": "declutter",
           "directory": "declutter",
           "source": "https://github.com/codethread/agents",
           "path": "skillbox/coding/declutter",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
+          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
         },
         {
           "name": "docs-styleguide",
           "directory": "docs-styleguide",
           "source": "https://github.com/codethread/agents",
           "path": "skillbox/projects/docs-styleguide",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
+          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
         },
         {
           "name": "git-commit",
           "directory": "git-commit",
           "source": "https://github.com/codethread/agents",
           "path": "skillbox/coding/git-commit",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
+          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
         },
         {
           "name": "git-worktree-cleanup",
           "directory": "git-worktree-cleanup",
           "source": "https://github.com/codethread/agents",
           "path": "skillbox/coding/git-worktree-cleanup",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
+          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
         },
         {
           "name": "github",
           "directory": "github",
           "source": "https://github.com/codethread/agents",
           "path": "skillbox/projects/github",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
+          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
         },
         {
           "name": "io-dependency-seams",
           "directory": "io-dependency-seams",
           "source": "https://github.com/codethread/agents",
           "path": "skillbox/coding/io-dependency-seams",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
+          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
         },
         {
           "name": "mermaid",
           "directory": "mermaid",
           "source": "https://github.com/codethread/agents",
           "path": "skillbox/writing/mermaid",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
+          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
         },
         {
           "name": "purge",
           "directory": "purge",
           "source": "https://github.com/codethread/agents",
           "path": "skillbox/coding/purge",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
+          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
         },
         {
           "name": "rich-response",
           "directory": "rich-response",
           "source": "https://github.com/codethread/agents",
-          "path": "skillbox/harness/rich-response",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
+          "path": "skillbox/discussion/rich-response",
+          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
         },
         {
           "name": "robustness",
           "directory": "robustness",
           "source": "https://github.com/codethread/agents",
           "path": "skillbox/coding/robustness",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
+          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
         },
         {
-          "name": "session-introspection-claude",
-          "directory": "session-introspection-claude",
+          "name": "ssj",
+          "directory": "ssj",
           "source": "https://github.com/codethread/agents",
-          "path": "skillbox/harness/session-introspection-claude",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
+          "path": "skillbox/ssj/ssj",
+          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
         },
         {
-          "name": "session-introspection-codex",
-          "directory": "session-introspection-codex",
+          "name": "ssj-mode",
+          "directory": "ssj-mode",
           "source": "https://github.com/codethread/agents",
-          "path": "skillbox/harness/session-introspection-codex",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
-        },
-        {
-          "name": "session-introspection-pi",
-          "directory": "session-introspection-pi",
-          "source": "https://github.com/codethread/agents",
-          "path": "skillbox/harness/session-introspection-pi",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
+          "path": "skillbox/ssj/ssj-mode",
+          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
         },
         {
           "name": "tmux",
           "directory": "tmux",
           "source": "https://github.com/codethread/agents",
           "path": "skillbox/harness/tmux",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
+          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
         },
         {
           "name": "typescript",
           "directory": "typescript",
           "source": "https://github.com/codethread/agents",
           "path": "skillbox/dev/typescript",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
+          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
         },
         {
           "name": "writing-for-agents",
           "directory": "writing-for-agents",
-          "source": "https://github.com/codethread/agents",
-          "path": "skillbox/writing/writing-for-agents",
-          "revision": "1b768451b78cfe42cdca1632f2542676851424f7"
+          "source": "mattpocock/skills",
+          "path": "skills/productivity/writing-for-agents",
+          "revision": "de544d8daf3a6da0c6e55fee8b0c136bef0b1b8e"
         }
       ],
-      "sourceHash": "fb27e88ef169cff77a1d0168762b15bd57e60fa00e02fdaaa5a078302814df64"
+      "sourceHash": "282394e93a04c29d9d71fbfa10a5ece2e9d5a0e4faab5fb9c0c3ebdb27c88633"
     }
   },
   "installed": {
@@ -268,7 +324,7 @@
     "agent-browser": {
       "bundle": "development",
       "directory": "agent-browser",
-      "hash": "ecaba1f213fc575d969a5d9f9fb793253a328bfc4dea45efb9eaaa3889cde79f"
+      "hash": "873854b39d27416c764821407ce239c2dc6427176bd4897a18255cd2dcc7452a"
     },
     "agent-clis": {
       "bundle": "development",
@@ -280,15 +336,20 @@
       "directory": "agent-docs-hotpath",
       "hash": "317322466736d29a70bd89c8b78165d854b1a50211c97e4e93d3a90bb65c068e"
     },
+    "agent-session-introspection": {
+      "bundle": "development",
+      "directory": "agent-session-introspection",
+      "hash": "139389db768f36f4bc63836a77abc94b67fecbfdae9be07fd090ef5088a04efb"
+    },
     "bench": {
       "bundle": "development",
       "directory": "bench",
-      "hash": "5f6bcafea7c5a4a00fc22c91683e5299aeea7f16217cb40cb937a175c23da8db"
+      "hash": "30fce40cb9ee462e39e53ad20fe60692472cd7541878b123f69270f82c433285"
     },
     "codebase-design": {
       "bundle": "development",
       "directory": "codebase-design",
-      "hash": "4a68d7615182a47db2d4bfebe0631857f3ccc645115aa75533c3555b9bd6443b"
+      "hash": "af699701cb9d00697cc36d3fe089562f0630c4dc07b2b365dac53465c7c4ba30"
     },
     "declutter": {
       "bundle": "development",
@@ -298,7 +359,7 @@
     "docs-styleguide": {
       "bundle": "development",
       "directory": "docs-styleguide",
-      "hash": "06cdf00e9935db57b1052a0eac061c52924a41aa72611f702e7a9f92b56bdf53"
+      "hash": "44a7cd39f60dc44be465927f4ca8d4e00b178452750339f6f7b108164cd3bc4e"
     },
     "git-commit": {
       "bundle": "development",
@@ -323,7 +384,7 @@
     "mermaid": {
       "bundle": "development",
       "directory": "mermaid",
-      "hash": "4b376b81e908b5a55f0598acfd097589760ab02852cf740a1475e4692f258491"
+      "hash": "e60faa96b0b2c9ac9ffddcd5cca2098a8ff1bb90e593187a54e3cccdba14b0a2"
     },
     "purge": {
       "bundle": "development",
@@ -333,32 +394,27 @@
     "rich-response": {
       "bundle": "development",
       "directory": "rich-response",
-      "hash": "f8cb6ad986795c7739399a298390968c63a51b7e30a6a5ab5cf51032577b8e5c"
+      "hash": "c3bbfeda03d50da7cdb1a7a855ef960d2441a8617fdef5956d3f6012ab617d50"
     },
     "robustness": {
       "bundle": "development",
       "directory": "robustness",
-      "hash": "59a95f28363a92c82e58ee465926b905f317aa79db22d30e73436ffe0bb556ba"
+      "hash": "bdb7c2bdeceaf569f3c63117af5af4509ab13acf16d5bc1f47dadd4788ff4975"
     },
-    "session-introspection-claude": {
+    "ssj": {
       "bundle": "development",
-      "directory": "session-introspection-claude",
-      "hash": "f2f6435a7c416af1f50ee0db7bcb3b12e435da46845226c014470f3953c5fc68"
+      "directory": "ssj",
+      "hash": "4b1f0575537b23fc841be96687e11d44ec290afb221d93e2718035e726693369"
     },
-    "session-introspection-codex": {
+    "ssj-mode": {
       "bundle": "development",
-      "directory": "session-introspection-codex",
-      "hash": "a429b68531544791d7c577b3cc9dd38de7be0dca713ead6cd2aa763677419820"
-    },
-    "session-introspection-pi": {
-      "bundle": "development",
-      "directory": "session-introspection-pi",
-      "hash": "8fd237daaface288c5680da62a1e064ade00bb0542eff86c9098f4ee2d1d14f5"
+      "directory": "ssj-mode",
+      "hash": "eba917102a665df7384ef1662adfe81d54d71d1151cb30d42ece8eecce350929"
     },
     "tmux": {
       "bundle": "development",
       "directory": "tmux",
-      "hash": "2f181952442eff61b75a0b01221a994728dd0041a1adb083e2cad28c052cd129"
+      "hash": "47820c5a0e57cc5541fcbd40c4c13047de0de726aa86c3ff5eef6ffc380d8621"
     },
     "typescript": {
       "bundle": "development",
@@ -368,7 +424,7 @@
     "writing-for-agents": {
       "bundle": "development",
       "directory": "writing-for-agents",
-      "hash": "83cd51c5bf18c0a137033ed00cdebaf5ebfcbad9f79f837731e7381efb1860b4"
+      "hash": "e093cda599628c1dc2db48623ca18d80678e3a854613ca8109184025f04c0aeb"
     }
   }
 }

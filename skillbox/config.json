@@ -4,36 +4,64 @@
       "type": "skills",
       "id": "development",
       "source": "https://github.com/codethread/agents",
-      "ref": "1b768451b78cfe42cdca1632f2542676851424f7",
+      "ref": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
       "path": "skillbox/coding"
     },
     {
       "type": "skills",
       "id": "development",
       "source": "https://github.com/codethread/agents",
-      "ref": "1b768451b78cfe42cdca1632f2542676851424f7",
+      "ref": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
       "path": "skillbox/dev"
     },
     {
       "type": "skills",
       "id": "development",
       "source": "https://github.com/codethread/agents",
-      "ref": "1b768451b78cfe42cdca1632f2542676851424f7",
+      "ref": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
       "path": "skillbox/harness"
     },
     {
       "type": "skills",
       "id": "development",
       "source": "https://github.com/codethread/agents",
-      "ref": "1b768451b78cfe42cdca1632f2542676851424f7",
+      "ref": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
       "path": "skillbox/projects"
     },
     {
       "type": "skills",
       "id": "development",
       "source": "https://github.com/codethread/agents",
-      "ref": "1b768451b78cfe42cdca1632f2542676851424f7",
+      "ref": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
       "path": "skillbox/writing"
+    },
+    {
+      "type": "skills",
+      "id": "development",
+      "source": "https://github.com/codethread/agents",
+      "ref": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
+      "path": "skillbox/ssj"
+    },
+    {
+      "type": "skills",
+      "id": "development",
+      "source": "https://github.com/codethread/agents",
+      "ref": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
+      "path": "skillbox/discussion"
+    },
+    {
+      "type": "skills",
+      "id": "development",
+      "source": "mattpocock/skills",
+      "path": "skills/engineering",
+      "pick": ["codebase-design"]
+    },
+    {
+      "type": "skills",
+      "id": "development",
+      "source": "mattpocock/skills",
+      "path": "skills/productivity",
+      "pick": ["writing-for-agents"]
     }
   ],
   "install": ["botlake", "development"]
