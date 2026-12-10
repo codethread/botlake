@@ -99,6 +99,10 @@ run = "bun scripts/runtime-release-smoke.ts"
 description = "Smoke the plugin-release workflow from HEAD (needs npm access)"
 run = "bun scripts/plugin-release-smoke.ts"
 
+[tasks."smoke:plugins"]
+description = "Smoke the harness plugins in throwaway Claude Code, Codex and Pi configs (no login or tokens); pass a built DIR or --only claude,codex,pi"
+run = "bun scripts/plugin-smoke.ts"
+
 [tasks."smoke:native"]
 description = "Smoke native Pi and Codex sessions (needs both logged in, spends tokens); append pi or codex for one"
 run = "bun scripts/native-smoke.ts"

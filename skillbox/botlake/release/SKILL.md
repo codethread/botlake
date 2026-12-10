@@ -22,7 +22,7 @@ bl workflow start runtime-release --input '{"version":"X.Y.Z"}'
 
 ct asking for a release is the approval; do not ask again. **Pushing an `npm-v*` tag publishes to npm**, so only the workflow's `release.ts tag` step pushes one. See `docs/engdocs/npm-release.md` for adding a package or a failed publish.
 
-Test the plugins before releasing them; the `plugin-testing` skill covers each harness, from a local build or a `plugins-v*` tag. Start a plugin release with the next version after the latest `plugins-v*` tag unless ct names one. Use `"approval":"ask"` only when ct asks to confirm the candidate first:
+Test the plugins before releasing them with `mise run smoke:plugins`, which installs a build into throwaway Claude Code, Codex and Pi configs. Start a plugin release with the next version after the latest `plugins-v*` tag unless ct names one. Use `"approval":"ask"` only when ct asks to confirm the candidate first:
 
 ```sh
 bl workflow start plugin-release --input '{"version":"X.Y.Z","approval":"granted"}'
