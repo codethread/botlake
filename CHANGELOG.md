@@ -2,6 +2,8 @@
 
 This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.md) is separate.
 
+## 0.7.8 — Unreleased
+
 ## 0.7.7 — Run usage and cost
 
 `bl agent activity peek RUN_ID` now shows what a managed Claude or Codex run spent, in `latestUsage`. Claude reports tokens and USD cost; Codex reports tokens, and its cost stays null. A resumed run shows only its own spend. The first resume of a session that predates this version includes the session's earlier spend. See [usage and cost](extensions/agents/README.md#usage-and-cost). Custom providers can return an optional `usage` from `finish()`.

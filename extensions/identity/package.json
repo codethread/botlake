@@ -1,6 +1,6 @@
 {
   "name": "@botlake/extension-identity",
-  "version": "0.7.7",
+  "version": "0.7.8",
   "description": "Native session identity, activity observations and attribution.",
   "license": "MIT",
   "repository": {
