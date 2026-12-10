@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import type { Origin, Prepared, Release, Target } from "./origin.ts";
 import { packTree, packumentOf, publicNames, publicPackages, unreleasedEntry } from "./packages.ts";
-import { bun, progress, queued, record, scratch, step, Stop } from "./shell.ts";
+import { bun, git, progress, queued, record, scratch, step, Stop } from "./shell.ts";
 import { checkCommit, commitAll, install, inWorktree, setVersion } from "./worktree.ts";
 
 const manifests = publicPackages.map(({ directory }) => `${directory}/package.json`);
@@ -21,6 +21,10 @@ export const runtime: Target = {
     ["package.json", ...assets].map((asset) => `${directory}/${asset}`),
   ),
   sourceOf: (_repo, release) => release.commit,
+  missing: (origin) =>
+    unreleasedEntry(git(["show", `${origin.main}:CHANGELOG.md`], origin.repo)) === ""
+      ? "CHANGELOG.md on origin/main must open with a ## Unreleased entry that says what users get. Land one, then rerun."
+      : null,
   prepare,
   verify,
 };
@@ -28,10 +32,6 @@ export const runtime: Target = {
 async function prepare(tree: string, version: string, origin: Origin): Promise<Prepared> {
   const changelogPath = join(tree, "CHANGELOG.md");
   const changelog = await readFile(changelogPath, "utf8");
-  if (unreleasedEntry(changelog) === "")
-    throw new Stop(
-      "CHANGELOG.md on origin/main must open with a ## Unreleased entry that says what users get. Land one, then rerun.",
-    );
   await requireUnpublished(await publicNames(tree), version);
 
   await setVersion(tree, manifests, version);

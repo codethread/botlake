@@ -1,13 +1,14 @@
 // Run: mise run smoke:release [--full] — rehearses scripts/release.ts as its caller meets it.
 //
 // Everything outward is disposable: origin is a bare repository seeded with the latest real tags, npm is a local
-// registry that proxies the real one and accepts publications, gh prints a canned publish run, and "GitHub
-// Actions" is a clone of the pushed tag running publish-runtime.ts. The release scripts run unmodified except
-// for one commit on the disposable main, which points them at that registry and replaces `mise run verify` with a
-// script each case rewrites to fail, kill the release or move main. --full runs the real checks in the last
-// release of each target. It needs network access, and the plugin cases need scripts/plugin-smoke.ts's harnesses
-// only with --full.
+// registry that proxies the real one and accepts publications, GitHub is a gh stub and a local server, and "GitHub
+// Actions" is a clone of the pushed tag running publish-runtime.ts. Homebrew is real: the CLI cases build and remove
+// botlake-release-check. The release scripts run unmodified except for one commit on the disposable main, which
+// points them at those servers, stubs the supervisor checks and soak, and replaces `mise run verify` with a script
+// each case rewrites to fail, kill the release or move main. --full runs the real checks in the last release of each
+// target. It needs network access, and the plugin cases need scripts/plugin-smoke.ts's harnesses only with --full.
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,12 +19,20 @@ import { z } from "zod";
 const { values } = parseArgs({ options: { full: { type: "boolean", default: false } } });
 const source = join(import.meta.dirname, "..");
 const npm = "https://registry.npmjs.org";
+const github = "https://github.com/codethread/botlake";
 const runUrl = "https://github.example/actions/runs/1";
 const publication = z.looseObject({
   name: z.string(),
   versions: z.record(z.string(), z.looseObject({ dist: z.looseObject({ tarball: z.string() }) })),
   _attachments: z.record(z.string(), z.object({ data: z.string() })),
 });
+const changelog = z.array(
+  z.looseObject({
+    version: z.string(),
+    date: z.string().optional(),
+    changes: z.array(z.looseObject({})),
+  }),
+);
 type Publication = z.infer<typeof publication>;
 
 const dir = await realpath(await mkdtemp(join(tmpdir(), "release-smoke-")));
@@ -32,6 +41,9 @@ const repo = join(dir, "repo");
 const bin = join(dir, "bin");
 const checks = join(dir, "checks.sh");
 const pidFile = join(dir, "pid");
+/** Shell each stub sources before it acts, so a case can break gh release create or brew install. */
+const fault = { gh: join(dir, "gh-fault"), brew: join(dir, "brew-fault") };
+const soaks = join(dir, "soaks");
 const published = new Map<string, Publication[]>();
 /** Lookups the registry still has to fail, standing in for a network fault during the wait. */
 const network = { faults: 0 };
@@ -56,6 +68,7 @@ try {
   const runtimeTag = latestTag("npm-v");
   const pluginTag = latestTag("plugins-v");
 
+  const installed = brewed();
   log("status is read-only and names what is unreleased");
   const status = await release([]);
   assert.equal(status.code, 0);
@@ -64,7 +77,8 @@ try {
 
   log("refusals change nothing");
   const before = originRefs();
-  await refuses(["cli", "patch"], /docs\/engdocs\/cli-release\.md/u);
+  await land("fix: change bl", "cli/bl/src/main.rs", (text) => `${text}// no changelog entry\n`);
+  await refuses(["cli", "patch"], /must open with an undated release/u);
   await refuses(["runtime"], /Usage: mise run release/u);
   await refuses(["runtime", "major"], /stdin is not a TTY/u);
   await refuses(["runtime", "major"], /BL_ACTOR is set/u, { BL_ACTOR: "agent" });
@@ -87,6 +101,12 @@ try {
 
   await rehearse("runtime", runtimeTag, "npm-v");
   await rehearse("plugins", pluginTag, "plugins-v");
+  await rehearse("cli", latestTag("v"), "v");
+  assert.equal(
+    brewed(),
+    installed,
+    "the installed Botlake is untouched and no check is left behind",
+  );
   log("PASS");
 } finally {
   await registry.stop(true);
@@ -94,14 +114,14 @@ try {
 }
 
 /** Break a release on each side of its push, converge on one, then run the next in a single command. */
-async function rehearse(target: "runtime" | "plugins", last: string, prefix: string) {
+async function rehearse(target: "runtime" | "plugins" | "cli", last: string, prefix: string) {
   const releasing = [target, "patch"];
   const first = bump(last, prefix);
   const mainMoved = `git clone --quiet ${origin} "$PWD.mover"
 git -C "$PWD.mover" ${identity} commit --quiet --allow-empty -m "docs: land during the checks"
 git -C "$PWD.mover" push --quiet origin main
 rm -rf "$PWD.mover"`;
-  await landChange(`feat: change both targets before ${first}`);
+  await landChange(`feat: change every target before ${first}`, "cli/crates/custody/src/lib.rs");
 
   log(`${target}: failures before the push leave origin alone`);
   let refs = originRefs();
@@ -135,12 +155,36 @@ rm -rf "$PWD.mover"`;
     assert.equal(originRefs(), refs);
     await publishFromActions(first);
   }
+  if (target === "cli") {
+    assert.match(
+      await readFile(soaks, "utf8"),
+      /^3600\n/u,
+      "a changed supervisor soaks for an hour",
+    );
+    await rm(soaks);
+    log("cli: GitHub, then Homebrew, then the release itself fail; nobody gets the formula");
+    await writeFile(
+      fault.gh,
+      `mkdir -p ${dir}/releases/$3; echo true >${dir}/releases/$3/draft; exit 1\n`,
+    );
+    await refuses(releasing, /gh release create [\s\S]*is pushed but not verified/u);
+    await rm(fault.gh);
+    await writeFile(fault.brew, "echo 'the formula does not build'; exit 1\n");
+    await refuses(releasing, /the formula does not build[\s\S]*is pushed but not verified/u);
+    await writeFile(fault.brew, `${killRelease}; exit 1\n`);
+    assert.equal((await release(releasing)).code, 137);
+    await rm(fault.brew);
+    assert.equal(originRefs(), refs);
+  }
 
   log(`${target}: the rerun finishes ${first} and starts nothing`);
   const finished = await succeeds(releasing);
   assert.match(finished, /finishing it instead of starting another/u);
   assert.match(finished, /Not yet released: commits landed since \(1\)/u);
-  assert.equal(originRefs(), [...refs.split("\n"), closedLine(first)].toSorted().join("\n"));
+  assert.equal(
+    releasedRefs(originRefs()),
+    releasedRefs([...refs.split("\n"), closedLine(first)].toSorted().join("\n")),
+  );
   assertReleasedOnce(target, first);
 
   const second = bump(first, prefix);
@@ -154,6 +198,7 @@ rm -rf "$PWD.mover"`;
   assert.match(output, new RegExp(`Released and verified ${target} `, "u"));
   if (target === "runtime") assert.match(output, /\(1 lookups failed\)/u);
   assertReleasedOnce(target, second);
+  if (target === "cli") assert.ok(!existsSync(soaks), "an unchanged supervisor does not soak");
   await refuses(
     releasing,
     new RegExp(`Nothing the ${target} ships has changed since ${second}`, "u"),
@@ -168,6 +213,22 @@ function assertReleasedOnce(target: string, tag: string): void {
   assert.equal(git(origin, "cat-file", "-t", tag), "tag");
   if (target === "plugins") {
     assert.equal(git(origin, "rev-parse", "dist-plugins"), git(origin, "rev-parse", `${tag}^{}`));
+    return;
+  }
+  if (target === "cli") {
+    assert.equal(git(origin, "show", `${tag}:cli/VERSION`), version);
+    assert.match(
+      git(origin, "show", `${tag}:cli/CHANGELOG.md`),
+      new RegExp(
+        `\n## ${version.replaceAll(".", "\\.")} - [\\d-]+\n[\\s\\S]*?\\([0-9a-f]{7,}\\)`,
+        "u",
+      ),
+    );
+    const formula = git(origin, "show", "main:Formula/botlake.rb");
+    assert.ok(formula.includes(`/archive/refs/tags/${tag}.tar.gz"`));
+    assert.ok(
+      formula.includes(`/releases/download/${tag}/botlake-${tag}-darwin-arm64-sources.tar.gz"`),
+    );
     return;
   }
   assert.ok(git(origin, "show", `${tag}:CHANGELOG.md`).includes(`\n## ${version}\n`));
@@ -187,8 +248,25 @@ async function seed(): Promise<void> {
     join(dir, "npmrc"),
     `//localhost:${registry.port}/:_authToken=smoke\nupdate-notifier=false\n`,
   );
-  await writeFile(join(bin, "gh"), `#!/bin/sh\ncat ${join(dir, "runs.json")}\n`);
-  await chmod(join(bin, "gh"), 0o755);
+  await stub(
+    "gh",
+    `case "$1 $2" in
+  "run list") cat ${dir}/runs.json ;;
+  "release view") cat ${dir}/releases/$3/draft ;;
+  "release delete") rm -r ${dir}/releases/$3 ;;
+  "release create")
+    if [ -e ${fault.gh} ]; then . ${fault.gh}; fi
+    mkdir -p ${dir}/releases
+    mkdir ${dir}/releases/$3
+    cp "$4" ${dir}/releases/$3/
+    echo false >${dir}/releases/$3/draft ;;
+esac`,
+  );
+  await stub(
+    "brew",
+    `if [ "$1" = install ] && [ -e ${fault.brew} ]; then . ${fault.brew}; fi
+exec ${Bun.which("brew")} "$@"`,
+  );
   await writeFile(join(dir, "runs.json"), "[]");
   git(source, "fetch", "--quiet", "--tags", "origin", "dist-plugins");
   const dist = git(source, "rev-parse", "FETCH_HEAD");
@@ -204,7 +282,7 @@ async function seed(): Promise<void> {
     "HEAD:refs/heads/main",
     `${dist}:refs/heads/dist-plugins`,
     ...tags.map((tag) => `refs/tags/${tag}`),
-    ...tags.slice(0, 2).map((tag) => `refs/tags/${tag}^{commit}:refs/closed/${tag}`),
+    ...tags.map((tag) => `refs/tags/${tag}^{commit}:refs/closed/${tag}`),
   );
   git(dir, "clone", "--quiet", origin, repo);
   git(repo, "config", "user.name", "Release smoke");
@@ -215,18 +293,53 @@ async function seed(): Promise<void> {
   await edit("mise.toml", (text) =>
     text.replace("[tasks.verify]", `[tasks.verify]\nrun = "sh ${checks}"\n\n[tasks."verify:real"]`),
   );
+  await edit("scripts/release/cli.ts", (text) =>
+    text
+      .replace(`"${github}"`, `"http://localhost:${registry.port}/github"`)
+      .replace('"scripts/supervisor-soak.ts"', JSON.stringify(join(dir, "soak.ts"))),
+  );
+  await edit("mise.toml", (text) =>
+    text.replace(
+      '[tasks."verify:supervisor"]',
+      '[tasks."verify:supervisor"]\nrun = "true"\n\n[tasks."verify:supervisor:real"]',
+    ),
+  );
+  await writeFile(
+    join(dir, "soak.ts"),
+    `await Bun.write(${JSON.stringify(soaks)}, Bun.argv[3] + "\\n");\n`,
+  );
   if (!values.full) await writeFile(join(repo, "scripts/plugin-smoke.ts"), "");
-  git(repo, "add", "--all");
-  push("chore: point the release at the smoke's npm and checks");
   sh(["bun", "install", "--frozen-lockfile", "--ignore-scripts"], repo);
+  sh(["bun", "run", "oxfmt", "--write", "scripts"], repo);
+  git(repo, "add", "--all");
+  push("chore: point the release at the smoke's servers and checks");
 }
 
-/** A commit that reaches both targets' users, with its runtime changelog entry. */
-async function landChange(subject: string): Promise<void> {
+/** A commit that reaches every target's users, with its changelog entries. */
+async function landChange(subject: string, cliSource = "cli/bl/src/main.rs"): Promise<void> {
   git(repo, "pull", "--quiet", "--rebase", "origin", "main");
   await edit("CHANGELOG.md", (text) =>
     text.replace("\n## Unreleased\n", `\n## Unreleased\n\n${subject}.\n`),
   );
+  await edit(cliSource, (text) => `${text}// ${subject}\n`);
+  await edit("cli/changelog.json", (text) => {
+    const history = changelog.parse(JSON.parse(text));
+    const change = {
+      commit: "unreleased",
+      category: "changed",
+      summary: subject,
+      body: "",
+      breaking: [],
+      adoption: [],
+    };
+    const [top] = history;
+    assert.ok(top !== undefined);
+    if (top.date === undefined) top.changes.push(change);
+    else history.unshift({ version: bump(top.version, ""), changes: [change] });
+    return JSON.stringify(history);
+  });
+  sh(["bun", "run", "oxfmt", "--write", "cli/changelog.json"], repo);
+  sh(["bun", "run", "changelog:generate"], repo);
   await land(subject, "packages/native-session/src/index.ts", (text) => `${text}// ${subject}\n`);
 }
 
@@ -243,6 +356,20 @@ function push(subject: string): void {
 async function edit(path: string, change: (text: string) => string): Promise<void> {
   const text = await readFile(join(repo, path), "utf8");
   await writeFile(join(repo, path), change(text));
+}
+
+async function stub(name: string, script: string): Promise<void> {
+  await writeFile(join(bin, name), `#!/bin/sh\n${script}\n`);
+  await chmod(join(bin, name), 0o755);
+}
+
+/** Homebrew's Botlake kegs and where its commands point. */
+function brewed(): string {
+  const prefix = sh(["brew", "--prefix"], dir).trim();
+  return sh(
+    ["sh", "-c", `ls -l ${prefix}/opt ${prefix}/bin ${prefix}/Cellar/botlake | grep botlake`],
+    dir,
+  );
 }
 
 async function hook(name: string, script: string): Promise<void> {
@@ -295,6 +422,14 @@ async function publishFromActions(tag: string): Promise<void> {
   await publishRun("success");
 }
 
+function serveGithub(path: string): Response {
+  const [, tag] = /^\/archive\/refs\/tags\/(.+)\.tar\.gz$/u.exec(path) ?? [];
+  if (tag === undefined)
+    return new Response(Bun.file(join(dir, path.replace("/releases/download/", "releases/"))));
+  const argv = ["git", "archive", "--format=tar.gz", "--prefix=botlake/", tag];
+  return new Response(Bun.spawn(argv, { cwd: origin, stdout: "pipe" }).stdout);
+}
+
 async function serveNpm(request: Request): Promise<Response> {
   const { pathname } = new URL(request.url);
   if (request.method === "PUT") {
@@ -302,6 +437,7 @@ async function serveNpm(request: Request): Promise<Response> {
     published.set(body.name, [...(published.get(body.name) ?? []), body]);
     return Response.json({ ok: true });
   }
+  if (pathname.startsWith("/github/")) return serveGithub(pathname.slice("/github".length));
   const file = /^\/tarballs\/(.+)$/u.exec(pathname)?.[1];
   if (file !== undefined) {
     const attachment = [...published.values()]

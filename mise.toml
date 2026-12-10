@@ -74,6 +74,18 @@ run = [
   "bun run test",
 ]
 
+[tasks."verify:supervisor"]
+description = "Run the supervisor checks verify omits; run them after changing the supervisor, its adapters or the Rust crates (needs the release tags)"
+depends = ["prepare"]
+run = [
+  "bun run test:compat",
+  "cd cli/botlake && bun run test:contract",
+  "cd cli/botlake/test/contract && BOTLAKE_QUIET_CONTRACT=1 bun test transport/quiet.test.ts",
+  "bash cli/botlake/test/standalone-lake-host-contract.sh",
+  "bun cli/botlake/test/contract/custody/run.ts",
+  "bun cli/crates/custody/proof/run.ts",
+]
+
 [tasks.smoke]
 description = "Run the deterministic smokes on disposable lakes (no accounts or tokens; a cold Bun cache reads npm)"
 depends = ["prepare"]
@@ -92,13 +104,13 @@ run = [
 ]
 
 [tasks.release]
-description = "Show what is unreleased, or release it: mise run release <runtime|plugins> <patch|minor|major>"
+description = "Show what is unreleased, or release it: mise run release <runtime|plugins|cli> <patch|minor|major>"
 quiet = true
 raw = true # ct confirms a major version at the terminal
 run = "bun scripts/release.ts"
 
 [tasks."smoke:release"]
-description = "Rehearse releases against a disposable origin and npm; append --full to run every real check"
+description = "Rehearse releases against a disposable origin, npm, GitHub and Homebrew; append --full to run every real check"
 run = "bun scripts/release-smoke.ts"
 
 [tasks."smoke:plugins"]

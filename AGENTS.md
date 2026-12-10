@@ -23,7 +23,7 @@ Run `mise run` in a new checkout or worktree and follow the steps it prints. `mi
 5. delete tests
 6. align and prune docs
 
-Land, release or publish with the `release` skill. A change npm users will notice lands with its `CHANGELOG.md` entry under `## Unreleased`.
+Land, release or publish with the `release` skill. A change npm users will notice lands with its `CHANGELOG.md` entry under `## Unreleased`. One that `botlake` or `bl` users will notice lands with its entry in the undated first release of `cli/changelog.json`, numbered above `cli/VERSION` with `"commit": "unreleased"`, followed by `bun run changelog:generate`; the release sets the version, date and commits.
 
 ## Doc guidance
 

@@ -2,6 +2,7 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
+import { cli } from "./release/cli.ts";
 import {
   changesSince,
   close,
@@ -12,17 +13,15 @@ import {
   publish,
   type Origin,
   type Release,
-  type Shipped,
   type Target,
 } from "./release/origin.ts";
-import { unreleasedEntry } from "./release/packages.ts";
 import { plugins } from "./release/plugins.ts";
 import { runtime } from "./release/runtime.ts";
-import { git, progress, scratch, Stop, succeeds } from "./release/shell.ts";
+import { progress, scratch, Stop, succeeds } from "./release/shell.ts";
 import { inWorktree, sweep } from "./release/worktree.ts";
 
-const usage = `Usage: mise run release                                        show what is unreleased
-       mise run release <runtime|plugins> <patch|minor|major>  release it
+const usage = `Usage: mise run release                                            show what is unreleased
+       mise run release <runtime|plugins|cli> <patch|minor|major>  release it
 
 minor  a new feature or a breaking change
 patch  anything else users receive
@@ -32,12 +31,7 @@ A release checks one commit in a private worktree, pushes it with its tag in one
 then waits until users can get it and verifies what they get. Rerunning the same command is
 always safe: it finishes a release that was pushed but not verified before it starts another.`;
 
-const cli: Shipped = {
-  name: "cli",
-  tagPrefix: "v",
-  ships: ["cli", "scripts/build-cli.ts", "scripts/release/homebrew"],
-  sourceOf: (_repo, { commit }) => commit,
-};
+const targets = [runtime, plugins, cli];
 const bumps = ["patch", "minor", "major"] as const;
 type Bump = (typeof bumps)[number];
 const shownCommits = 20;
@@ -55,9 +49,7 @@ async function main([name, level, ...rest]: string[]): Promise<void> {
     status();
     return;
   }
-  if (name === "cli")
-    throw new Stop("This command cannot release the CLIs yet. Follow docs/engdocs/cli-release.md.");
-  const target = [runtime, plugins].find((item) => item.name === name);
+  const target = targets.find((item) => item.name === name);
   const bump = bumps.find((item) => item === level);
   if (target === undefined || bump === undefined || rest.length > 0) throw new Stop(usage);
   if (bump === "major") requirePerson();
@@ -66,16 +58,15 @@ async function main([name, level, ...rest]: string[]): Promise<void> {
 
 function status(): void {
   const origin = observe(repo);
-  for (const target of [runtime, plugins, cli]) {
+  for (const target of targets) {
     const last = latest(origin, target.tagPrefix);
     const changes = changesSince(origin, target, last);
-    const pending =
-      target === cli || isClosed(origin, last)
-        ? ""
-        : " (pushed, not verified: release again to finish it)";
+    const pending = isClosed(origin, last)
+      ? ""
+      : " (pushed, not verified: release again to finish it)";
     console.log(`${target.name}: last released ${last.version}${pending}`);
-    if (target === runtime && changes.length > 0 && unreleasedEntry(changelog(origin)) === "")
-      console.log("  CHANGELOG.md has no ## Unreleased entry; land one before releasing");
+    const missing = changes.length > 0 ? (target.missing?.(origin) ?? null) : null;
+    if (missing !== null) console.log(`  ${missing}`);
     console.log(
       changes.length === 0
         ? "  nothing to release"
@@ -103,6 +94,8 @@ async function release(target: Target, bump: Bump): Promise<void> {
   }
   if (changesSince(origin, target, last).length === 0)
     throw new Stop(`Nothing the ${target.name} ships has changed since ${last.tag}.`);
+  const missing = target.missing?.(origin) ?? null;
+  if (missing !== null) throw new Stop(missing);
   const version = next(last.version, bump);
   if (bump === "major") confirm(target, version);
   progress(
@@ -158,13 +151,9 @@ function confirm(target: Target, version: string): void {
 
 /** Worktrees of this repository go stale, and an old script could release the wrong set. */
 function requireCurrentScripts(origin: Origin): void {
-  const own = ["scripts/release.ts", "scripts/release", ":!scripts/release/homebrew"];
+  const own = ["scripts/release.ts", "scripts/release"];
   if (!succeeds(["diff", "--quiet", origin.main, "--", ...own], repo))
     throw new Stop(
       "This checkout's release scripts differ from origin/main. Run from an up-to-date checkout of main.",
     );
-}
-
-function changelog(origin: Origin): string {
-  return git(["show", `${origin.main}:CHANGELOG.md`], repo);
 }

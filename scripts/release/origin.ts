@@ -31,17 +31,15 @@ export interface Prepared {
   message: string;
 }
 
-/** What `mise run release` needs to report on a target. */
-export interface Shipped {
+export interface Target {
   name: string;
   tagPrefix: string;
   /** Paths on main whose changes reach this target's users. */
   ships: string[];
   /** The main commit a release was built from. */
   sourceOf: (repo: string, release: Release) => string;
-}
-
-export interface Target extends Shipped {
+  /** What must land on main before this target can be released, or null. */
+  missing?: (origin: Origin) => string | null;
   /** Commit VERSION in a private worktree of origin/main and check it; nothing leaves this machine. */
   prepare: (tree: string, version: string, origin: Origin) => Promise<Prepared>;
   /** Wait until users can get a pushed release, then check that they get what its tag names. */
@@ -96,7 +94,7 @@ export function isClosed(origin: Origin, release: Release): boolean {
 }
 
 /** Commits on origin/main since a release that touch what its target ships, newest first. */
-export function changesSince(origin: Origin, target: Shipped, release: Release): string[] {
+export function changesSince(origin: Origin, target: Target, release: Release): string[] {
   const source = target.sourceOf(origin.repo, release);
   return git(
     ["log", "--format=%h %s", `${source}..${origin.main}`, "--", ...target.ships],
@@ -137,6 +135,11 @@ export function publish(
       );
   }
   return { tag, version, object, commit: prepared.commit };
+}
+
+/** Push a commit onto main; refused if main moved since it was made. */
+export function pushMain(repo: string, commit: string): void {
+  run(push("origin", `${commit}:refs/heads/main`), repo);
 }
 
 export function close(repo: string, release: Release): void {

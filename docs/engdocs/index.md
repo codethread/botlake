@@ -1,7 +1,7 @@
 # Botlake engineering docs
 
 - [Overview, development and limits](overview.md)
-- [CLI and Homebrew releases](cli-release.md)
+- [Roll back a CLI release](cli-release.md)
 
 ## Decisions
 
@@ -12,3 +12,4 @@
 - [6. Run cost is one session usage event per activity stream](adr/0006-session-usage.md)
 - [7. An npm-v tag publishes the runtime from GitHub Actions](adr/0007-tag-publishes-npm.md)
 - [8. One command releases the runtime and the plugins](adr/0008-one-command-release.md)
+- [9. The same command releases the CLIs](adr/0009-cli-release-command.md)
