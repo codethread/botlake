@@ -265,7 +265,7 @@
     },
     "plugins/identity": {
       "name": "@botlake/identity",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "dependencies": {
         "@botlake/native-session": "workspace:^",
         "zod": "^4.6.7",
@@ -273,7 +273,7 @@
     },
     "plugins/mail": {
       "name": "@botlake/mail",
-      "version": "0.3.1",
+      "version": "0.3.2",
       "dependencies": {
         "@botlake/native-session": "workspace:^",
         "zod": "^4.6.7",
