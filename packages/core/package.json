@@ -2,6 +2,11 @@
   "name": "@botlake/core",
   "version": "0.7.7",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codethread/botlake.git",
+    "directory": "packages/core"
+  },
   "files": [
     "src",
     "README.md",

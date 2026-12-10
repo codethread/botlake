@@ -3,6 +3,11 @@
   "version": "0.7.7",
   "description": "Authored XState workflows projected into Work tasks and groups.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codethread/botlake.git",
+    "directory": "extensions/workflow"
+  },
   "files": [
     "src",
     "examples",

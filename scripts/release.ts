@@ -1,30 +1,29 @@
 import { createHash } from "node:crypto";
-import {
-  appendFile,
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 
-import { archiveName, packumentOf, publicPackages, registry } from "./release/packages.ts";
+import { z } from "zod";
+
+import {
+  firstHeading,
+  integrity,
+  manifestVersions,
+  packTree,
+  packumentOf,
+  publicNames,
+  publicPackages,
+} from "./release/packages.ts";
 import {
   bun,
   environment,
-  exists,
   fail,
   git,
   install,
   materialize,
   record,
   report,
-  run,
   succeeds,
   tail,
   type Verdict,
@@ -32,7 +31,6 @@ import {
 import {
   alive,
   describeProgress,
-  elapsed,
   enterPhase,
   finished,
   readVerification,
@@ -45,34 +43,35 @@ const usage = `Usage: bun scripts/release.ts COMMAND VERSION [options]
 Mechanical steps of the runtime-release workflow. Each command prints one JSON verdict
 { ok, message, evidence } and exits 0 when ok, 1 when the condition does not hold.
 
-  access                   NPM_TOKEN can publish every public package
-  unpublished VERSION      npm has never had VERSION for any public package
+  unpublished VERSION      npm has every public package and has never had VERSION for any of them
   bump VERSION             set every public manifest to VERSION (then run bun install)
   pack VERSION             pack HEAD into the evidence directory and record its commit
   candidate VERSION        judge the evidence for its recorded commit: exits 1 while packed
                            verification runs, then 0 with evidence.sound true or false
-  publish VERSION          publish archives npm lacks (--digest and --credential required);
-                           failures carry evidence.failure: retryable, evidence-changed,
-                           credential or conflict
-  published VERSION        exits 1 while npm propagates or the published verifier runs, then 0
-                           with evidence.served true or false
+  published VERSION        exits 1 while the publish workflow or the published verifier runs, then
+                           0 with evidence.served true or false
   tag VERSION              tag the landed "chore(release): release runtime VERSION" commit on
-                           origin/main as annotated npm-vVERSION and push the tag
+                           origin/main as annotated npm-vVERSION and push the tag, which
+                           publishes it through .github/workflows/publish.yml
   opened VERSION           origin has an annotated npm-vVERSION tag matching the archives on --ref
                            (default origin/main), which records VERSION and carries unreleased --next
   verify VERSION           (internal) the detached verifier behind candidate and published
 
-Options: --digest D, --credential F, --ref REF, --next NEXT, --gate ID (the polling gate),
+Options: --digest D, --ref REF, --next NEXT, --gate ID (the polling gate),
          --stage candidate|published, --lock PATH (queue heavy verification)
 
-Evidence lives in <canonical root>/.worktrees/.release-artifacts/VERSION. The npm credential
-is only the NPM_TOKEN environment variable; ~/.npmrc is ignored.`;
+Evidence lives in <canonical root>/.worktrees/.release-artifacts/VERSION.`;
+
+const publishRunSchema = z.object({
+  status: z.string(),
+  conclusion: z.string(),
+  url: z.string(),
+});
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     digest: { type: "string" },
-    credential: { type: "string" },
     ref: { type: "string", default: "origin/main" },
     next: { type: "string" },
     gate: { type: "string", default: "manual" },
@@ -86,8 +85,7 @@ if (values.help || command === undefined) {
   console.log(usage);
   process.exit(values.help ? 0 : 2);
 }
-if (command !== "access" && !/^\d+\.\d+\.\d+$/u.test(version ?? ""))
-  fail(`${command} requires a semantic VERSION`);
+if (!/^\d+\.\d+\.\d+$/u.test(version ?? "")) fail(`${command} requires a semantic VERSION`);
 
 const repo = git(["rev-parse", "--show-toplevel"], process.cwd()).trim();
 const canonical = dirname(
@@ -97,8 +95,6 @@ const evidence = join(canonical, ".worktrees/.release-artifacts", version ?? "")
 
 const verdict = await (async (): Promise<Verdict> => {
   switch (command) {
-    case "access":
-      return access();
     case "unpublished":
       return unpublished(required(version));
     case "bump":
@@ -107,8 +103,6 @@ const verdict = await (async (): Promise<Verdict> => {
       return pack(required(version));
     case "candidate":
       return candidate(required(version));
-    case "publish":
-      return publish(required(version), required(values.digest), required(values.credential));
     case "published":
       return published(required(version));
     case "tag":
@@ -123,90 +117,27 @@ const verdict = await (async (): Promise<Verdict> => {
 })();
 report(verdict);
 
-/** Prove NPM_TOKEN authenticates and may publish each public package without a one-time password. */
-async function access(): Promise<Verdict> {
-  const token = process.env["NPM_TOKEN"];
-  if (token === undefined || token === "")
-    return { ok: false, message: "NPM_TOKEN is not set in this environment" };
-  const credential = createHash("sha256").update(token).digest("hex").slice(0, 12);
-  const headers = { authorization: `Bearer ${token}` };
-  const whoami = await fetch(`${registry}/-/whoami`, { headers });
-  if (!whoami.ok)
-    return {
-      ok: false,
-      message: `npm rejected NPM_TOKEN with ${whoami.status}: expired, revoked or outside its CIDR allowlist`,
-      evidence: { credential },
-    };
-  const { username } = record(await whoami.json());
-  if (typeof username !== "string") throw new TypeError("npm whoami returned no username");
-
-  const tokens = record(await registryJson(`${registry}/-/npm/v1/tokens`, headers));
-  const mask = `${token.slice(0, 8)}...${token.slice(-4)}`;
-  const entries = Array.isArray(tokens["objects"]) ? tokens["objects"].map(record) : [];
-  const entry = entries.find((item) => item["token"] === mask);
-  if (entry === undefined)
-    return {
-      ok: false,
-      message: `NPM_TOKEN is not in ${username}'s token list`,
-      evidence: { credential },
-    };
-  const expiry = typeof entry["expiry"] === "string" ? entry["expiry"] : null;
-  const problems = [
-    entry["revoked"] !== null && entry["revoked"] !== undefined ? "revoked" : null,
-    entry["readonly"] === true ? "read-only" : null,
-    entry["bypass_2fa"] === false ? "publishing requires a one-time password" : null,
-    expiry !== null && Date.parse(expiry) < Date.now() + 6 * 3_600_000
-      ? `expires at ${expiry}`
-      : null,
-    Array.isArray(entry["permissions"]) &&
-    !entry["permissions"]
-      .map(record)
-      .some((item) => item["name"] === "package" && item["action"] === "write")
-      ? "lacks package write permission"
-      : null,
-  ].filter((problem) => problem !== null);
-
-  const allPackages =
-    !Array.isArray(entry["scopes"]) ||
-    entry["scopes"]
-      .map(record)
-      .some((scope) => scope["name"] === null || scope["name"] === "@botlake");
-  for (const name of await publicNames(repo)) {
-    const response = await fetch(
-      `${registry}/-/package/${encodeURIComponent(name)}/collaborators`,
-      {
-        headers,
-      },
-    );
-    if (response.status === 404) {
-      if (!allPackages) problems.push(`cannot create ${name}: token is limited to named packages`);
-      continue;
-    }
-    if (!response.ok) throw new Error(`Collaborator lookup for ${name} failed: ${response.status}`);
-    const permission = record(await response.json())[username];
-    if (permission !== "write" && permission !== "read-write")
-      problems.push(`${username} cannot write ${name}`);
-  }
-  const facts = { credential, user: username, expiry, cidr: entry["cidr"] ?? null };
-  return problems.length > 0
-    ? { ok: false, message: `NPM_TOKEN cannot publish: ${problems.join("; ")}`, evidence: facts }
-    : {
-        ok: true,
-        message: `${username} can publish the public set until ${expiry ?? "revoked"}`,
-        evidence: facts,
-      };
-}
-
 /** npm keeps unpublished versions in `time`, and never accepts them again. */
 async function unpublished(target: string): Promise<Verdict> {
   const taken: string[] = [];
+  const missing: string[] = [];
   for (const name of await publicNames(repo)) {
     const packument = await packumentOf(name);
-    if (packument === null) continue;
+    if (packument === null) {
+      missing.push(name);
+      continue;
+    }
     const time = record(packument["time"] ?? {});
     if (target in record(packument["versions"] ?? {}) || target in time)
       taken.push(`${name}@${target}`);
   }
+  // npm trusts a workflow only for a package that already exists.
+  if (missing.length > 0)
+    return {
+      ok: false,
+      message: `npm does not have ${missing.join(", ")}; publish a 0.0.0 placeholder by hand, then run \`npm trust github\` as docs/engdocs/npm-release.md describes`,
+      evidence: { missing },
+    };
   return taken.length > 0
     ? { ok: false, message: `npm already has ${taken.join(", ")}`, evidence: { taken } }
     : { ok: true, message: `No public package has ever been published at ${target}` };
@@ -226,11 +157,8 @@ async function bump(target: string): Promise<Verdict> {
 
 /** Pack the committed HEAD, not the working tree, so archives always match a commit. */
 async function pack(target: string): Promise<Verdict> {
-  if (await exists(join(evidence, "accepted.txt")))
-    return {
-      ok: false,
-      message: `${evidence} already has npm acceptances; never repack a published version`,
-    };
+  if (remoteTag(target) !== null)
+    return { ok: false, message: `origin already tags ${target}; never repack a tagged version` };
   const commit = git(["rev-parse", "HEAD"], repo).trim();
   const tree = await materialize(repo, commit);
   if (!(await manifestVersions(tree)).every((item) => item === target))
@@ -259,8 +187,7 @@ async function candidate(target: string): Promise<Verdict> {
     evidence: { sound: false, commit, reason },
   });
   if (!/^[0-9a-f]{40}$/u.test(commit)) return unsound(`${evidence}/COMMIT is missing`);
-  if (await exists(join(evidence, "accepted.txt")))
-    return unsound(`${evidence} already has npm acceptances`);
+  if (remoteTag(target) !== null) return unsound(`origin already tags ${target}`);
   git(["fetch", "--quiet", "origin"], repo);
   if (!succeeds(["merge-base", "--is-ancestor", "origin/main", commit], repo))
     return unsound(`${commit} does not contain origin/main`);
@@ -292,87 +219,6 @@ async function candidate(target: string): Promise<Verdict> {
   }
 }
 
-/** Publish only versions npm lacks and has never accepted from this evidence. */
-async function publish(target: string, digest: string, credential: string): Promise<Verdict> {
-  if ((await digestOf()) !== digest)
-    return {
-      ok: false,
-      message: `Evidence no longer matches gated digest ${digest}; re-gate the candidate`,
-      evidence: { failure: "evidence-changed" },
-    };
-  const authority = await access();
-  if (!authority.ok)
-    return { ...authority, evidence: { ...authority.evidence, failure: "credential" } };
-  if (authority.evidence?.["credential"] !== credential)
-    return {
-      ok: false,
-      message: `NPM_TOKEN here is not the credential ${credential} the access gate proved`,
-      evidence: { failure: "credential" },
-    };
-  const acceptedPath = join(evidence, "accepted.txt");
-  const accepted = (await readFile(acceptedPath, "utf8").catch(() => "")).split("\n");
-  const userconfig = await mkdtemp(join(tmpdir(), "botlake-npm-"));
-  const results: Record<string, string> = {};
-  try {
-    // npm expands ${NPM_TOKEN} itself, so the token never reaches disk.
-    await writeFile(
-      join(userconfig, "npmrc"),
-      `${registry.replace(/^https:/u, "")}/:_authToken=\${NPM_TOKEN}\n`,
-      { mode: 0o600 },
-    );
-    for (const name of await publicNames(repo)) {
-      const spec = `${name}@${target}`;
-      const archive = join(evidence, archiveName(name, target));
-      const onNpm = record(record((await packumentOf(name))?.["versions"] ?? {})[target] ?? {});
-      if (onNpm["dist"] !== undefined) {
-        if (record(onNpm["dist"])["integrity"] !== (await integrity(archive)))
-          return {
-            ok: false,
-            message: `${spec} on npm differs from ${archive}`,
-            evidence: { ...results, failure: "conflict" },
-          };
-        results[spec] = "available";
-        continue;
-      }
-      if (accepted.includes(spec)) {
-        results[spec] = "accepted, awaiting distribution";
-        continue;
-      }
-      const child = Bun.spawnSync(
-        [
-          "npm",
-          "publish",
-          archive,
-          "--registry",
-          registry,
-          "--access",
-          "public",
-          "--ignore-scripts",
-        ],
-        {
-          cwd: userconfig,
-          env: { ...process.env, NPM_CONFIG_USERCONFIG: join(userconfig, "npmrc") },
-          stdout: "pipe",
-          stderr: "pipe",
-        },
-      );
-      if (child.exitCode !== 0) {
-        const stderr = tail(child.stderr.toString());
-        return {
-          ok: false,
-          message: `npm publish ${spec} failed: ${stderr}`,
-          evidence: { ...results, failure: publishFailure(stderr) },
-        };
-      }
-      await appendFile(acceptedPath, `${spec}\n`);
-      results[spec] = "accepted";
-    }
-  } finally {
-    await rm(userconfig, { recursive: true, force: true });
-  }
-  return { ok: true, message: `npm accepted or serves every ${target} archive`, evidence: results };
-}
-
 /** Poll cheaply until npm lists every version, then judge the published verifier from the release commit. */
 async function published(target: string): Promise<Verdict> {
   const commit = (await readFile(join(evidence, "COMMIT"), "utf8")).trim();
@@ -382,13 +228,23 @@ async function published(target: string): Promise<Verdict> {
     if (!(target in record((await packumentOf(name))?.["versions"] ?? {}))) missing.push(name);
   if (missing.length > 0) {
     const listed = `npm lists ${names.length - missing.length}/${names.length} at ${target}; waiting for ${missing.join(", ")}`;
-    const accepted = await stat(join(evidence, "accepted.txt")).catch(() => null);
+    const publishing = publishRun(target);
+    if (publishing?.status === "completed" && publishing.conclusion !== "success") {
+      const reason = `the publish workflow ended in ${publishing.conclusion}: ${publishing.url}`;
+      return {
+        ok: true,
+        message: `${reason}; ${listed}`,
+        evidence: { served: false, commit, reason },
+      };
+    }
     return {
       ok: false,
       message:
-        accepted === null
-          ? `Nothing was published from this evidence yet: ${listed}`
-          : `Waiting for npm propagation, expected for several minutes after acceptance (last acceptance ${elapsed(accepted.mtime.toISOString())} ago): ${listed}`,
+        publishing === null
+          ? `No publish workflow run found for npm-v${target}: ${listed}`
+          : publishing.status === "completed"
+            ? `Published; waiting for npm propagation, expected for several minutes: ${listed}`
+            : `The publish workflow is ${publishing.status} (${publishing.url}): ${listed}`,
       evidence: { phase: "propagating" },
     };
   }
@@ -415,24 +271,48 @@ async function published(target: string): Promise<Verdict> {
   }
 }
 
+/** The latest publish workflow run for the release tag; null when there is none or gh cannot say. */
+function publishRun(target: string): z.infer<typeof publishRunSchema> | null {
+  const child = Bun.spawnSync(
+    [
+      "gh",
+      "run",
+      "list",
+      "--workflow",
+      "publish.yml",
+      "--branch",
+      `npm-v${target}`,
+      "--limit",
+      "1",
+      "--json",
+      "status,conclusion,url",
+    ],
+    { cwd: repo, stdout: "pipe", stderr: "ignore" },
+  );
+  if (child.exitCode !== 0) return null;
+  return z.array(publishRunSchema).parse(JSON.parse(child.stdout.toString()))[0] ?? null;
+}
+
 /** Tag the landed release commit; squash landing leaves no worktree or reported SHA to tag from. */
 async function tagRelease(target: string): Promise<Verdict> {
   git(["fetch", "--quiet", "origin"], repo);
   const title = `chore(release): release runtime ${target}`;
-  const landed = git(["log", "--first-parent", "-n", "200", "--format=%H %s", "origin/main"], repo)
-    .split("\n")
-    .find((line) => line.slice(41) === title)
-    ?.slice(0, 40);
+  const gated = (await readFile(join(evidence, "COMMIT"), "utf8")).trim();
+  // A candidate prepared again after landing may already be main's history, leaving nothing to squash.
+  const landed = succeeds(["merge-base", "--is-ancestor", gated, "origin/main"], repo)
+    ? gated
+    : git(["log", "--first-parent", "-n", "200", "--format=%H %s", "origin/main"], repo)
+        .split("\n")
+        .find((line) => line.slice(41) === title)
+        ?.slice(0, 40);
   if (landed === undefined)
     return {
       ok: false,
       message: `origin/main has no recent commit titled "${title}"; land the release first`,
     };
   const name = `npm-v${target}`;
-  const remote = /^([0-9a-f]{40})\t/u.exec(
-    git(["ls-remote", "origin", `refs/tags/${name}^{}`], repo),
-  )?.[1];
-  if (remote !== undefined)
+  const remote = remoteTag(target);
+  if (remote !== null)
     return remote === landed
       ? { ok: true, message: `origin already tags ${landed} as ${name}`, evidence: { landed } }
       : {
@@ -466,9 +346,8 @@ async function opened(released: string, ref: string, expected: string): Promise<
   git(["fetch", "--quiet", "origin"], repo);
   const sha = git(["rev-parse", ref], repo).trim();
   const tag = `npm-v${released}`;
-  const remote = git(["ls-remote", "origin", `refs/tags/${tag}^{}`], repo);
-  const tagged = /^([0-9a-f]{40})\t/u.exec(remote)?.[1];
-  if (tagged === undefined) return { ok: false, message: `origin has no annotated ${tag} tag` };
+  const tagged = remoteTag(released);
+  if (tagged === null) return { ok: false, message: `origin has no annotated ${tag} tag` };
   git(["fetch", "--quiet", "origin", `refs/tags/${tag}`], repo);
   if (!succeeds(["merge-base", "--is-ancestor", tagged, sha], repo))
     return { ok: false, message: `${tag} (${tagged.slice(0, 7)}) is not on ${ref}` };
@@ -504,6 +383,12 @@ async function opened(released: string, ref: string, expected: string): Promise<
     : taken;
 }
 
+/** The commit origin's annotated npm-v tag names. */
+function remoteTag(target: string): string | null {
+  const listed = git(["ls-remote", "origin", `refs/tags/npm-v${target}^{}`], repo);
+  return /^([0-9a-f]{40})\t/u.exec(listed)?.[1] ?? null;
+}
+
 /** Repack a commit and compare every archive byte-for-byte with the evidence. */
 async function evidenceMismatch(tree: string, commit: string): Promise<string | null> {
   const repacked = await mkdtemp(join(tmpdir(), "botlake-repack-"));
@@ -522,63 +407,12 @@ async function evidenceMismatch(tree: string, commit: string): Promise<string | 
   }
 }
 
-async function publicNames(root: string): Promise<string[]> {
-  return Promise.all(
-    publicPackages.map(async ({ directory }) => {
-      const { name } = record(
-        JSON.parse(await readFile(join(root, directory, "package.json"), "utf8")),
-      );
-      if (typeof name !== "string") throw new TypeError(`${directory} has no package name`);
-      return name;
-    }),
-  );
-}
-
-async function manifestVersions(root: string): Promise<string[]> {
-  return Promise.all(
-    publicPackages.map(async ({ directory }) =>
-      String(
-        record(JSON.parse(await readFile(join(root, directory, "package.json"), "utf8")))[
-          "version"
-        ],
-      ),
-    ),
-  );
-}
-
-function firstHeading(changelog: string): { version: string; title: string } | null {
-  const match = /^## (\S+) — (.+)$/mu.exec(changelog);
-  return match?.[1] === undefined || match[2] === undefined
-    ? null
-    : { version: match[1], title: match[2] };
-}
-
-async function packTree(tree: string, destination: string): Promise<void> {
-  for (const { directory } of publicPackages)
-    run(
-      [bun, "pm", "pack", "--destination", destination, "--ignore-scripts"],
-      join(tree, directory),
-    );
-}
-
 /** A digest over the commit and every archive, so publication refuses anything the gate did not see. */
 async function digestOf(): Promise<string> {
   const hash = createHash("sha256").update(await readFile(join(evidence, "COMMIT"), "utf8"));
   for (const file of (await readdir(evidence)).filter((item) => item.endsWith(".tgz")).toSorted())
     hash.update(`${file} ${await integrity(join(evidence, file))}\n`);
   return hash.digest("hex").slice(0, 16);
-}
-
-async function integrity(path: string): Promise<string> {
-  return `sha512-${createHash("sha512")
-    .update(await readFile(path))
-    .digest("base64")}`;
-}
-
-async function registryJson(url: string, headers: Record<string, string>): Promise<unknown> {
-  const response = await fetch(url, { headers });
-  if (!response.ok) throw new Error(`${url} returned ${response.status}`);
-  return response.json();
 }
 
 type Progress =
@@ -708,15 +542,6 @@ async function verifyStage(stage: Stage, digest: string): Promise<Verdict> {
     ok: state?.phase === "passed",
     message: `${stage} verification ${state?.phase ?? "lost"}: ${state?.output ?? ""}`,
   };
-}
-
-/** Credentials need a fresh access proof; anything else may succeed on a later run. */
-function publishFailure(stderr: string): "credential" | "retryable" {
-  return /E401|ENEEDAUTH|EOTP|one-time password|E403[\s\S]*(authenticat|permission|forbidden|token)/iu.test(
-    stderr,
-  ) && !/previously published|cannot publish over/iu.test(stderr)
-    ? "credential"
-    : "retryable";
 }
 
 /** Heavy verification runs without queueing; the detached worker holds the lock around it. */

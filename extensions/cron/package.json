@@ -3,6 +3,11 @@
   "version": "0.7.7",
   "description": "Durable calendar and interval jobs with occurrence history.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codethread/botlake.git",
+    "directory": "extensions/cron"
+  },
   "files": [
     "src",
     "README.md",

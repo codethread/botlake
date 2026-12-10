@@ -3,6 +3,11 @@
   "version": "0.7.7",
   "description": "Opted-in Work admission, bounded continuation recovery and one-shot Oracle diagnosis.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codethread/botlake.git",
+    "directory": "extensions/work-auto-bot"
+  },
   "files": [
     "src",
     "README.md",

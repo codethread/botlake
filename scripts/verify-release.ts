@@ -33,6 +33,7 @@ interface PackageMetadata {
 interface PublicManifest extends PackageMetadata {
   version: string;
   files: string[];
+  repository: unknown;
 }
 
 interface RegistryMetadata {
@@ -73,6 +74,12 @@ const packages = await Promise.all(
     assert.equal(manifest.private, undefined, `${manifest.name} must remain public`);
     assert.deepEqual(manifest.publishConfig, { access: "public" });
     assert.deepEqual(manifest.files, assets);
+    // npm accepts the publish workflow's identity only for a package that names this repository.
+    assert.deepEqual(manifest.repository, {
+      type: "git",
+      url: "git+https://github.com/codethread/botlake.git",
+      directory,
+    });
     assert.equal(await readFile(join(path, "LICENSE"), "utf8"), license);
     const archive = join(archives, archiveName(manifest.name, manifest.version));
     const integrity = `sha512-${createHash("sha512")
@@ -504,7 +511,7 @@ function publicManifest(value: unknown): PublicManifest {
     Array.isArray(files) && files.every((entry) => typeof entry === "string"),
     `${metadata.name} files must be strings`,
   );
-  return { ...metadata, version, files };
+  return { ...metadata, version, files, repository: value["repository"] };
 }
 
 function registryMetadata(value: unknown): RegistryMetadata {

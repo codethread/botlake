@@ -3,6 +3,11 @@
   "version": "0.7.7",
   "description": "Agent liveness tracking and fenced release of Work assignments.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codethread/botlake.git",
+    "directory": "extensions/work-agents"
+  },
   "files": [
     "src",
     "README.md",

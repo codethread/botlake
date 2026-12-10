@@ -126,7 +126,7 @@ export function describeProgress(state: Verification, lock: string | undefined):
   return `${phase} (run ${state.runs}, started ${total} ago)`;
 }
 
-export function elapsed(since: string): string {
+function elapsed(since: string): string {
   const seconds = Math.max(0, Math.round((Date.now() - Date.parse(since)) / 1000));
   const minutes = Math.floor(seconds / 60);
   return minutes > 0 ? `${minutes}m${String(seconds % 60).padStart(2, "0")}s` : `${seconds}s`;

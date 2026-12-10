@@ -3,6 +3,11 @@
   "version": "0.7.7",
   "description": "Automatic live mail delivery and grace-period agent resumption.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codethread/botlake.git",
+    "directory": "extensions/mail-agents"
+  },
   "files": [
     "src",
     "README.md",

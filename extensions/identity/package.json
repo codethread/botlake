@@ -3,6 +3,11 @@
   "version": "0.7.7",
   "description": "Native session identity, activity observations and attribution.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codethread/botlake.git",
+    "directory": "extensions/identity"
+  },
   "files": [
     "src",
     "README.md",

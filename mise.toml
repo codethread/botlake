@@ -92,7 +92,7 @@ run = [
 ]
 
 [tasks."smoke:runtime-release"]
-description = "Smoke the runtime-release workflow (needs NPM_TOKEN, npm access and an unreleased version at HEAD)"
+description = "Smoke the runtime-release workflow (needs npm access and an unreleased version at HEAD)"
 run = "bun scripts/runtime-release-smoke.ts"
 
 [tasks."smoke:plugin-release"]

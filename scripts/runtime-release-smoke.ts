@@ -2,30 +2,20 @@
 //
 // A private supervisor runs a lake inside a disposable clone of this checkout's HEAD, whose origin is a
 // disposable bare repository, so landing and tagging never touch the real remote. npm is only read:
-// the access, unpublished and main-open probes query the real registry, the smoke never publishes,
-// and it clears the published gate as an actor. Requires NPM_TOKEN; HEAD must carry an unreleased version.
+// the unpublished and main-open probes query the real registry, the disposable tag starts no publish
+// workflow, and the smoke clears the published gate as an actor. HEAD must carry an unreleased version.
 //
-// Paths covered: missing NPM_TOKEN exhausts the access gate into the HITL fix task, then a lake restart with
-// the token passes; a tampered archive gets an unsound candidate verdict back to preparation; the candidate
-// gate reports the detached verifier's phase while it runs; not-approved returns to preparation and the
-// re-gated candidate (reusing its passed verification) needs fresh approval; publish classifies a changed
-// digest and a different credential, and the access command re-proves NPM_TOKEN into a fresh publish task;
-// the published gate labels an unpublished set; tag finds the landed commit; the final gate clears only
-// after the tag and exactly the next patch, as printed in its task, reach origin.
+// Paths covered: a tampered archive gets an unsound candidate verdict back to preparation; the candidate gate
+// reports the detached verifier's phase while it runs; regate reuses a passed verification; tag finds the landed
+// commit and a tagged version cannot be repacked; the published gate labels an unpublished set; the final gate
+// clears only after the tag and exactly the next patch, as printed in its task, reach origin.
 import assert from "node:assert/strict";
 import { appendFile, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { z } from "zod";
 
-import { source, type Supervisor, system } from "../tests/blackbox/fixtures/system.ts";
-
-const token = process.env["NPM_TOKEN"];
-assert.ok(
-  token !== undefined && token !== "",
-  "Set NPM_TOKEN; the smoke reads npm but never publishes",
-);
-delete process.env["NPM_TOKEN"];
+import { source, system } from "../tests/blackbox/fixtures/system.ts";
 
 const runView = z.object({
   run: z.object({ id: z.string(), status: z.string() }),
@@ -48,8 +38,9 @@ const verdict = z.object({
   evidence: z.record(z.string(), z.unknown()).optional(),
 });
 
+const landTitle = "Land the release and push its tag";
+
 const host = await system();
-let supervisor: Supervisor | undefined;
 try {
   const origin = join(host.dir, "origin.git");
   const repo = join(host.dir, "repo");
@@ -97,7 +88,6 @@ export const lake = createLake({
   const release = (args: string[], cwd = repo) => {
     const child = Bun.spawnSync([process.execPath, "scripts/release.ts", ...args], {
       cwd,
-      env: { ...process.env, NPM_TOKEN: token },
       stdout: "pipe",
       stderr: "pipe",
     });
@@ -107,45 +97,16 @@ export const lake = createLake({
 
   const catalog = z.array(z.object({ name: z.string() })).parse(await cli(["workflow", "catalog"]));
   assert.ok(catalog.some(({ name }) => name === "runtime-release"));
-  assert.match(
-    String(
-      await cli(
-        ["workflow", "start", "runtime-release", "--input", JSON.stringify({ version: released })],
-        false,
-      ),
-    ),
-    /approval/u,
-  );
   const started = runView.parse(
     await cli([
       "workflow",
       "start",
       "runtime-release",
       "--input",
-      JSON.stringify({ version: released, approval: "ask" }),
+      JSON.stringify({ version: released }),
     ]),
   );
   const run = started.run.id;
-
-  log("access gate without NPM_TOKEN");
-  const fixAccess = await waitForTask(run, "Fix npm publish access", 6 * 60_000);
-  const fixDetail = z
-    .object({
-      item: z.object({
-        audience: z.string(),
-        assignee: z.string().nullable(),
-        description: z.string(),
-      }),
-    })
-    .parse(await cli(["work", "show", fixAccess, "--show-description"]));
-  assert.equal(fixDetail.item.audience, "HITL");
-  assert.match(fixDetail.item.description, /NPM_TOKEN is not set/u);
-
-  log("restart the lake with NPM_TOKEN and retry");
-  await host.stopSupervisor();
-  supervisor = await host.startSupervisor({ ...host.env, NPM_TOKEN: token });
-  await host.botlake(["lake", "start", "--workspace", repo]);
-  await cli(["workflow", "complete", fixAccess, "retry"]);
 
   log("prepare a tampered candidate");
   const prepare1 = await waitForTask(run, "Prepare the release candidate", 5 * 60_000);
@@ -177,62 +138,13 @@ export const lake = createLake({
   );
   log(progress);
 
-  log("not approved returns to preparation");
-  const approve1 = await waitForTask(run, "Approve publishing the candidate", 30 * 60_000);
-  assert.match(await description(approve1), new RegExp(candidateCommit, "u"));
-  await cli([
-    "workflow",
-    "complete",
-    approve1,
-    "not-approved",
-    "--data",
-    JSON.stringify({ reason: "Smoke renewal" }),
-  ]);
-  const prepare3 = await waitForTask(run, "Prepare the release candidate", 60_000, prepare2);
-  await prepared(prepare3, candidateCommit);
-  const approve2 = await waitForTask(
-    run,
-    "Approve publishing the candidate",
-    30 * 60_000,
-    approve1,
-  );
-  await cli(["workflow", "complete", approve2, "approved"]);
-
-  log("publish classifies changed evidence and other credentials");
-  const publish1 = await waitForTask(run, "Publish the gated archives", 60_000);
-  const command = await publishCommand(publish1);
-  const digest = command[command.indexOf("--digest") + 1] ?? "";
-  const credential = command[command.indexOf("--credential") + 1] ?? "";
-  const changed = release([
-    ...command.slice(0, 2),
-    "--digest",
-    "0".repeat(16),
-    "--credential",
-    "x",
-  ]);
-  assert.match(changed.message, /re-gate/u);
-  assert.equal(changed.evidence?.["failure"], "evidence-changed");
-  const other = release([...command.slice(0, 2), "--digest", digest, "--credential", "other"]);
-  assert.match(other.message, /not the credential/u);
-  assert.equal(other.evidence?.["failure"], "credential");
-
-  log("access re-proves NPM_TOKEN into a fresh publish task");
-  await cli(["workflow", "complete", publish1, "access"]);
-  const publish2 = await waitForTask(run, "Publish the gated archives", 5 * 60_000, publish1);
-  assert.deepEqual(await publishCommand(publish2), command);
-  assert.equal(command[command.indexOf("--credential") + 1], credential);
-  await cli(["workflow", "complete", publish2, "published"]);
-  await waitForGateMessage(
-    run,
-    "npm serves the full release",
-    /^Nothing was published from this evidence yet: npm lists 0\/\d+/u,
-    3 * 60_000,
-  );
-  const publishedGate = await waitForGate(run, "npm serves the full release", 60_000);
-  await cli(["gate", "clear", publishedGate, "--reason", "Smoke: publication is simulated"]);
+  log("regate reuses the passed verification");
+  const land1 = await waitForTask(run, landTitle, 30 * 60_000);
+  assert.match(await description(land1), new RegExp(candidateCommit, "u"));
+  await cli(["workflow", "complete", land1, "regate"]);
+  const land = await waitForTask(run, landTitle, 5 * 60_000, land1);
 
   log("land, tag and open the next version");
-  const land = await waitForTask(run, "Land the release and tag it", 60_000);
   sh(["git", "switch", "--quiet", "main"], repo);
   sh(["git", "merge", "--quiet", "--squash", `release/runtime-${released}`], repo);
   sh(["git", "commit", "--quiet", "-m", `chore(release): release runtime ${released}`], repo);
@@ -245,7 +157,16 @@ export const lake = createLake({
   assert.ok(tagged.ok, tagged.message);
   assert.equal(tagged.evidence?.["landed"], sh(["git", "rev-parse", "HEAD"], repo).trim());
   assert.ok(release(["tag", released]).ok, "tag is idempotent");
+  assert.match(release(["pack", released]).message, /already tags/u);
   await cli(["workflow", "complete", land, "landed"]);
+  await waitForGateMessage(
+    run,
+    "npm serves the full release",
+    /^No publish workflow run found for npm-v[\d.]+: npm lists 0\/\d+/u,
+    3 * 60_000,
+  );
+  const publishedGate = await waitForGate(run, "npm serves the full release", 60_000);
+  await cli(["gate", "clear", publishedGate, "--reason", "Smoke: publication is simulated"]);
   const openNext = await waitForTask(run, "Open the next version on main", 60_000);
   const next = released.replace(/\d+$/u, (patch) => String(Number(patch) + 1));
   assert.match(
@@ -312,12 +233,6 @@ export const lake = createLake({
     );
   }
 
-  async function publishCommand(task: string): Promise<string[]> {
-    const found = /`bun scripts\/release\.ts (publish [^`]+)`/u.exec(await description(task))?.[1];
-    assert.ok(found !== undefined);
-    return found.split(" ");
-  }
-
   async function waitForGateMessage(
     runId: string,
     title: string,
@@ -346,12 +261,7 @@ export const lake = createLake({
     throw new Error(`Timed out waiting for gate ${title}`);
   }
 } finally {
-  try {
-    await supervisor?.stop();
-  } finally {
-    supervisor?.kill();
-    await host.close();
-  }
+  await host.close();
 }
 
 async function retitleChangelog(repo: string, version: string, title: string): Promise<void> {

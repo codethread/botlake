@@ -3,6 +3,11 @@
   "version": "0.7.7",
   "description": "Explicit graph links between mail and registered identities.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codethread/botlake.git",
+    "directory": "extensions/mail-identity"
+  },
   "files": [
     "src",
     "README.md",

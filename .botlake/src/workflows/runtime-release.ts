@@ -14,27 +14,19 @@ import {
   lastFailure,
   minute,
   scriptProbe,
-  user,
   versionSchema,
 } from "./release-gates.ts";
 
 /**
- * Publish the public @botlake runtime set from one gated commit, then leave main on an unreleased version.
+ * Release the public @botlake runtime set from one gated commit, then leave main on an unreleased version.
+ * Pushing the npm-v tag publishes it through GitHub Actions; starting the run is the only approval.
  * Probes delegate to scripts/release.ts in this repository, which owns the release mechanics.
  */
-const inputSchema = z.object({
-  version: versionSchema,
-  // Stated by whoever starts the run: granted publishes a sound candidate without a human step.
-  approval: z.enum(["granted", "ask"]),
-});
+const inputSchema = z.object({ version: versionSchema });
 const commandSchemas = {
   retry: z.object({}),
   prepared: z.object({ commit: z.string().regex(/^[0-9a-f]{40}$/u) }),
-  approved: z.object({}),
-  "not-approved": z.object({ reason: z.string().min(1) }),
-  published: z.object({}),
   regate: z.object({}),
-  access: z.object({}),
   opened: z.object({}),
   landed: z.object({}),
 };
@@ -65,14 +57,8 @@ function nextPatch(version: string): string {
 
 const probes = [
   releaseProbe(
-    "npm-access",
-    "NPM_TOKEN in the lake environment can publish every public @botlake package without a one-time password",
-    { everyMs: minute, maxAttempts: 3, timeoutMs: 2 * minute },
-    () => ["access"],
-  ),
-  releaseProbe(
     "unpublished",
-    "npm has never had this version for any public package",
+    "npm has every public package and has never had this version for any of them",
     { everyMs: 30_000, maxAttempts: 3, timeoutMs: minute },
     (version) => ["unpublished", version],
   ),
@@ -104,10 +90,7 @@ const probes = [
 interface Context {
   version: string;
   next: string;
-  approval: "granted" | "ask";
-  credential: string | null;
   commit: string | null;
-  digest: string | null;
   failure: string | null;
 }
 
@@ -118,9 +101,8 @@ const types = {} as {
   context: Context;
   events:
     | GateEvent<"CLEARED" | "EXHAUSTED">
-    | { type: "RETRY" | "APPROVED" | "PUBLISHED" | "REGATE" | "ACCESS" | "OPENED" | "LANDED" }
-    | { type: "PREPARED"; data: { commit: string } }
-    | { type: "NOT_APPROVED"; data: { reason: string } };
+    | { type: "RETRY" | "REGATE" | "OPENED" | "LANDED" }
+    | { type: "PREPARED"; data: { commit: string } };
 };
 
 function gateMeta(title: string, probe: string) {
@@ -134,54 +116,16 @@ const machine = setup({
     gatedCommitMatches: ({ context, event }) => gateText(event, "commit") === context.commit,
     sound: ({ event }) => gateFlag(event, "sound") === true,
     served: ({ event }) => clearedByActor(event) || gateFlag(event, "served") === true,
-    // Only a publish task re-proves access after the candidate is gated.
-    publishing: ({ context }) => context.digest !== null,
-    preApproved: ({ context }) => context.approval === "granted",
   },
 }).createMachine({
   context: ({ input }) => ({
     ...input,
     next: nextPatch(input.version),
-    credential: null,
     commit: null,
-    digest: null,
     failure: null,
   }),
-  initial: "access",
+  initial: "unpublished",
   states: {
-    access: {
-      meta: gateMeta("npm publish access for @botlake", "npm-access"),
-      on: {
-        CLEARED: [
-          {
-            guard: "publishing",
-            target: "publish",
-            actions: assign({ credential: ({ event }) => gateText(event, "credential") }),
-          },
-          {
-            target: "unpublished",
-            actions: assign({ credential: ({ event }) => gateText(event, "credential") }),
-          },
-        ],
-        EXHAUSTED: { target: "fixAccess", actions: "recordFailure" },
-      },
-    },
-    fixAccess: {
-      meta: {
-        title: "Fix npm publish access",
-        commands: { retry: "RETRY" },
-        task: ({ context }: { context: Context }) => ({
-          instructions: `The release cannot start: ${context.failure ?? "npm access failed"}.
-The release uses only the NPM_TOKEN environment variable of the Botlake lake and its agents; ~/.npmrc is ignored.
-Provide a granular npm token with package write access to @botlake, 2FA bypass and an expiry beyond the release.
-Export it as NPM_TOKEN where the lake starts, restart that lake, confirm \`bun scripts/release.ts access\` passes, then submit retry.`,
-          audience: "HITL",
-          assignee: user,
-          priority: "P1",
-        }),
-      },
-      on: { RETRY: "access" },
-    },
     unpublished: {
       meta: gateMeta("Version is unpublished on npm", "unpublished"),
       on: { CLEARED: "prepare", EXHAUSTED: { target: "versionTaken", actions: "recordFailure" } },
@@ -193,6 +137,7 @@ Export it as NPM_TOKEN where the lake starts, restart that lake, confirm \`bun s
         task: ({ context }: { context: Context }) => ({
           instructions: `The unpublished check for ${context.version} failed: ${context.failure ?? "unknown"}.
 If the registry lookup failed transiently, submit retry.
+If npm lacks a package, set it up as docs/engdocs/npm-release.md describes, then submit retry.
 If npm has the version, abandon this run with \`bl work abandon\` on this task and start a new run with a free version.`,
         }),
       },
@@ -229,8 +174,7 @@ Submit prepared with the packed commit.${failureNote(context.failure)}`,
         CLEARED: [
           {
             guard: and(["sound", "gatedCommitMatches"]),
-            target: "routeApproval",
-            actions: assign({ digest: ({ event }) => gateText(event, "digest") }),
+            target: "land",
           },
           {
             guard: "sound",
@@ -254,52 +198,29 @@ Submit prepared with the packed commit.${failureNote(context.failure)}`,
         },
       },
     },
-    routeApproval: {
-      always: [{ guard: "preApproved", target: "publish" }, { target: "approve" }],
-    },
-    approve: {
+    // The tag is the irreversible step: GitHub Actions publishes whatever it names.
+    land: {
       meta: {
-        title: "Approve publishing the candidate",
-        commands: { approved: "APPROVED", "not-approved": "NOT_APPROVED" },
+        title: "Land the release and push its tag",
+        commands: { landed: "LANDED", regate: "REGATE" },
         task: ({ context }: { context: Context }) => ({
-          instructions: `Approve publishing runtime ${context.version} from commit ${context.commit ?? "?"} (evidence digest ${context.digest ?? "?"}).
-Publishing to npm is irreversible. Submit approved, or not-approved with the reason to change the candidate.`,
-          audience: "HITL",
-          assignee: user,
-          priority: "P1",
+          instructions: `From the release/runtime-${context.version} worktree, land it on main with \`wktree finish --title "chore(release): release runtime ${context.version}"\`.
+The squash policy pushes main, then removes the worktree and its branch; its JSON does not report the landed commit.
+Skip this if ${context.commit ?? "the gated commit"} is already on origin/main.
+From the canonical root (\`wktree root\`), run \`bun scripts/release.ts tag ${context.version}\`.
+It finds the landed commit on origin/main, checks it packs to the gated archives, and pushes an annotated \`npm-v${context.version}\` tag on it; rerunning is safe.
+The pushed tag publishes to npm through .github/workflows/publish.yml, with no further approval. Create no GitHub release.
+Submit landed once it reports ok. If the landed commit does not match the archives, nothing was tagged: submit regate to prepare the candidate again from main.`,
         }),
       },
-      on: {
-        APPROVED: "publish",
-        NOT_APPROVED: {
-          target: "prepare",
-          actions: assign({ failure: ({ event }) => `Not approved: ${event.data.reason}` }),
-        },
-      },
+      on: { LANDED: "published", REGATE: "candidate" },
     },
-    publish: {
-      meta: {
-        title: "Publish the gated archives",
-        commands: { published: "PUBLISHED", regate: "REGATE", access: "ACCESS" },
-        task: ({ context }: { context: Context }) => ({
-          instructions: `Publish runtime ${context.version}, ${context.approval === "granted" ? "pre-approved by the run input" : "approved by the user"}.
-Run \`bun scripts/release.ts publish ${context.version} --digest ${context.digest ?? "?"} --credential ${context.credential ?? "?"}\` from the release worktree with NPM_TOKEN set.
-It publishes only archives npm lacks and records each acceptance, so reruns never publish twice.
-Submit published when it reports ok. Otherwise act on its evidence.failure:
-- retryable (or a crash without a JSON verdict): rerun after a minute; after three consecutive failures, raise a HITL task for the user with the last message and leave this task open.
-- evidence-changed: the archives differ from the gated candidate; submit regate without rerunning.
-- credential: NPM_TOKEN is missing, rejected or not the one the access gate proved; do not rerun. Submit access: the run re-proves NPM_TOKEN and reissues this task with the new credential.
-- conflict: npm already serves different bytes for this version, which this run cannot fix; raise a HITL task for the user and leave this task open.`,
-        }),
-      },
-      on: { PUBLISHED: "published", REGATE: "candidate", ACCESS: "access" },
-    },
-    // Propagation and verifier progress are failed attempts with labelled messages; a verdict clears.
+    // Workflow, propagation and verifier progress are failed attempts with labelled messages; a verdict clears.
     published: {
       meta: gateMeta("npm serves the full release", "published"),
       on: {
         CLEARED: [
-          { guard: "served", target: "land" },
+          { guard: "served", target: "openNext" },
           {
             target: "distribution",
             actions: assign({ failure: ({ event }) => gateText(event, "reason") }),
@@ -315,26 +236,13 @@ Submit published when it reports ok. Otherwise act on its evidence.failure:
         task: ({ context }: { context: Context }) => ({
           instructions: `Published verification for ${context.version} is not passing: ${context.failure ?? "unknown"}.
 The gate already waited out npm propagation and reran a failed verifier once, so this is not a routine delay.
-If npm still lists only part of the set, rerun the publish command for versions npm never accepted; it never republishes an accepted one.
+If the publish workflow failed, read it with \`gh run view --log-failed\`, fix an external cause and run \`gh run rerun ID --failed\`; it skips versions npm already has. If npm refuses the workflow's identity, raise a HITL task for the user to repair the trust docs/engdocs/npm-release.md describes.
+If the tagged code itself is at fault, never move the tag; raise a HITL task for the user to abandon this run and release the next version.
 Otherwise fix the cause of the verifier failure, then submit retry; a fresh gate verifies again.
 An integrity mismatch cannot be fixed by this run; raise a HITL task for the user.`,
         }),
       },
       on: { RETRY: "published" },
-    },
-    land: {
-      meta: {
-        title: "Land the release and tag it",
-        commands: { landed: "LANDED" },
-        task: ({ context }: { context: Context }) => ({
-          instructions: `From the release/runtime-${context.version} worktree, land it on main with \`wktree finish --title "chore(release): release runtime ${context.version}"\`.
-The squash policy pushes main, then removes the worktree and its branch; its JSON does not report the landed commit.
-From the canonical root (\`wktree root\`), run \`bun scripts/release.ts tag ${context.version}\`.
-It finds the commit titled above on origin/main, checks it packs to the published archives, and pushes an annotated \`npm-v${context.version}\` tag on it; rerunning is safe.
-Create no GitHub release. Submit landed once it reports ok.`,
-        }),
-      },
-      on: { LANDED: "openNext" },
     },
     openNext: {
       meta: {
@@ -374,18 +282,18 @@ Land a fix on main per repository policy, then submit retry.`,
   },
 });
 
-function runBrief({ version, approval }: z.infer<typeof inputSchema>) {
+function runBrief({ version }: z.infer<typeof inputSchema>) {
   return {
     title: `Release runtime ${version}`,
-    description: `Publish the public @botlake runtime set at ${version} (approval ${approval}) and leave main unreleased.`,
+    description: `Publish the public @botlake runtime set at ${version} and leave main unreleased.`,
   };
 }
 
 export const runtimeRelease = defineWorkflow({
   name: "runtime-release",
-  version: "1.1.0",
+  version: "2.0.0",
   description:
-    "Publish the npm runtime set from one gated commit and leave main on an unreleased version",
+    "Release the npm runtime set from one gated commit by pushing its tag, and leave main on an unreleased version",
   inputSchema,
   commandSchemas,
   machine,

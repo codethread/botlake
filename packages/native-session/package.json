@@ -2,6 +2,11 @@
   "name": "@botlake/native-session",
   "version": "0.7.7",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codethread/botlake.git",
+    "directory": "packages/native-session"
+  },
   "files": [
     "src",
     "README.md",

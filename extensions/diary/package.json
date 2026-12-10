@@ -3,6 +3,11 @@
   "version": "0.7.7",
   "description": "Immutable, identity-owned working history.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/codethread/botlake.git",
+    "directory": "extensions/diary"
+  },
   "files": [
     "src",
     "README.md",

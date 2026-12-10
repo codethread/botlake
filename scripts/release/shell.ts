@@ -80,7 +80,7 @@ export function succeeds(args: string[], cwd: string): boolean {
   );
 }
 
-export async function exists(path: string): Promise<boolean> {
+async function exists(path: string): Promise<boolean> {
   return Bun.file(path).exists();
 }
 
