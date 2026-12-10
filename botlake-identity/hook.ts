@@ -7797,11 +7797,13 @@ async function nativeWorkspace(cwd, env) {
 
 // plugins/identity/client.ts
 import { execFile as execFile2 } from "child_process";
-async function bl(workspace, input, env, identity) {
+async function bl(workspace, input, env, identity, startLake) {
   const options = { timeout: 5000, maxBuffer: 1024 * 1024, env };
   try {
     await execute("botlake", ["lake", "status", "--workspace", workspace], options);
-  } catch {
+  } catch (error) {
+    if (!startLake)
+      throw error;
     await execute("botlake", ["lake", "start", "--workspace", workspace], options);
   }
   const stdout = await execute(env["BL_BIN"] ?? "bl", ["--workspace", workspace, "--identity", identity, "--input", JSON.stringify(input), "agent"], options);
@@ -7819,7 +7821,7 @@ function execute(file, args, options = {}) {
 }
 
 // plugins/identity/session.ts
-async function reportNative(observation, env, unmanaged = false) {
+async function reportNative(observation, env, { unmanaged, newSession }) {
   const identity = sessionIdentity(observation);
   const local = { identity, instruction: identityInstruction(identity), systemPrompt: "" };
   try {
@@ -7835,7 +7837,7 @@ async function reportNative(observation, env, unmanaged = false) {
       ...observation,
       audience: sessionAudience({ ...observation, runId: parts?.[0] }, env),
       ...parts === undefined ? {} : { runId: parts[0], invocation: parts[1] }
-    }, env, identity));
+    }, env, identity, newSession));
     if (binding.identity !== identity)
       throw new Error("Database returned a different native identity");
     return { ...local, systemPrompt: binding.systemPrompt, tracking: "registered", binding };
@@ -8076,7 +8078,10 @@ try {
 `);
   else {
     const event = await withSessionUsage(adapter, adapter.decode(input), process.env);
-    const report = await reportNative(event.observation, process.env, event.unmanaged);
+    const report = await reportNative(event.observation, process.env, {
+      unmanaged: event.unmanaged,
+      newSession: input.hook_event_name === "SessionStart" && input.source !== "resume" && input.source !== "compact"
+    });
     process.stdout.write(`${JSON.stringify(await adapter.deliver(event, report, process.env))}
 `);
   }

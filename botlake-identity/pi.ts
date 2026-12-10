@@ -7885,11 +7885,13 @@ function toolExcerpt(input) {
 
 // plugins/identity/client.ts
 import { execFile as execFile2 } from "child_process";
-async function bl(workspace, input, env, identity) {
+async function bl(workspace, input, env, identity, startLake) {
   const options = { timeout: 5000, maxBuffer: 1024 * 1024, env };
   try {
     await execute("botlake", ["lake", "status", "--workspace", workspace], options);
-  } catch {
+  } catch (error) {
+    if (!startLake)
+      throw error;
     await execute("botlake", ["lake", "start", "--workspace", workspace], options);
   }
   const stdout = await execute(env["BL_BIN"] ?? "bl", ["--workspace", workspace, "--identity", identity, "--input", JSON.stringify(input), "agent"], options);
@@ -7907,7 +7909,7 @@ function execute(file, args, options = {}) {
 }
 
 // plugins/identity/session.ts
-async function reportNative(observation, env, unmanaged = false) {
+async function reportNative(observation, env, { unmanaged, newSession }) {
   const identity = sessionIdentity(observation);
   const local = { identity, instruction: identityInstruction(identity), systemPrompt: "" };
   try {
@@ -7923,7 +7925,7 @@ async function reportNative(observation, env, unmanaged = false) {
       ...observation,
       audience: sessionAudience({ ...observation, runId: parts?.[0] }, env),
       ...parts === undefined ? {} : { runId: parts[0], invocation: parts[1] }
-    }, env, identity));
+    }, env, identity, newSession));
     if (binding.identity !== identity)
       throw new Error("Database returned a different native identity");
     return { ...local, systemPrompt: binding.systemPrompt, tracking: "registered", binding };
@@ -8014,15 +8016,19 @@ function identityExtension(pi) {
         process.env[key] = value;
     }
   }
-  async function report(ctx, event, nativeEvent, activity = []) {
+  async function report(ctx, event, nativeEvent, activity = [], newSession = false) {
     const input = observation(ctx, event);
     if (managedSession === undefined && process.env["BL_RUN_REFERENCE"] !== undefined)
       managedSession = input.nativeSessionId;
     local(ctx);
-    return reportNative({ ...input, nativeEvent, activity }, process.env, managedSession !== undefined && managedSession !== input.nativeSessionId);
+    return reportNative({ ...input, nativeEvent, activity }, process.env, {
+      unmanaged: managedSession !== undefined && managedSession !== input.nativeSessionId,
+      newSession
+    });
   }
-  pi.on("session_start", async (_, ctx) => {
-    await report(ctx, "session-start", "session_start");
+  pi.on("session_start", async ({ reason }, ctx) => {
+    const newSession = reason === "new" || reason === "fork" || reason === "startup" && !ctx.sessionManager.getEntries().some((entry) => entry.type === "message");
+    await report(ctx, "session-start", "session_start", [], newSession);
   });
   pi.on("agent_start", async (_, ctx) => {
     turnId = crypto.randomUUID();
