@@ -1047,6 +1047,7 @@ function datetime(args) {
   return new RegExp(`^${dateSource}T(?:${timeRegex})$`);
 }
 var anyString = /^[\s\S]{0,}$/;
+var integer = /^-?\d+$/;
 var number = /^-?\d+(?:\.\d+)?$/;
 var boolean = /^(?:true|false)$/i;
 var lowercase = /^[^A-Z]*$/;
@@ -2635,6 +2636,161 @@ function handleIntersectionResults(result, left, right) {
   result.value = merged.data;
   return result;
 }
+var $ZodRecord = /* @__PURE__ */ $constructor("$ZodRecord", (inst, def) => {
+  $ZodType.init(inst, def);
+  const memo = globalConfig.memoizer;
+  memo?.attach(inst);
+  inst._zod.parse = (payload, ctx) => {
+    const input = payload.value;
+    if (!isPlainObject(input)) {
+      payload.issues.push({
+        expected: "record",
+        code: "invalid_type",
+        input,
+        inst
+      });
+      return payload;
+    }
+    const proms = [];
+    const values = def.keyType._zod.values;
+    if (values && !def.partial) {
+      payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+      const recordKeys = new Set;
+      for (const key of values) {
+        if (typeof key === "string" || typeof key === "number" || typeof key === "symbol") {
+          recordKeys.add(typeof key === "number" ? key.toString() : key);
+          if (key === "__proto__")
+            continue;
+          const keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
+          if (keyResult instanceof Promise) {
+            throw new Error("Async schemas not supported in object keys currently");
+          }
+          if (keyResult.issues.length) {
+            payload.issues.push({
+              code: "invalid_key",
+              origin: "record",
+              issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
+              input: key,
+              path: [key],
+              inst
+            });
+            continue;
+          }
+          const outKey = keyResult.value;
+          if (outKey === "__proto__")
+            continue;
+          const result = def.valueType._zod.run({ value: input[key], issues: [] }, ctx);
+          if (result instanceof Promise) {
+            proms.push(result.then((result) => {
+              if (result.issues.length) {
+                payload.issues.push(...prefixIssues(key, result.issues));
+              }
+              payload.value[outKey] = result.value;
+            }));
+          } else {
+            if (result.issues.length) {
+              payload.issues.push(...prefixIssues(key, result.issues));
+            }
+            payload.value[outKey] = result.value;
+          }
+        }
+      }
+      let unrecognized;
+      for (const key in input) {
+        if (!recordKeys.has(key)) {
+          if (def.mode === "loose") {
+            if (key === "__proto__")
+              continue;
+            payload.value[key] = input[key];
+          } else {
+            unrecognized = unrecognized ?? [];
+            unrecognized.push(key);
+          }
+        }
+      }
+      if (unrecognized && unrecognized.length > 0) {
+        payload.issues.push({
+          code: "unrecognized_keys",
+          input,
+          inst,
+          keys: unrecognized,
+          continue: true
+        });
+      }
+    } else {
+      payload.value = memo ? memo.alloc(inst, payload, {}, ctx) : {};
+      let unrecognized;
+      for (const key of Reflect.ownKeys(input)) {
+        if (key === "__proto__")
+          continue;
+        if (!Object.prototype.propertyIsEnumerable.call(input, key))
+          continue;
+        let keyResult = def.keyType._zod.run({ value: key, issues: [] }, ctx);
+        if (keyResult instanceof Promise) {
+          throw new Error("Async schemas not supported in object keys currently");
+        }
+        const checkNumericKey = typeof key === "string" && number.test(key) && keyResult.issues.length;
+        if (checkNumericKey) {
+          const retryResult = def.keyType._zod.run({ value: Number(key), issues: [] }, ctx);
+          if (retryResult instanceof Promise) {
+            throw new Error("Async schemas not supported in object keys currently");
+          }
+          if (retryResult.issues.length === 0) {
+            keyResult = retryResult;
+          }
+        }
+        if (keyResult.issues.length) {
+          if (def.mode === "loose") {
+            payload.value[key] = input[key];
+          } else if (values) {
+            unrecognized = unrecognized ?? [];
+            unrecognized.push(key);
+          } else {
+            payload.issues.push({
+              code: "invalid_key",
+              origin: "record",
+              issues: keyResult.issues.map((iss) => finalizeIssue(iss, ctx, config())),
+              input: key,
+              path: [key],
+              inst
+            });
+          }
+          continue;
+        }
+        const outKey = keyResult.value;
+        if (outKey === "__proto__")
+          continue;
+        const result = def.valueType._zod.run({ value: input[key], issues: [] }, ctx);
+        if (result instanceof Promise) {
+          proms.push(result.then((result) => {
+            if (result.issues.length) {
+              payload.issues.push(...prefixIssues(key, result.issues));
+            }
+            payload.value[outKey] = result.value;
+          }));
+        } else {
+          if (result.issues.length) {
+            payload.issues.push(...prefixIssues(key, result.issues));
+          }
+          payload.value[outKey] = result.value;
+        }
+      }
+      if (unrecognized && unrecognized.length > 0) {
+        payload.issues.push({
+          code: "unrecognized_keys",
+          input,
+          inst,
+          keys: unrecognized,
+          continue: true
+        });
+      }
+    }
+    if (proms.length) {
+      return Promise.all(proms).then(() => payload);
+    }
+    return payload;
+  };
+});
 var $ZodEnum = /* @__PURE__ */ $constructor("$ZodEnum", (inst, def) => {
   $ZodType.init(inst, def);
   const values = getEnumValues(def.entries);
@@ -6284,7 +6440,112 @@ var intersectionProcessor = (schema, ctx, json, params) => {
   json.allOf = allOf;
   ctx.intersections.push(allOf);
 };
+function stringifyKeyNames(bySchema, json, visited) {
+  if (json.$ref) {
+    if (visited.has(json))
+      return json;
+    visited.add(json);
+    const def = bySchema.get(json)?.def;
+    if (!def)
+      return json;
+    const inlined = stringifyKeyNames(bySchema, def, visited);
+    return inlined === def ? json : inlined;
+  }
+  for (const keyword of ["anyOf", "oneOf"]) {
+    const branches = json[keyword];
+    if (!Array.isArray(branches))
+      continue;
+    const mapped = branches.map((branch) => stringifyKeyNames(bySchema, branch, visited));
+    if (mapped.some((branch, i) => branch !== branches[i]))
+      json = { ...json, [keyword]: mapped };
+  }
+  const types = Array.isArray(json.type) ? json.type : [json.type];
+  const numericType = !types.includes("string") && types.some((t) => t === "number" || t === "integer");
+  const values = json.enum ?? (json.const !== undefined ? [json.const] : undefined);
+  if (!numericType && !values?.some((v) => typeof v === "number"))
+    return json;
+  const { minimum, maximum, exclusiveMinimum, exclusiveMaximum, multipleOf, format, id, ...rest } = json;
+  if (rest.enum)
+    rest.enum = rest.enum.map((v) => typeof v === "number" ? String(v) : v);
+  else if (typeof rest.const === "number")
+    rest.const = String(rest.const);
+  if (!numericType)
+    return rest;
+  rest.type = "string";
+  if (!values)
+    rest.pattern = (types.includes("number") ? number : integer).source;
+  return rest;
+}
 var pendingRecords = new WeakMap;
+function rewriteKeyNames(ctx) {
+  const bySchema = new Map;
+  for (const entry of ctx.seen.values()) {
+    if (entry.def && !bySchema.has(entry.schema))
+      bySchema.set(entry.schema, entry);
+  }
+  const rewrites = new Map;
+  for (const record of pendingRecords.get(ctx) ?? []) {
+    const seen = ctx.seen.get(record);
+    const names = (seen?.def ?? seen?.schema)?.propertyNames;
+    if (!names || names === true || rewrites.has(names))
+      continue;
+    const rewritten = stringifyKeyNames(bySchema, names, new Set);
+    if (rewritten !== names)
+      rewrites.set(names, rewritten);
+  }
+  if (!rewrites.size)
+    return;
+  for (const entry of ctx.seen.values()) {
+    for (const carrier of [entry.schema, entry.def]) {
+      const rewritten = carrier && rewrites.get(carrier.propertyNames);
+      if (rewritten)
+        carrier.propertyNames = rewritten;
+    }
+  }
+}
+var recordProcessor = (schema, ctx, _json, params) => {
+  const json = _json;
+  const def = schema._zod.def;
+  json.type = "object";
+  const keyType = def.keyType;
+  const patterns = aggregateChecks(keyType).patterns;
+  if (def.mode === "loose" && patterns && patterns.size > 0) {
+    const valueSchema = processSchema(def.valueType, ctx, {
+      ...params,
+      path: [...params.path, "patternProperties", "*"]
+    });
+    json.patternProperties = {};
+    for (const pattern of patterns) {
+      assignProp(json.patternProperties, exactPattern(pattern).source, valueSchema);
+    }
+  } else {
+    if (ctx.target === "draft-07" || ctx.target === "draft-2020-12") {
+      json.propertyNames = processSchema(def.keyType, ctx, {
+        ...params,
+        path: [...params.path, "propertyNames"]
+      });
+      let pending = pendingRecords.get(ctx);
+      if (!pending) {
+        pending = [];
+        pendingRecords.set(ctx, pending);
+        ctx.deferred.push(() => rewriteKeyNames(ctx));
+      }
+      pending.push(schema);
+    }
+    json.additionalProperties = processSchema(def.valueType, ctx, {
+      ...params,
+      path: [...params.path, "additionalProperties"]
+    });
+  }
+  const keyValues = keyType._zod.values;
+  const omittableOnInput = ctx.io === "input" && inputOptin(def.valueType) !== undefined;
+  if (keyValues && !def.partial && !omittableOnInput) {
+    const validKeyValues = [...keyValues].filter((v) => typeof v === "string" || typeof v === "number");
+    if (validKeyValues.length > 0) {
+      json.required = validKeyValues.map(String);
+    }
+  }
+};
 var nullableProcessor = (schema, ctx, json, params) => {
   const def = schema._zod.def;
   const inner = processSchema(def.innerType, ctx, params);
@@ -7076,6 +7337,30 @@ function intersection(left, right) {
     right
   });
 }
+var ZodRecord = /* @__PURE__ */ $constructor("ZodRecord", (inst, def) => {
+  _ensureDefaultMemoizer();
+  $ZodRecord.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => recordProcessor(inst, ctx, json, params);
+  inst.keyType = def.keyType;
+  inst.valueType = def.valueType;
+});
+function record(keyType, valueType, params) {
+  if (!valueType || !valueType._zod) {
+    return new ZodRecord({
+      type: "record",
+      keyType: string2(),
+      valueType: keyType,
+      ...normalizeParams(valueType)
+    });
+  }
+  return new ZodRecord({
+    type: "record",
+    keyType,
+    valueType,
+    ...normalizeParams(params)
+  });
+}
 var ZodEnum = /* @__PURE__ */ $constructor("ZodEnum", (inst, def) => {
   $ZodEnum.init(inst, def);
   ZodType.init(inst, def);
@@ -7314,6 +7599,69 @@ function refine(fn, _params = {}) {
 function superRefine(fn, params) {
   return _superRefine(fn, params);
 }
+// packages/native-session/src/usage.ts
+var count = number2().int().nonnegative();
+var claudeCost = compile(number2().nonnegative());
+var claudeModels = compile(record(string2(), object({
+  inputTokens: count,
+  outputTokens: count,
+  cacheReadInputTokens: count,
+  cacheCreationInputTokens: count
+})));
+var codexTotals = compile(object({
+  input_tokens: count,
+  cached_input_tokens: count,
+  cache_write_input_tokens: count.optional(),
+  output_tokens: count
+}));
+function claudeUsage(totalCost, modelUsage) {
+  const cost = claudeCost.safeParse(totalCost);
+  const models = claudeModels.safeParse(modelUsage);
+  if (!cost.success && !models.success)
+    return null;
+  const tokens = {
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    totalTokens: 0
+  };
+  for (const model of Object.values(models.data ?? {})) {
+    tokens.inputTokens += model.inputTokens;
+    tokens.outputTokens += model.outputTokens;
+    tokens.cacheReadTokens += model.cacheReadInputTokens;
+    tokens.cacheWriteTokens += model.cacheCreationInputTokens;
+  }
+  tokens.totalTokens = tokens.inputTokens + tokens.outputTokens + tokens.cacheReadTokens + tokens.cacheWriteTokens;
+  return {
+    scope: "session",
+    ...models.success ? tokens : unknownTokens,
+    cost: cost.success ? { amount: cost.data, currency: "USD" } : null
+  };
+}
+function codexUsage(totals) {
+  const parsed = codexTotals.safeParse(totals);
+  if (!parsed.success)
+    return null;
+  const { input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens } = parsed.data;
+  return {
+    scope: "session",
+    inputTokens: Math.max(0, input_tokens - cached_input_tokens),
+    outputTokens: output_tokens,
+    cacheReadTokens: cached_input_tokens,
+    cacheWriteTokens: cache_write_input_tokens ?? null,
+    totalTokens: input_tokens + output_tokens,
+    cost: null
+  };
+}
+var unknownTokens = {
+  inputTokens: null,
+  outputTokens: null,
+  cacheReadTokens: null,
+  cacheWriteTokens: null,
+  totalTokens: null
+};
+
 // packages/native-session/src/index.ts
 var text = compile(string2().trim().min(1));
 var providerSchema = compile(string2().trim().min(1));
@@ -7445,6 +7793,7 @@ async function nativeWorkspace(cwd, env) {
 }
 
 // plugins/identity/adapters/events.ts
+var stringify = JSON.stringify;
 var text2 = compile(string2().min(1));
 var hookEventSchema = compile(object({
   hook_event_name: _enum([
@@ -7531,7 +7880,7 @@ function hookActivity(event, turnId) {
 }
 function toolExcerpt(input) {
   const command = commandSchema.safeParse(input);
-  return activityExcerpt(command.success ? command.data.command : JSON.stringify(input) ?? "");
+  return activityExcerpt(command.success ? command.data.command : stringify(input) ?? "");
 }
 
 // plugins/identity/client.ts
@@ -7615,11 +7964,34 @@ var usageSchema = compile(object({
   totalTokens: tokens,
   cost: object({ total: number2().nonnegative() }).optional()
 }));
+function emptyUsage() {
+  return {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    total: 0,
+    cost: null,
+    messages: 0
+  };
+}
+function sessionUsage(used) {
+  return {
+    scope: "session",
+    inputTokens: used.input,
+    outputTokens: used.output,
+    cacheReadTokens: used.cacheRead,
+    cacheWriteTokens: used.cacheWrite,
+    totalTokens: used.total,
+    cost: used.cost === null ? null : { amount: used.cost, currency: "USD" }
+  };
+}
 function identityExtension(pi) {
   if (process.env["PI_SUBAGENT"] === "1" || process.env["PI_SUBAGENT_CHILD"] === "1")
     return;
   let managedSession = process.env["BL_NATIVE_SESSION_ID"];
   let turnId;
+  let used = emptyUsage();
   function observation(ctx, event) {
     return {
       provider: "pi",
@@ -7700,20 +8072,16 @@ function identityExtension(pi) {
       }
     ];
     const usage = usageSchema.safeParse(message.data.usage);
-    if (message.data.role === "assistant" && usage.success)
-      details.push({
-        kind: "usage",
-        turnId: turnId ?? null,
-        usage: {
-          scope: "message",
-          inputTokens: usage.data.input ?? null,
-          outputTokens: usage.data.output ?? null,
-          cacheReadTokens: usage.data.cacheRead ?? null,
-          cacheWriteTokens: usage.data.cacheWrite ?? null,
-          totalTokens: usage.data.totalTokens ?? null,
-          cost: usage.data.cost === undefined ? null : { amount: usage.data.cost.total, currency: "USD" }
-        }
-      });
+    if (message.data.role === "assistant" && usage.success) {
+      used.input += usage.data.input ?? 0;
+      used.output += usage.data.output ?? 0;
+      used.cacheRead += usage.data.cacheRead ?? 0;
+      used.cacheWrite += usage.data.cacheWrite ?? 0;
+      used.total += usage.data.totalTokens ?? 0;
+      if (usage.data.cost !== undefined)
+        used.cost = (used.cost ?? 0) + usage.data.cost.total;
+      used.messages += 1;
+    }
     if (details.length > 0)
       await report(ctx, "metadata", "message_end", details);
   });
@@ -7724,7 +8092,9 @@ function identityExtension(pi) {
     await report(ctx, "metadata", "thinking_level_select");
   });
   pi.on("session_shutdown", async (_, ctx) => {
-    await report(ctx, "session-end", "session_shutdown");
+    const usage = used.messages === 0 ? undefined : sessionUsage(used);
+    used = emptyUsage();
+    await report(ctx, "session-end", "session_shutdown", usage === undefined ? [] : [{ kind: "usage", turnId: null, usage }]);
   });
   pi.on("before_agent_start", async (event, ctx) => {
     const result = await report(ctx, "metadata", "before_agent_start");

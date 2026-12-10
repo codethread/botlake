@@ -142,7 +142,7 @@ async function deadlineFor(
   // The hook sets notice once per session, when it finds the lake's Mail too old.
   if (typeof notice === "string" && notice !== "") $.ui.log(notice);
   if (inactive === true) return null;
-  if (typeof expiresAt !== "number") throw new Error("Missing idle wake deadline");
+  if (typeof expiresAt !== "number") throw new TypeError("Missing idle wake deadline");
   return expiresAt;
 }
 
