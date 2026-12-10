@@ -5,11 +5,13 @@ export async function bl(
   input: unknown,
   env: NodeJS.ProcessEnv,
   identity: string,
+  startLake: boolean,
 ): Promise<unknown> {
   const options = { timeout: 5000, maxBuffer: 1024 * 1024, env };
   try {
     await execute("botlake", ["lake", "status", "--workspace", workspace], options);
-  } catch {
+  } catch (error) {
+    if (!startLake) throw error;
     await execute("botlake", ["lake", "start", "--workspace", workspace], options);
   }
 

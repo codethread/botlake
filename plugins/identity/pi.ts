@@ -38,6 +38,7 @@ interface PiContext {
   sessionManager: {
     getSessionId(): string;
     getSessionFile?(): string | undefined;
+    getEntries(): { type: string }[];
   };
   model?: { id: string; provider?: string };
   thinkingLevel?: string;
@@ -127,19 +128,25 @@ export default function identityExtension(pi: PiApi): void {
     event: NativeEvent,
     nativeEvent: string,
     activity: NativeObservation["activity"] = [],
+    newSession = false,
   ): Promise<SessionReport> {
     const input = observation(ctx, event);
     if (managedSession === undefined && process.env["BL_RUN_REFERENCE"] !== undefined)
       managedSession = input.nativeSessionId;
     local(ctx);
-    return reportNative(
-      { ...input, nativeEvent, activity },
-      process.env,
-      managedSession !== undefined && managedSession !== input.nativeSessionId,
-    );
+    return reportNative({ ...input, nativeEvent, activity }, process.env, {
+      unmanaged: managedSession !== undefined && managedSession !== input.nativeSessionId,
+      newSession,
+    });
   }
-  pi.on("session_start", async (_, ctx) => {
-    await report(ctx, "session-start", "session_start");
+  pi.on("session_start", async ({ reason }, ctx) => {
+    // `pi --continue` and `pi --resume` also report "startup", but with messages already present.
+    const newSession =
+      reason === "new" ||
+      reason === "fork" ||
+      (reason === "startup" &&
+        !ctx.sessionManager.getEntries().some((entry) => entry.type === "message"));
+    await report(ctx, "session-start", "session_start", [], newSession);
   });
   pi.on("agent_start", async (_, ctx) => {
     turnId = crypto.randomUUID();

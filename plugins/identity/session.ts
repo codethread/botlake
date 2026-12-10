@@ -27,10 +27,11 @@ export interface SessionReport {
 }
 
 // Identity is local and deterministic. Registration is observational, not permission to run.
+// Only a new session may start the lake; any later event would undo a deliberate stop.
 export async function reportNative(
   observation: NativeObservation,
   env: NodeJS.ProcessEnv,
-  unmanaged = false,
+  { unmanaged, newSession }: { unmanaged: boolean; newSession: boolean },
 ): Promise<SessionReport> {
   const identity = sessionIdentity(observation);
   const local = { identity, instruction: identityInstruction(identity), systemPrompt: "" };
@@ -54,6 +55,7 @@ export async function reportNative(
         },
         env,
         identity,
+        newSession,
       ),
     );
     if (binding.identity !== identity)

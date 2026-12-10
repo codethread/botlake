@@ -4,7 +4,7 @@ Native adapters for Codex, Pi and Claude, sharing `@botlake/native-session` iden
 
 This harness-only package is private and is not part of the npm runtime release. Install `botlake-identity` like [Mail](../mail/README.md); Pi loads both plugins from one release tag, or `out/plugins/botlake-identity` when testing locally. Hooks require Bun, `botlake` and `bl` on `PATH`; `BL_BIN` overrides `bl`. Nothing installs into user profiles automatically.
 
-The target workspace must select Identity, Flags and Agents. Discovery uses the Git common root's `.botlake/package.json`, or explicit `BL_WORKSPACE`. Before reporting, adapters check `botlake lake status` and attempt `botlake lake start` if unavailable. The supervisor must already be running. Startup failures retain local identity and report tracking unavailability. Managed launches supply an invocation reference, never a fresh session ID. Direct native sessions register without process custody.
+The target workspace must select Identity, Flags and Agents. Discovery uses the Git common root's `.botlake/package.json`, or explicit `BL_WORKSPACE`. Only a new session starts a stopped lake; resuming, compacting and every later event leave it stopped. The supervisor must already be running. While the lake is stopped, sessions keep their local identity and report tracking as unavailable. Managed launches supply an invocation reference, never a fresh session ID. Direct native sessions register without process custody.
 
 | Adapter | Identity delivery | Observations when supported by the host |
 | --- | --- | --- |

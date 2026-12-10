@@ -15,7 +15,13 @@ try {
   if (input.agent_id !== undefined) process.stdout.write("{}\n");
   else {
     const event = await withSessionUsage(adapter, adapter.decode(input), process.env);
-    const report = await reportNative(event.observation, process.env, event.unmanaged);
+    const report = await reportNative(event.observation, process.env, {
+      unmanaged: event.unmanaged,
+      newSession:
+        input.hook_event_name === "SessionStart" &&
+        input.source !== "resume" &&
+        input.source !== "compact",
+    });
     process.stdout.write(`${JSON.stringify(await adapter.deliver(event, report, process.env))}\n`);
   }
 } catch (error) {
