@@ -54,14 +54,14 @@
       "id": "development",
       "source": "mattpocock/skills",
       "path": "skills/engineering",
-      "pick": ["codebase-design"]
+      "pick": ["codebase-design", "domain-modeling"]
     },
     {
       "type": "skills",
       "id": "development",
       "source": "mattpocock/skills",
       "path": "skills/productivity",
-      "pick": ["writing-for-agents"]
+      "pick": ["writing-for-agents", "grill-me", "grilling"]
     }
   ],
   "install": ["botlake", "development"]

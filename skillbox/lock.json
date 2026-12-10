@@ -105,7 +105,7 @@
         "id": "development",
         "source": "mattpocock/skills",
         "path": "skills/engineering",
-        "pick": ["codebase-design"]
+        "pick": ["codebase-design", "domain-modeling"]
       },
       "pin": {
         "type": "git",
@@ -119,7 +119,7 @@
         "id": "development",
         "source": "mattpocock/skills",
         "path": "skills/productivity",
-        "pick": ["writing-for-agents"]
+        "pick": ["writing-for-agents", "grill-me", "grilling"]
       },
       "pin": {
         "type": "git",
@@ -211,6 +211,13 @@
           "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
         },
         {
+          "name": "domain-modeling",
+          "directory": "domain-modeling",
+          "source": "mattpocock/skills",
+          "path": "skills/engineering/domain-modeling",
+          "revision": "de544d8daf3a6da0c6e55fee8b0c136bef0b1b8e"
+        },
+        {
           "name": "git-commit",
           "directory": "git-commit",
           "source": "https://github.com/codethread/agents",
@@ -230,6 +237,20 @@
           "source": "https://github.com/codethread/agents",
           "path": "skillbox/projects/github",
           "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
+        },
+        {
+          "name": "grill-me",
+          "directory": "grill-me",
+          "source": "mattpocock/skills",
+          "path": "skills/productivity/grill-me",
+          "revision": "de544d8daf3a6da0c6e55fee8b0c136bef0b1b8e"
+        },
+        {
+          "name": "grilling",
+          "directory": "grilling",
+          "source": "mattpocock/skills",
+          "path": "skills/productivity/grilling",
+          "revision": "de544d8daf3a6da0c6e55fee8b0c136bef0b1b8e"
         },
         {
           "name": "io-dependency-seams",
@@ -302,7 +323,7 @@
           "revision": "de544d8daf3a6da0c6e55fee8b0c136bef0b1b8e"
         }
       ],
-      "sourceHash": "282394e93a04c29d9d71fbfa10a5ece2e9d5a0e4faab5fb9c0c3ebdb27c88633"
+      "sourceHash": "68284dc4c8bb5dd21d30adfc1839f179ad9427cb4fcf1be1f6b59a7d16973862"
     }
   },
   "installed": {
@@ -361,6 +382,11 @@
       "directory": "docs-styleguide",
       "hash": "44a7cd39f60dc44be465927f4ca8d4e00b178452750339f6f7b108164cd3bc4e"
     },
+    "domain-modeling": {
+      "bundle": "development",
+      "directory": "domain-modeling",
+      "hash": "f1cc6dcd9d7bf2858af014454dc088c465e2fe6b3df54579fea65e1b0a749a52"
+    },
     "git-commit": {
       "bundle": "development",
       "directory": "git-commit",
@@ -375,6 +401,16 @@
       "bundle": "development",
       "directory": "github",
       "hash": "c8d5b6537bc7b446a6a020f6c22c72ba3ae7ea4f133f0375f6199b4032694307"
+    },
+    "grill-me": {
+      "bundle": "development",
+      "directory": "grill-me",
+      "hash": "01f97938b25fbbdb7ec2ca25e7d07d85da9d3fc847489974213de24f8fc81b10"
+    },
+    "grilling": {
+      "bundle": "development",
+      "directory": "grilling",
+      "hash": "177d7ab7dc4a2a2cc49c93c5ed23e7fba6f9160966313d802fb7c4fbbc93f873"
     },
     "io-dependency-seams": {
       "bundle": "development",
