@@ -67,8 +67,7 @@ type MailRequest =
   | { command: "delivered"; ids: string[] }
   | { command: "wait"; timeoutSecs: number };
 
-// Tool results wait on these calls, so a busy lake costs a turn two seconds at most.
-const PROMPT_MS = 2000;
+const promptMsSchema = z.coerce.number().int().min(1).max(2_147_483_647);
 // One held request replaces this many seconds of polling. Kept short because a host that cannot
 // cancel the wait (Claude after /clear, any host after a crash) is stuck with it until it ends.
 const WAIT_SECS = 120;
@@ -100,7 +99,7 @@ export async function checkLake(box: Mailbox): Promise<LakeSupport> {
         box.env,
         "botlake",
         ["lake", "info", "--workspace", box.workspace],
-        PROMPT_MS,
+        promptMs(box),
       ),
     ),
   );
@@ -131,7 +130,7 @@ export async function pollMail(box: Mailbox): Promise<MailPoll | null> {
     await invokeMail(
       box,
       { command: "list", to: box.identity, status: ["sent"], limit: 100 },
-      PROMPT_MS,
+      promptMs(box),
     ),
   );
 }
@@ -142,7 +141,7 @@ export async function idleWakeDeadline(
   provider: string,
   turnEndedAt: number,
 ): Promise<number | null> {
-  const result = await invokeMail(box, { command: "idle-window", provider }, PROMPT_MS);
+  const result = await invokeMail(box, { command: "idle-window", provider }, promptMs(box));
   return result === null ? null : turnEndedAt + windowSchema.parse(result).seconds * 1000;
 }
 
@@ -166,7 +165,7 @@ export async function waitMail(
 }
 
 export async function reportDelivery(box: Mailbox, ids: string[]): Promise<void> {
-  receiptSchema.parse(await invokeMail(box, { command: "delivered", ids }, PROMPT_MS));
+  receiptSchema.parse(await invokeMail(box, { command: "delivered", ids }, promptMs(box)));
 }
 
 export async function traceMail(box: Mailbox, observation: Record<string, unknown>): Promise<void> {
@@ -181,6 +180,12 @@ export async function traceMail(box: Mailbox, observation: Record<string, unknow
     // Optional experiment diagnostics must not consume or replace a mail notification.
     process.stderr.write(`Botlake mail trace unavailable: ${String(error)}\n`);
   }
+}
+
+// Tests override the two-second foreground limit to separate behavior from speed.
+function promptMs(box: Mailbox): number {
+  const configured = box.env["BL_MAIL_PROMPT_MS"];
+  return configured === undefined ? 2000 : promptMsSchema.parse(configured);
 }
 
 function summarize(box: Mailbox, response: unknown): MailPoll | null {
