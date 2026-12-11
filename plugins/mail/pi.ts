@@ -75,7 +75,7 @@ interface Session {
   idle?: AbortController;
   // If recording delivery failed, retry the receipt without starting another paid turn.
   handedOff: string[];
-  // False until the lake's Mail version is known; idle waits arm only after it passes.
+  // Mail stays inactive until the lake's version check passes.
   checked: boolean;
 }
 
@@ -137,7 +137,7 @@ export default function mailExtension(pi: PiApi): void {
 
   pi.on("before_agent_start", (event, ctx) => {
     const current = currentSession(session, ctx);
-    if (current === undefined) return;
+    if (current?.checked !== true) return;
     const instruction = mailInstruction(current.box);
     if (event.systemPromptOptions !== undefined) {
       event.systemPromptOptions.sections["botlake-mail"] = instruction;
@@ -148,7 +148,7 @@ export default function mailExtension(pi: PiApi): void {
 
   pi.on("tool_result", (event, ctx) => {
     const current = currentSession(session, ctx);
-    if (current === undefined) return;
+    if (current?.checked !== true) return;
     return serialize(current, () => appendMailNotice(current.box, event.content));
   });
 }
@@ -225,7 +225,7 @@ function serialize<T>(session: Session, operation: () => Promise<T>): Promise<T>
 }
 
 // Whether the lake's Mail supports this client, notifying once when it is too old. Undefined when
-// the lake could not be checked: tool results keep polling and the next idle arm checks again.
+// the lake could not be checked: Mail stays inactive and the next idle arm checks again.
 async function admit(box: Mailbox, ctx: PiContext): Promise<boolean | undefined> {
   try {
     const { active, notice } = await checkLake(box);

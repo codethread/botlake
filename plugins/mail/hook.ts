@@ -82,10 +82,18 @@ try {
     await output({});
   } else {
     const started = performance.now();
-    const poll = box === null ? null : await pollMail(box);
+    const startup = input.hook_event_name === "SessionStart";
+    const poll =
+      box === null
+        ? null
+        : await pollMail(box).catch((error: unknown) => {
+            // The compatibility check passed. Instruct the session even if its inbox is busy;
+            // leave pending mail unannounced for the next tool or idle wait.
+            if (startup && error instanceof MailTimeout) return { ids: [], notice: "" };
+            throw error;
+          });
     if (box === null || poll === null) await output({});
     else {
-      const startup = input.hook_event_name === "SessionStart";
       const context = [startup ? mailInstruction(box) : "", poll.notice]
         .filter((part) => part.length > 0)
         .join("\n\n");
