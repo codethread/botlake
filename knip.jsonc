@@ -11,15 +11,12 @@
         "cli/crates/custody/proof/{run,probe}.ts",
       ],
       // Follow the same config as the Effect launcher, not just Knip's default Oxlint filename.
-      "oxlint": { "config": ".oxlintrc.effect.json" },
+      "oxlint": { "config": "oxlint.config.ts" },
       "ignoreDependencies": [
         // The custody proof requires the Rust addon staged by its build.
         "botlake-native.node",
         // This tsconfig plugin name configures @effect/tsgo; it isn't an installed package.
         "@effect/language-service",
-        // The Effect launcher resolves these tools from the install at runtime.
-        "oxlint",
-        "oxlint-tsgolint",
       ],
     },
     ".botlake": { "entry": "lake.ts" },

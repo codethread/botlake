@@ -13,8 +13,8 @@
   "scripts": {
     "format": "oxfmt --write . .botlake",
     "format:check": "oxfmt --check . .botlake",
-    "lint": "effect-tsgo oxlint -c .oxlintrc.effect.json --deny-warnings . .botlake",
-    "lint:fix": "effect-tsgo oxlint -c .oxlintrc.effect.json --fix --deny-warnings . .botlake",
+    "lint": "bun --bun effect-tsgo oxlint -c oxlint.config.ts --deny-warnings . .botlake",
+    "lint:fix": "bun --bun effect-tsgo oxlint -c oxlint.config.ts --fix --deny-warnings . .botlake",
     "typecheck": "effect-tsgo tsc --build tsconfig.check.json",
     "check": "bun run changelog:check && bun run typecheck && bun run lint && bun run format:check && knip --no-progress && knip --strict --dependencies --workspace ./cli/botlake --no-progress",
     "changelog": "bun scripts/changelog.ts query",
@@ -66,7 +66,7 @@
   },
   "lint-staged": {
     "*.{ts,tsx,mts,cts,js,mjs,cjs}": [
-      "effect-tsgo oxlint -c .oxlintrc.effect.json --fix --deny-warnings",
+      "bun --bun effect-tsgo oxlint -c oxlint.config.ts --fix --deny-warnings",
       "oxfmt --write"
     ],
     "*.{json,jsonc,json5,md,markdown,mdx,yml,yaml,toml}": "oxfmt --write"

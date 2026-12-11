@@ -1,0 +1,1 @@
+plugins/paseo/shared/lookup.ts zod-abi

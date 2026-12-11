@@ -1,0 +1,170 @@
+# .botlake
+.botlake/lake.ts
+.botlake/src/agents.ts
+.botlake/src/flags.ts
+.botlake/src/package-extensions.ts
+.botlake/src/priming.ts
+.botlake/src/references.ts
+.botlake/src/work-agents.ts
+.botlake/src/workflow.ts
+.botlake/src/workflows/cutover-smoke.ts
+
+# extensions/agents
+extensions/agents/src/activity.ts
+extensions/agents/src/agent.ts
+extensions/agents/src/assignment-run.ts
+extensions/agents/src/catalog.ts
+extensions/agents/src/events.ts
+extensions/agents/src/flags.ts
+extensions/agents/src/index.ts
+extensions/agents/src/lifecycle.ts
+extensions/agents/src/liveness.ts
+extensions/agents/src/native.ts
+extensions/agents/src/node-model.ts
+extensions/agents/src/prompt.ts
+extensions/agents/src/providers/claude.ts
+extensions/agents/src/providers/codex.ts
+extensions/agents/src/providers/contract.ts
+extensions/agents/src/providers/index.ts
+extensions/agents/src/providers/output.ts
+extensions/agents/src/providers/pi.ts
+extensions/agents/src/references.ts
+extensions/agents/src/runs.ts
+extensions/agents/src/session-context.ts
+
+# extensions/batteries
+extensions/batteries/src/await.ts
+extensions/batteries/src/index.ts
+extensions/batteries/src/node.ts
+
+# extensions/cron
+extensions/cron/src/index.ts
+extensions/cron/src/node-model.ts
+
+# extensions/ct-config
+extensions/ct-config/src/delay-probe.ts
+extensions/ct-config/src/index.ts
+extensions/ct-config/src/roster.ts
+
+# extensions/diary
+extensions/diary/src/index.ts
+extensions/diary/src/node-model.ts
+
+# extensions/flags
+extensions/flags/src/index.ts
+extensions/flags/src/node-model.ts
+
+# extensions/identity
+extensions/identity/src/index.ts
+extensions/identity/src/node-model.ts
+
+# extensions/mail-agents
+extensions/mail-agents/src/index.ts
+
+# extensions/mail-identity
+extensions/mail-identity/src/index.ts
+
+# extensions/mail
+extensions/mail/src/index.ts
+extensions/mail/src/node-model.ts
+
+# extensions/references
+extensions/references/src/index.ts
+extensions/references/src/model.ts
+extensions/references/src/sync.ts
+
+# extensions/work-agents
+extensions/work-agents/src/index.ts
+extensions/work-agents/src/node-model.ts
+
+# extensions/work-auto-bot
+extensions/work-auto-bot/src/index.ts
+
+# extensions/work
+extensions/work/src/abandonment.ts
+extensions/work/src/diagnostics.ts
+extensions/work/src/events.ts
+extensions/work/src/gates.ts
+extensions/work/src/index.ts
+extensions/work/src/links.ts
+extensions/work/src/node-model.ts
+extensions/work/src/probes.ts
+extensions/work/src/references.ts
+extensions/work/src/render.ts
+extensions/work/src/store.ts
+extensions/work/src/topology.ts
+extensions/work/src/types.ts
+
+# extensions/workflow
+extensions/workflow/examples/gate-escalation.ts
+extensions/workflow/examples/nested-machines.ts
+extensions/workflow/examples/parallel.ts
+extensions/workflow/src/about.ts
+extensions/workflow/src/catalogue.ts
+extensions/workflow/src/definition.ts
+extensions/workflow/src/engine.ts
+extensions/workflow/src/frontier.ts
+extensions/workflow/src/index.ts
+extensions/workflow/src/node-model.ts
+
+# packages/core
+packages/core/src/core/id-words.ts
+packages/core/src/core/json.ts
+packages/core/src/core/node-id.ts
+packages/core/src/core/node-model.ts
+packages/core/src/core/query.ts
+packages/core/src/core/sql.ts
+packages/core/src/core/store.ts
+packages/core/src/index.ts
+packages/core/src/runtime/bins.ts
+packages/core/src/runtime/cli.ts
+packages/core/src/runtime/client.ts
+packages/core/src/runtime/clock.ts
+packages/core/src/runtime/config.ts
+packages/core/src/runtime/context.ts
+packages/core/src/runtime/custody.ts
+packages/core/src/runtime/eval.ts
+packages/core/src/runtime/events.ts
+packages/core/src/runtime/extensions.ts
+packages/core/src/runtime/host.ts
+packages/core/src/runtime/lake.ts
+packages/core/src/runtime/ops.ts
+packages/core/src/runtime/peer-stream.ts
+packages/core/src/runtime/priming.ts
+packages/core/src/runtime/protocol.ts
+packages/core/src/runtime/runner.ts
+packages/core/src/runtime/runtime.ts
+packages/core/src/runtime/scheduler.ts
+packages/core/src/runtime/version.ts
+packages/core/src/runtime/worker.ts
+
+# packages/native-session
+packages/native-session/src/index.ts
+packages/native-session/src/usage.ts
+
+# plugins/identity
+plugins/identity/adapters/claude.ts
+plugins/identity/adapters/codex.ts
+plugins/identity/adapters/contract.ts
+plugins/identity/adapters/events.ts
+plugins/identity/adapters/usage.ts
+plugins/identity/client.ts
+plugins/identity/hook.ts
+plugins/identity/pi.ts
+plugins/identity/session.ts
+
+# plugins/mail
+plugins/mail/claude-code.d.ts
+plugins/mail/claude.ts
+plugins/mail/client.ts
+plugins/mail/hook.ts
+plugins/mail/pi.ts
+plugins/mail/summary.ts
+
+# plugins/paseo-mail
+plugins/paseo-mail/index.server.ts
+
+# plugins/paseo
+plugins/paseo/index.client.tsx
+plugins/paseo/index.server.ts
+plugins/paseo/server/identity.ts
