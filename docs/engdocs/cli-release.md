@@ -10,4 +10,4 @@ brew uninstall codethread/botlake/botlake
 brew install codethread/botlake/botlake
 ```
 
-**Soak for a day**, only when ct asks, before releasing. Build with `bun run build:cli`, then run `bun scripts/supervisor-soak.ts out/botlake 86400 REPORT.json`. It passes when it exits 0.
+**Soak for a day**, only when ct asks, before releasing. Build with `mise exec -- bun run build:cli`, then run `mise exec -- bun scripts/supervisor-soak.ts out/botlake 86400 REPORT.json`. It passes when it exits 0.

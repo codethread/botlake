@@ -6,6 +6,7 @@
     "packages/*",
     "extensions/*",
     "plugins/*",
+    "cli/botlake",
     ".botlake"
   ],
   "type": "module",
@@ -24,7 +25,7 @@
     "build:cli": "bun scripts/build-cli.ts",
     "test": "bun test tests/blackbox --parallel --randomize",
     "test:compat": "bun scripts/test-compat.ts",
-    "test:botlake": "cd cli/botlake && bun test",
+    "test:botlake": "./mise-tasks/test/unit",
     "check:rust": "cd cli && cargo fmt --all --check && cargo clippy --workspace --locked --all-targets -- -D warnings"
   },
   "devDependencies": {

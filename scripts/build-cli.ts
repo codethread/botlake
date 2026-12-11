@@ -68,7 +68,15 @@ export async function compileNativeBun(
   try {
     await copyFile(addon, join(stage, "botlake-native.node"));
     await run(
-      ["bun", "build", ...bunCompileFlags, ...flags, "--outfile", output, ...[entry].flat()],
+      [
+        process.execPath,
+        "build",
+        ...bunCompileFlags,
+        ...flags,
+        "--outfile",
+        output,
+        ...[entry].flat(),
+      ],
       join(root, "cli/botlake"),
       { ...process.env, NODE_PATH: stage },
     );
@@ -80,7 +88,9 @@ export async function compileNativeBun(
 async function buildBunSupervisor(output: string, addon: string, buildId: string): Promise<void> {
   const cwd = join(root, "cli/botlake");
   if (!existsSync(join(cwd, "node_modules")))
-    throw new Error(`${cwd} has no dependencies; run bun install --frozen-lockfile there`);
+    throw new Error(
+      "Supervisor dependencies are missing; run `mise run bootstrap` from the repository root",
+    );
   await compileNativeBun("src/entrypoints/main.ts", join(output, "botlake"), addon, [
     "--define",
     `BOTLAKE_BUILD_ID=${JSON.stringify(buildId)}`,

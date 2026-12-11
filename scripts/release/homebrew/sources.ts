@@ -8,6 +8,7 @@ export const target = "darwin-arm64";
 export const registry = "https://registry.npmjs.org";
 export const manifestName = "sources.json";
 export const supervisorDir = "cli/botlake";
+export const workspaceInputs = ["bun.lock", "bunfig.toml", "package.json"];
 
 export function requireTarget() {
   assert.equal(`${process.platform}-${process.arch}`, target, "requires native macOS arm64");
@@ -38,24 +39,22 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 export function patchInputs(root: string): [name: string, path: string][] {
-  const patches = readObject(join(root, supervisorDir, "package.json"))["patchedDependencies"];
+  const patches = readObject(join(root, "package.json"))["patchedDependencies"];
   if (patches === undefined) return [];
   assert.ok(isObject(patches), "expected a patchedDependencies object");
   return Object.entries(patches).map(([dependency, path]) => {
-    // The relative layout of the tagged supervisor and its patches is part of the install.
     assert.ok(
-      typeof path === "string" && /^\.\.\/\.\.\/patches\/[^/]+\.patch$/u.test(path),
+      typeof path === "string" && /^patches\/[^/]+\.patch$/u.test(path),
       `unexpected patch path for ${dependency}`,
     );
-    return [dependency, path.slice("../../".length)];
+    return [dependency, path];
   });
 }
 
 export function inputHashes(root: string): Record<string, string> {
   const inputs = [
     "cli/Cargo.lock",
-    `${supervisorDir}/bun.lock`,
-    `${supervisorDir}/bunfig.toml`,
+    ...workspaceInputs,
     `${supervisorDir}/package.json`,
     ...patchInputs(root).map(([, path]) => path),
   ];

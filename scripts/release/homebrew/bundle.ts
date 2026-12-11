@@ -83,31 +83,36 @@ inTemp((tmp) => {
   writeFileSync(join(bundle, "cargo-config.toml"), config);
   renameSync(join(cli, "vendor"), join(bundle, "vendor"));
 
-  const supervisor = join(root, supervisorDir);
   const install = run(
     [
       process.execPath,
       "install",
       "--frozen-lockfile",
       "--ignore-scripts",
+      "--filter",
+      "@botlake/supervisor",
       "--linker=isolated",
       "--backend=copyfile",
       `--registry=${registry}`,
     ],
-    { cwd: supervisor, env },
+    { cwd: root, env },
   );
   process.stderr.write(install);
-  const modules = join(supervisor, "node_modules");
+  const modules = join(supervisorDir, "node_modules");
   for (const [dependency, path] of patchInputs(root)) {
     const packageName = dependency.slice(0, dependency.lastIndexOf("@"));
     // Reverse-check the patch against the installed package without modifying any files.
     run(["/usr/bin/git", "apply", "--reverse", "--check", join(root, path)], {
-      cwd: realpathSync(join(modules, packageName)),
+      cwd: realpathSync(join(root, modules, packageName)),
       env,
     });
   }
   assert.deepEqual(inputHashes(root), inputs, "dependency preparation changed release inputs");
-  renameSync(modules, join(bundle, "node_modules"));
+  // Bun's workspace links resolve into the root's isolated store. Preserve their paths in
+  // the bundle so both directories can be restored without rewriting any links.
+  mkdirSync(join(bundle, supervisorDir), { recursive: true });
+  renameSync(join(root, modules), join(bundle, modules));
+  renameSync(join(root, "node_modules"), join(bundle, "node_modules"));
 
   writeFileSync(
     join(bundle, manifestName),

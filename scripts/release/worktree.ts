@@ -33,11 +33,13 @@ export async function sweep(repo: string): Promise<void> {
   }
 }
 
-/** Install what building and verifying need: the workspace, and the supervisor's separate lockfile. */
+/** Install the locked workspace, including the supervisor. */
 export async function install(tree: string): Promise<void> {
-  const argv = [bun, "install", "--frozen-lockfile", "--ignore-scripts"];
-  await step("Install the workspace", argv, tree);
-  await step("Install the supervisor", argv, join(tree, "cli/botlake"));
+  await step(
+    "Install the workspace",
+    [bun, "install", "--frozen-lockfile", "--ignore-scripts"],
+    tree,
+  );
 }
 
 /** Set one version in the given manifests and the lockfile, which supplies packed dependency versions. */

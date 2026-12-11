@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Run supervisor unit tests; socket and process contracts run separately"
+set -euo pipefail
+cd cli/botlake
+exec bun test --path-ignore-patterns='test/contract/**'

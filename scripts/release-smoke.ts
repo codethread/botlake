@@ -8,13 +8,22 @@
 // each case rewrites to fail, kill the release or move main. --full runs the real checks in the last release of each
 // target. It needs network access, and the plugin cases need scripts/plugin-smoke.ts's harnesses only with --full.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 import { z } from "zod";
+
+import {
+  bundleName,
+  inTemp,
+  patchInputs,
+  supervisorDir,
+  unpack,
+  verifyBundle,
+} from "./release/homebrew/sources.ts";
 
 const { values } = parseArgs({ options: { full: { type: "boolean", default: false } } });
 const source = join(import.meta.dirname, "..");
@@ -58,8 +67,7 @@ const env: Record<string, string | undefined> = {
 delete env["BL_ACTOR"];
 delete env["CLAUDECODE"];
 
-const install = `bun install --frozen-lockfile --ignore-scripts
-(cd cli/botlake && bun install --frozen-lockfile --ignore-scripts)`;
+const install = "bun install --frozen-lockfile --ignore-scripts";
 const identity = "-c user.name=Mover -c user.email=mover@example.invalid";
 const killRelease = `kill -9 "$(cat ${pidFile})"`;
 
@@ -229,6 +237,7 @@ function assertReleasedOnce(target: string, tag: string): void {
     assert.ok(
       formula.includes(`/releases/download/${tag}/botlake-${tag}-darwin-arm64-sources.tar.gz"`),
     );
+    inspectBundle(tag, version);
     return;
   }
   assert.ok(git(origin, "show", `${tag}:CHANGELOG.md`).includes(`\n## ${version}\n`));
@@ -240,6 +249,37 @@ function assertReleasedOnce(target: string, tag: string): void {
     .object({ version: z.string() })
     .parse(JSON.parse(git(origin, "show", "main:packages/core/package.json"))).version;
   assert.equal(carried, bump(version, ""), "main opens the next patch");
+}
+
+/** Inspect the resource actually uploaded to the disposable GitHub release. */
+function inspectBundle(tag: string, version: string): void {
+  const asset = join(dir, "releases", tag, `${bundleName(version)}.tar.gz`);
+  inTemp((scratch) => {
+    const archive = join(scratch, "source.tar.gz");
+    git(origin, "archive", "--format=tar.gz", "--prefix=botlake/", `--output=${archive}`, tag);
+    const root = join(scratch, "source");
+    const bundle = join(scratch, "bundle");
+    unpack(archive, root);
+    unpack(asset, bundle);
+    assert.equal(verifyBundle(bundle, root, archive), version);
+
+    const modules = join(bundle, "node_modules");
+    assert.deepEqual(
+      readdirSync(modules),
+      [".bun"],
+      "the bundle installed root workspace packages",
+    );
+    const packages = readdirSync(join(modules, ".bun")).filter((name) => name !== "node_modules");
+    for (const [dependency, path] of patchInputs(root)) {
+      const name = dependency.slice(0, dependency.lastIndexOf("@"));
+      const installed = realpathSync(join(bundle, supervisorDir, "node_modules", name));
+      git(installed, "apply", "--reverse", "--check", join(root, path));
+    }
+    log(
+      `${tag} bundle: ${statSync(asset).size} bytes compressed; ${sh(["du", "-sk", modules], scratch).trim().split("\t")[0]} KiB JS store`,
+    );
+    log(`${tag} filtered packages (${packages.length}): ${packages.toSorted().join(", ")}`);
+  });
 }
 
 async function seed(): Promise<void> {

@@ -1,2 +1,2 @@
-bun run lint-staged
-bun run typecheck
+mise exec -- bun run lint-staged
+mise exec -- bun run typecheck

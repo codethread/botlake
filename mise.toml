@@ -6,14 +6,15 @@ rust = "1.100.1"
 # Repository bootstrap must not install unrelated global tools.
 [settings]
 enable_tools = ["bun", "rust", "cargo:cargo-deny"]
+# The pinned tools must win even if the calling shell already put another version on PATH.
+activate_aggressive = true
 
 # Shared by the tasks below, so only `bootstrap` prints the next steps.
 [tasks.prepare]
 hide = true
-description = "Restore agent skills, install workspace and supervisor dependencies and build the Botlake CLIs"
+description = "Install workspace dependencies, restore agent skills and build the Botlake CLIs"
 run = '''
 bun install --frozen-lockfile
-(cd cli/botlake && bun install --frozen-lockfile)
 bun run -- skillbox sync --frozen || {
   echo "If skillbox/lock.json is out of date, refresh it with: mise run skills" >&2
   exit 1

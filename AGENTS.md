@@ -12,7 +12,9 @@
 
 ## Development setup
 
-Run `mise run` in a new checkout or worktree and follow the steps it prints. `mise tasks` lists every task.
+Run `mise run bootstrap` in a new checkout for the pinned toolchain, the root Bun workspace install and the built CLIs. `wktree add` runs this for you when the canonical checkout has `.wktree.toml`. `mise tasks` lists every task.
+
+After landing a change to `bun.lock`, run `mise exec -- bun install --frozen-lockfile` in the main checkout before restarting any lake that loads from it.
 
 ## Development cycle
 

@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 
 import { z } from "zod";
 
-import { bundleName, sha256 } from "./homebrew/sources.ts";
+import { bundleName, sha256, workspaceInputs } from "./homebrew/sources.ts";
 import {
   latest,
   observe,
@@ -37,7 +37,7 @@ const history = z.array(
 const supervisor = [
   "cli/botlake/src",
   "cli/botlake/package.json",
-  "cli/botlake/bun.lock",
+  ...workspaceInputs,
   "cli/crates",
   "patches",
   "scripts/build-cli.ts",
@@ -56,13 +56,7 @@ interface Sources {
 export const cli: Target = {
   name: "cli",
   tagPrefix: "v",
-  ships: [
-    "cli",
-    "patches",
-    "scripts/build-cli.ts",
-    "scripts/release/homebrew/botlake.rb.in",
-    "scripts/release/homebrew/build.ts",
-  ],
+  ships: ["cli", "patches", "scripts/build-cli.ts", "scripts/release/homebrew", ...workspaceInputs],
   sourceOf: (_repo, release) => release.commit,
   missing: (origin) =>
     history.parse(JSON.parse(git(["show", `${origin.main}:cli/changelog.json`], origin.repo)))[0]

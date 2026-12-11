@@ -30,7 +30,6 @@
     },
     "plugins/paseo": { "entry": "index.{client.tsx,server.ts}" },
     "plugins/paseo-mail": { "entry": "index.server.ts" },
-    // A Knip workspace only: the supervisor's Bun installation and lockfile stay independent.
     "cli/botlake": {
       "entry": [
         "src/entrypoints/main.ts!",

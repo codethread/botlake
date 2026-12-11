@@ -18,12 +18,12 @@ Botlake began as a port of [millstrand](https://github.com/codethread/millstrand
 
 ## Development
 
-`mise run` prepares a checkout and prints the next steps; `mise tasks` lists every task.
+See [development setup](../../AGENTS.md#development-setup) for checkout bootstrap and post-landing installs.
 
 - **Shared lake:** linked worktrees use the main checkout's `.botlake` configuration and `world.db`, so the running lake does not load a worktree's changes.
-- **After a Core, extension or `.botlake` change:** run `botlake lake restart`.
-- **Supervisor dependencies:** `cli/botlake` sits outside the root Bun workspace with its own `bun.lock`. `bl` and the addon share the Cargo workspace in `cli/`.
-- **After a CLI change:** run `bun run build:cli`. `bl` changes apply at the next invocation; `botlake` changes also need the supervisor replaced.
+- **After a Core, extension or `.botlake` change:** run `botlake lake restart` after syncing any changed lockfile in main.
+- **Supervisor dependencies:** `cli/botlake` uses the root Bun workspace and lockfile. `bl` and the addon share the Cargo workspace in `cli/`.
+- **After a CLI change:** run `mise exec -- bun run build:cli`. `bl` changes apply at the next invocation; `botlake` changes also need the supervisor replaced.
 - **Replacing the supervisor** ends process custody and stops every lake on the host. Get authorization first, then start the lakes again.
 
 ### Inspect a running supervisor

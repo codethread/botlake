@@ -26,7 +26,9 @@ const cargoConfig = join(root, "cli/.cargo");
 mkdirSync(cargoConfig);
 renameSync(join(bundle, "cargo-config.toml"), join(cargoConfig, "config.toml"));
 renameSync(join(bundle, "vendor"), join(root, "cli/vendor"));
-renameSync(join(bundle, "node_modules"), join(root, supervisorDir, "node_modules"));
+renameSync(join(bundle, "node_modules"), join(root, "node_modules"));
+const supervisorModules = join(supervisorDir, "node_modules");
+renameSync(join(bundle, supervisorModules), join(root, supervisorModules));
 
 const state = mkdtempSync(join(root, ".brew-build-"));
 const env = {

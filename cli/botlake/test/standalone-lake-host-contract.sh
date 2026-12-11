@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# From a clean checkout, install the root and CLI dependencies with `bun install --frozen-lockfile`
-# in each directory (use the repo's pinned toolchain). Then from the root:
-# qlock exec --lock /tmp/agent-cpu.lock -w 900 -- bash cli/botlake/test/standalone-lake-host-contract.sh
+# Run from the root with the repo's pinned toolchain, as part of `mise run verify:supervisor`.
 set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.."

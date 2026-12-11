@@ -49,7 +49,7 @@ export async function step(title: string, argv: string[], cwd: string): Promise<
 export function queued(argv: string[]): string[] {
   return Bun.which("qlock") === null
     ? argv
-    : ["qlock", "exec", "--lock", "/tmp/agent-cpu.lock", "-w", "-1", "--", ...argv];
+    : ["qlock", "exec", "--lock", "/tmp/agent-cpu.lock", "-w", "1800", "--", ...argv];
 }
 
 export function git(args: string[], cwd: string, stdin?: string): string {
