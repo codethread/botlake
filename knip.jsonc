@@ -15,6 +15,8 @@
       "ignoreDependencies": [
         // The custody proof requires the Rust addon staged by its build.
         "botlake-native.node",
+        // This tsconfig plugin name configures @effect/tsgo; it isn't an installed package.
+        "@effect/language-service",
         // The Effect launcher resolves these tools from the install at runtime.
         "oxlint",
         "oxlint-tsgolint",
@@ -46,8 +48,6 @@
       "ignoreDependencies": [
         // The Rust build stages this N-API addon for Bun to embed.
         "botlake-native.node",
-        // This tsconfig plugin name configures @effect/tsgo; it isn't an installed package.
-        "@effect/language-service",
       ],
     },
   },

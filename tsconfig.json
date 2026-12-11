@@ -6,6 +6,23 @@
     "moduleResolution": "bundler",
     "moduleDetection": "force",
     "types": ["bun"],
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "ignoreEffectSuggestionsInTscExitCode": true,
+        "ignoreEffectWarningsInTscExitCode": true,
+        "overrides": [
+          {
+            "include": [
+              "cli/botlake/src/application/**/*.ts",
+              "cli/botlake/src/adapters/**/*.ts",
+              "cli/botlake/src/entrypoints/**/*.ts"
+            ],
+            "options": { "effectFn": ["inferred-span", "suggested-span"] }
+          }
+        ]
+      }
+    ],
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
@@ -26,5 +43,5 @@
     "skipLibCheck": false
   },
   "include": ["**/*.ts", "**/*.mts", "**/*.cts", ".botlake/**/*.ts"],
-  "exclude": ["node_modules", "dist", "out", "coverage", "cli/botlake"]
+  "exclude": ["node_modules", "dist", "out", "coverage"]
 }

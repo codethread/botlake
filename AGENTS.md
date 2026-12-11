@@ -14,6 +14,8 @@
 
 Run `mise run bootstrap` in a new checkout for the pinned toolchain, the root Bun workspace install and the built CLIs. `wktree add` runs this for you when the canonical checkout has `.wktree.toml`. `mise tasks` lists every task.
 
+For an editor or agent LSP client, start the workspace Effect TypeScript server with `mise exec -- bun run effect-tsgo tsc --lsp --stdio`.
+
 After landing a change to `bun.lock`, run `mise exec -- bun install --frozen-lockfile` in the main checkout before restarting any lake that loads from it.
 
 ## Development cycle

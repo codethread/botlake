@@ -2,8 +2,10 @@
   "extends": "../../tsconfig.json",
   "compilerOptions": {
     "jsx": "react-jsx",
+    "composite": true,
+    "tsBuildInfoFile": "../../out/types/paseo-client.tsbuildinfo",
     "types": ["react"],
     "skipLibCheck": true
   },
-  "include": ["index.client.tsx"]
+  "include": ["**/*.tsx", "shared/**/*.ts"]
 }
