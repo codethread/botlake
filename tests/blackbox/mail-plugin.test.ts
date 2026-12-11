@@ -90,7 +90,9 @@ test("built mail plugin notifies Claude, Codex and Pi root sessions", async () =
         session_id: session,
         cwd: subdir,
       });
-      expect(startup.hookSpecificOutput?.hookEventName).toBe("SessionStart");
+      expect(startup.hookSpecificOutput?.hookEventName, JSON.stringify(startup)).toBe(
+        "SessionStart",
+      );
       expect(startup.hookSpecificOutput?.additionalContext).toContain(
         `Your Botlake mail identity is ${identity}`,
       );
@@ -170,7 +172,19 @@ test("built mail plugin notifies Claude, Codex and Pi root sessions", async () =
     }
 
     // A lake too busy to answer is not an outage: tool results stay quiet and the mod retries.
-    const stalled = await shim("stalled-bl", "sleep 4");
+    const stalled = await shim("stalled-bl", "exec sleep 4");
+    const busyStartup = await fire(
+      "claude",
+      { hook_event_name: "SessionStart", session_id: "claude-idle", cwd: subdir },
+      stalled,
+    );
+    expect(busyStartup.hookSpecificOutput?.hookEventName, JSON.stringify(busyStartup)).toBe(
+      "SessionStart",
+    );
+    expect(busyStartup.hookSpecificOutput?.additionalContext).toContain(
+      `Your Botlake mail identity is ${idleIdentity}`,
+    );
+    expect(await status(idleMail)).toBe("sent");
     expect(await idleHook(deadline, subdir, stalled)).toEqual({ busy: true });
     expect(
       await fire(
@@ -359,6 +373,7 @@ test("built mail plugin stays off for the session in lakes whose Mail is too old
     await mkdir(shims);
     await mkdir(legacyShims);
     const calls = join(host.dir, "calls");
+    const busyOnce = join(host.dir, "busy-once");
     const strip = `bun -e 'const i = await Bun.stdin.json(); for (const e of i.extensions) delete e.version; console.log(JSON.stringify(i))'`;
     for (const [dir, filter] of [
       [shims, ""],
@@ -366,7 +381,7 @@ test("built mail plugin stays off for the session in lakes whose Mail is too old
     ] as const) {
       await Bun.write(
         join(dir, "botlake"),
-        `#!/bin/sh\necho botlake >> ${JSON.stringify(calls)}\n${JSON.stringify(host.botlakeBin)} "$@"${filter}\n`,
+        `#!/bin/sh\necho botlake >> ${JSON.stringify(calls)}\nif [ -f ${JSON.stringify(busyOnce)} ]; then\n  rm ${JSON.stringify(busyOnce)}\n  exec sleep 4\nfi\n${JSON.stringify(host.botlakeBin)} "$@"${filter}\n`,
       );
       await chmod(join(dir, "botlake"), 0o755);
     }
@@ -442,24 +457,29 @@ test("built mail plugin stays off for the session in lakes whose Mail is too old
         `import adapter from ${JSON.stringify(piAdapter)};
 const handlers: Record<string, Function> = {};
 const notices: string[] = [];
+const notified = Promise.withResolvers<void>();
 adapter({on(event: string, handler: Function) { handlers[event] = handler; }} as never);
 const ctx = {mode: "tui", cwd: ${JSON.stringify(lake)}, isIdle: () => true,
-  ui: {notify: (text: string) => notices.push(text)}, sessionManager: {getSessionId: () => "pi-old"}};
+  ui: {notify: (text: string) => { notices.push(text); notified.resolve(); }}, sessionManager: {getSessionId: () => "pi-old"}};
 await handlers.session_start({}, ctx);
-handlers.agent_end({messages: [{role: "assistant", stopReason: "stop"}]}, ctx);
 const sections: Record<string, string> = {};
 await handlers.before_agent_start({systemPrompt: "base", systemPromptOptions: {sections}}, ctx);
 const tool = await handlers.tool_result({content: []}, ctx);
-await Bun.sleep(500);
+handlers.agent_end({messages: [{role: "assistant", stopReason: "stop"}]}, ctx);
+await notified.promise;
 handlers.session_shutdown({}, ctx);
 console.log(JSON.stringify({notices, sections, tool: tool ?? null}));`,
       );
-      expect(JSON.parse(await run(["bun", runner], counted(dir)))).toEqual({
-        notices: [notice(path, version)],
-        sections: {},
-        tool: null,
-      });
+      const inactive = { notices: [notice(path, version)], sections: {}, tool: null };
+      expect(JSON.parse(await run(["bun", runner], counted(dir)))).toEqual(inactive);
       expect(await drain()).toEqual(["botlake"]);
+      if (dir === shims) {
+        // If the initial version read is busy, don't advertise or poll an unverified mailbox.
+        // The next completed turn's existing recheck will identify the outdated lake.
+        await Bun.write(busyOnce, "");
+        expect(JSON.parse(await run(["bun", runner], counted(dir)))).toEqual(inactive);
+        expect(await drain()).toEqual(["botlake", "botlake"]);
+      }
     }
 
     // A supported lake, with or without reported extension versions, keeps Mail active.
