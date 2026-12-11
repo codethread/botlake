@@ -4,10 +4,9 @@ import { z } from "zod";
 
 import { encode, Fault, isFault } from "../core/json.ts";
 import { botlakeServices } from "./custody.ts";
-import { loadLakeConfig } from "./lake.ts";
 import { invocationSchema } from "./protocol.ts";
 import { Runtime, isStream } from "./runtime.ts";
-import { lakeWireVersion } from "./version.ts";
+import { loadLakeConfig, lakeWireVersion } from "./workspace-config.ts";
 
 const launchSchema = z.compile(
   z.object({

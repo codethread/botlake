@@ -1,15 +1,16 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
-import { DepGraph, DepGraphCycleError } from "dependency-graph";
 import { z } from "zod";
 
 import { Fault, requireValue } from "../core/json.ts";
 import { decodeNamedQuery } from "../core/query.ts";
 import type { Graph, GraphEvent } from "../core/store.ts";
+import { createActivationHost } from "./activation-host.ts";
 import { Bins } from "./bins.ts";
 import { parseArgs, type Command } from "./cli.ts";
 import type { Clock } from "./clock.ts";
-import type { Context, Invocation, Op, Peers, Processes, Resource, Extension } from "./context.ts";
+import type { Context, Invocation, Op, Peers, Processes, Extension } from "./context.ts";
+import { runLakeEffect } from "./effect-bridge.ts";
 import { selectPeerCustody } from "./peer-custody-construction.ts";
 import { operationPrimer, validatePriming } from "./priming.ts";
 import type { Scheduler } from "./scheduler.ts";
@@ -45,7 +46,9 @@ export class Runtime {
   readonly errors: unknown[] = [];
   private readonly invocationEnv = new AsyncLocalStorage<Context["env"]>();
   private readonly registrations: ReturnType<typeof createRegistrations>;
-  private readonly started: Resource[] = [];
+  private readonly activation: ReturnType<typeof createActivationHost>;
+  private startup: AbortController | undefined;
+  private shutdown: Promise<void> | undefined;
   private eventQueue = Promise.resolve();
   private phase: "registering" | "starting" | "ready" | "stopping" | "stopped" = "registering";
 
@@ -113,6 +116,35 @@ export class Runtime {
       ...this.registrations.callbacks,
     } satisfies Context;
     this.context = context;
+    this.activation = createActivationHost({
+      context,
+      resources: this.registrations.resources,
+      collecting: () => {
+        this.collecting();
+      },
+      beginStart: () => {
+        this.beginStart();
+      },
+      ready: () => {
+        this.phase = "ready";
+      },
+      startScheduler: () => {
+        this.scheduler.start();
+      },
+      stopScheduler: () => this.scheduler.stop(),
+      stopping: () => {
+        this.phase = "stopping";
+      },
+      closeStore: async () => {
+        try {
+          await this.drain();
+        } finally {
+          this.registrations.events.close();
+          this.graph.close();
+          this.phase = "stopped";
+        }
+      },
+    });
 
     this.context.register(this.registrations.bins.operation());
     registerStoreEvents(this.context, this.registrations.events);
@@ -120,60 +152,10 @@ export class Runtime {
 
   async start(extensions: Extension[]): Promise<void> {
     this.collecting();
-    try {
-      const selected = new DepGraph<Extension>();
-      for (const extension of extensions) {
-        if (selected.hasNode(extension.name))
-          throw new Fault("collision", `Duplicate extension: ${extension.name}`);
-        selected.addNode(extension.name, extension);
-      }
-      for (const extension of extensions)
-        for (const dependency of extension.requires ?? []) {
-          if (!selected.hasNode(dependency))
-            throw new Fault(
-              "dependency",
-              `${extension.name} requires explicitly selected ${dependency}`,
-            );
-          selected.addDependency(extension.name, dependency);
-        }
-
-      let ordered: string[];
-      try {
-        ordered = selected.overallOrder();
-      } catch (error) {
-        if (error instanceof DepGraphCycleError)
-          throw new Fault(
-            "dependency",
-            `Extension dependency cycle: ${error.cyclePath.join(" -> ")}`,
-          );
-        throw error;
-      }
-
-      for (const name of ordered) await selected.getNodeData(name).activate(this.context);
-      for (const op of this.registrations.ops.values())
-        for (const dependency of op.dependencies)
-          if (!this.registrations.ops.has(dependency) && !metaOps.has(dependency))
-            throw new Fault("dependency", `${op.name} requires ${dependency}`);
-      validatePriming(this.registrations.primerAdditions(), this.registrations.ops);
-      this.scheduler.validate();
-
-      this.phase = "starting";
-      for (const resource of this.registrations.resources) {
-        this.started.push(resource);
-        await resource.start();
-      }
-      this.scheduler.start();
-      this.phase = "ready";
-    } catch (error) {
-      try {
-        await this.stop();
-      } catch (cleanup) {
-        throw new AggregateError([error, cleanup], "Runtime startup and cleanup failed", {
-          cause: cleanup,
-        });
-      }
-      throw error;
-    }
+    if (this.startup !== undefined)
+      throw new Fault("lifecycle", "Runtime startup already requested");
+    this.startup = new AbortController();
+    await runLakeEffect(this.activation.start([...extensions]), this.startup.signal);
   }
 
   discovery(
@@ -431,34 +413,14 @@ export class Runtime {
     }
   }
 
-  async stop(): Promise<void> {
-    if (this.phase === "stopped") return;
-    this.phase = "stopping";
-    // Stop admission first, then let resources revoke work that scheduler drain awaits.
-    const schedulerStopped = this.scheduler.stop();
-    const errors: unknown[] = [];
-    for (const resource of this.started.toReversed()) {
-      try {
-        resource.quiesce?.();
-      } catch (error) {
-        errors.push(error);
-      }
-    }
-    await schedulerStopped;
-
-    for (const resource of this.started.toReversed()) {
-      try {
-        await resource.stop();
-      } catch (error) {
-        errors.push(error);
-      }
-    }
-
-    await this.drain();
-    this.registrations.events.close();
-    this.graph.close();
-    this.phase = "stopped";
-    if (errors.length > 0) throw new AggregateError(errors, "Resource shutdown failed");
+  stop(): Promise<void> {
+    if (this.phase === "stopped") return Promise.resolve();
+    if (this.shutdown !== undefined) return this.shutdown;
+    const done = Promise.withResolvers<void>();
+    this.shutdown = done.promise;
+    const startup = this.phase === "ready" ? undefined : this.startup;
+    void runLakeEffect(this.activation.stop(startup)).then(done.resolve, done.reject);
+    return this.shutdown;
   }
 
   // -- Private helpers --
@@ -502,6 +464,16 @@ export class Runtime {
         },
       },
     };
+  }
+
+  private beginStart(): void {
+    for (const op of this.registrations.ops.values())
+      for (const dependency of op.dependencies)
+        if (!this.registrations.ops.has(dependency) && !metaOps.has(dependency))
+          throw new Fault("dependency", `${op.name} requires ${dependency}`);
+    validatePriming(this.registrations.primerAdditions(), this.registrations.ops);
+    this.scheduler.validate();
+    this.phase = "starting";
   }
 
   private collecting(): void {

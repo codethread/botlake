@@ -4,9 +4,8 @@ import { z } from "zod";
 
 import { jsonSchema } from "../compat-r1.ts";
 import { Fault, isFault } from "../core/json.ts";
-import { workspaceInfoSchema, type WorkspaceInfo } from "./config.ts";
 import { environmentSchema, invocationSchema } from "./protocol.ts";
-import { coreVersion } from "./version.ts";
+import { parseWorkspaceInfo, type WorkspaceInfo, coreVersion } from "./workspace-config.ts";
 
 const socketPathSchema = z.compile(z.string().min(1));
 const envelopeSchema = z.compile(
@@ -208,7 +207,7 @@ async function start(workspace: string, env: Record<string, string>): Promise<Me
   worker.on("message", (raw: unknown) => {
     const message = frameSchema.parse(raw);
     if (message.ready === true) {
-      const info = workspaceInfoSchema.parse(message.info);
+      const info = parseWorkspaceInfo(message.info);
       clearTimeout(timeout);
       member.wasReady = true;
       ready.resolve(info);

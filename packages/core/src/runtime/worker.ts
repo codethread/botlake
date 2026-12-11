@@ -4,10 +4,10 @@ import { parentPort, workerData } from "node:worker_threads";
 import { z } from "zod";
 
 import { encode, Fault, isFault, requireValue } from "../core/json.ts";
-import { loadWorkspace } from "./config.ts";
 import { botlakeServices } from "./custody.ts";
 import { environmentSchema, workerMessageSchema } from "./protocol.ts";
 import { Runtime, isStream } from "./runtime.ts";
+import { loadWorkspace } from "./workspace-config.ts";
 
 const workerDataSchema = z.compile(
   z.object({

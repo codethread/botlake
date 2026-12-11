@@ -1,6 +1,9 @@
 import { z } from "zod";
 
+import { Fault } from "./core/json.ts";
 import type { Predicate } from "./core/query.ts";
+import type { Context, Extension, RuntimeExtension } from "./runtime/context.ts";
+import { bindLegacyInstance } from "./runtime/effect-bridge.ts";
 
 // R1 removal: drop these five root re-exports and their composition fixtures once
 // old extension callers have moved. The R1 runtime still composes jsonSchema for
@@ -103,3 +106,57 @@ export const batchSchema = z.compile(
     burn: z.array(z.string().min(1)).default([]),
   }),
 );
+
+// R2 removes runtimeExtension/instance, the executable workspace schemas and the native selection facade.
+interface RuntimeExtensionDefinition<T> extends Omit<Extension, "activate"> {
+  /** Register this extension and return its context-scoped public implementation. */
+  activate(ctx: Context): T | Promise<T>;
+}
+
+/** Bind an activation-created implementation without selecting or starting an extension. */
+export function runtimeExtension<T>(
+  definition: RuntimeExtensionDefinition<T>,
+): RuntimeExtension<T> {
+  const instances = new WeakMap<Context, { value: T }>();
+  return {
+    ...definition,
+    activate(ctx) {
+      return bindLegacyInstance(
+        () => definition.activate(ctx),
+        (value) => {
+          instances.set(ctx, { value });
+        },
+      );
+    },
+    instance(ctx) {
+      const entry = instances.get(ctx);
+      if (entry === undefined)
+        throw new Fault(
+          "dependency",
+          `${definition.name} is not activated in this context; explicitly select this exact binding and declare it in requires`,
+        );
+      return entry.value;
+    },
+  };
+}
+
+const configSchema = z.strictObject({
+  name: z
+    .string()
+    .regex(/^[a-zA-Z][a-zA-Z0-9_-]*$/u)
+    .optional(),
+  extensions: z.array(z.string().min(1)).default([]),
+});
+
+export const workspaceSchema = z.compile(z.looseObject({ botlake: configSchema }));
+
+export function configJsonSchema(): unknown {
+  return z.toJSONSchema(workspaceSchema, { io: "input" });
+}
+
+export function activateNativeSelectionAsLegacy(): never {
+  throw new Fault(
+    "lifecycle",
+    "Select the native binding directly in createLake or Runtime.start. Wrapping native activate(ctx) in lake.ts is not supported until task 957.",
+  );
+}

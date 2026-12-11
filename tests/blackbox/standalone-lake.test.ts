@@ -270,7 +270,7 @@ test("incompatible runner wire versions fail before publication and release the 
       join(workspace, "activation.ts"),
       `export default {name:"activation",async activate(){await Bun.write(${JSON.stringify(marker)},"activated");}};`,
     );
-    const version = join(workspace, "node_modules/@botlake/core/src/runtime/version.ts");
+    const version = join(workspace, "node_modules/@botlake/core/src/runtime/workspace-config.ts");
     const source = await Bun.file(version).text();
     expect(source).toContain("export const lakeWireVersion = 1;");
     await Bun.write(

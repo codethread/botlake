@@ -47,7 +47,7 @@ export type {
   Peers,
   PeerCallOptions,
 } from "./runtime/context.ts";
-export { runtimeExtension } from "./runtime/extensions.ts";
+export { runtimeExtension } from "./compat-r1.ts";
 export { defineOp } from "./runtime/ops.ts";
 export { brief, priming } from "./runtime/priming.ts";
 export type { PrimerCallback } from "./runtime/priming.ts";
@@ -63,9 +63,18 @@ export type { Bin } from "./runtime/bins.ts";
 export { ManualClock, systemClock } from "./runtime/clock.ts";
 
 export type { Clock } from "./runtime/clock.ts";
-export { configJsonSchema, workspaceSchema, loadWorkspace } from "./runtime/config.ts";
-export { createLake } from "./runtime/lake.ts";
-export type { LakeDefinition } from "./runtime/lake.ts";
-export { coreVersion, lakeWireVersion } from "./runtime/version.ts";
-
-export type { WorkspaceConfig, WorkspaceInfo, ExtensionInfo } from "./runtime/config.ts";
+export { configJsonSchema, workspaceSchema } from "./compat-r1.ts";
+export {
+  createLake,
+  loadWorkspace,
+  coreVersion,
+  lakeWireVersion,
+} from "./runtime/workspace-config.ts";
+export type {
+  LakeDefinition,
+  WorkspaceConfig,
+  WorkspaceInfo,
+  ExtensionInfo,
+} from "./runtime/workspace-config.ts";
+export { defineExtension, optional } from "./runtime/extension-definition.ts";
+export type { Definition, Lake, Optional } from "./runtime/extension-definition.ts";

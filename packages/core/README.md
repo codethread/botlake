@@ -19,7 +19,22 @@ try {
 
 ## Extension authoring
 
-Extensions default-export `{ name, source?, requires?, activate(ctx) }`. Set `source: import.meta.url` in the defining factory to retain package provenance when a consumer selects a local configuration wrapper. Without `source`, the selected module is the origin. `activate` registers operations, queries, guards, subscriptions and resources using the explicit context. Dependencies name other selected extensions; they never auto-activate. Activation follows prerequisite order; duplicate, missing or cyclic selections fail before activation. Resource startup follows registration/validation; failed startup and shutdown dispose started resources.
+Use `defineExtension` to declare a scoped registrar and call it in `createLake` to select it. Importing the definition starts nothing. Existing extension objects can sit alongside native selections.
+
+```ts
+import { createLake, defineExtension } from "@botlake/core";
+
+const registrar = defineExtension({
+  name: "registrar",
+  source: import.meta.url,
+  activate() {},
+});
+export const lake = createLake({ extensions: [registrar()] });
+```
+
+Native `requires: { other }` names the imported definition or legacy binding, not its name as a string. Use `optional(other)` for a native definition that need not be selected. An `options` function checks arguments at selection. Put resource startup in `lake.onStart`, which runs after registration and validation. `lake.onStopping` only revokes work synchronously; put cleanup in scope finalizers. Effect finalizers registered during activation or start run when the lake stops or startup fails, with dependents finalized first. Select native bindings directly; don't spread them into wrappers or call `.activate(ctx)` manually.
+
+Legacy extensions default-export `{ name, source?, requires?, activate(ctx) }`. Set `source: import.meta.url` in the defining factory to retain package provenance when a consumer selects a local configuration wrapper. Without `source`, the selected module is the origin. `activate` registers operations, queries, guards, subscriptions and resources using the explicit context. Dependencies name other selected extensions; they never auto-activate. Activation follows prerequisite order; duplicate, missing or cyclic selections fail before activation. Resource startup follows registration/validation; failed startup and shutdown dispose started resources.
 
 `botlake lake info [--workspace PATH|NAME]` returns the running lake's loaded configuration snapshot, including the lake's loaded `coreVersion` and core-defined `lakeWireVersion`. Each extension includes its runtime `name` (not its package name), package `description` (`null` when absent), configured `specifier`, resolved `module`, defining `source`, nearest `packageJson` path and its `version`, and package-root `readme` path. Paths are absolute; absent manifests, versions or READMEs are `null`. Lakes on runtime 0.7.4 and earlier omit `version`. Configuration edits appear after restart. `loadWorkspace(path)` exposes the same metadata as `info` alongside `config` and `extensions`.
 
@@ -41,7 +56,7 @@ export const records = runtimeExtension({
 
 Configuration creates each binding once and passes that same object to consumers. Consumers declare `requires: [records.name]` and resolve `records.instance(ctx)` during activation. Lookup never constructs or activates anything; before successful activation, or when a different same-name binding was selected, it throws. A shared binding produces separate implementations for separate contexts. Importing a binding does not select it or its prerequisites.
 
-The implementation is available after awaited activation, before resource startup. Start background work through `ctx.resource`; binding access does not establish readiness or extend the runtime lifetime. The binding holds executable wiring, not durable records: store runtime facts in the database. Workspace loading retains activation descriptors; consumers use their original imported configuration bindings, not descriptors recovered from `loadWorkspace().extensions`.
+The implementation is available after awaited activation, before resource startup. Start background work through `ctx.resource`; binding access does not establish readiness or extend the runtime lifetime. The binding holds executable wiring, not durable records: store runtime facts in the database. Workspace loading preserves the exact selected binding objects. Consumers use their original imports to declare dependencies and resolve instances.
 
 ### Operations
 

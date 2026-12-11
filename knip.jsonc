@@ -22,7 +22,10 @@
       ],
     },
     ".botlake": { "entry": "lake.ts" },
-    "packages/core": { "entry": "test/*.test.ts" },
+    "packages/core": {
+      // The activation fixtures are copied into a disposable workspace and selected in its config.
+      "entry": ["test/*.test.ts", "test/fixtures/activation/{consumer,legacy,native}.ts"],
+    },
     // Package exports already supply the Core and extension entries loaded by external lakes.
     "plugins/identity": { "entry": "hook.ts" },
     "plugins/mail": {

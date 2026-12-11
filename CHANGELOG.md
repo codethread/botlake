@@ -4,6 +4,8 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+Core adds `defineExtension` for scoped native registrars. Select them alongside existing extensions in `createLake`; import alone starts nothing. Startup validates prerequisites before activation, and both failed startup and shutdown finalize acquired resources in reverse dependency order.
+
 References retries failed stale-marking writes at the reconnect interval. Until a write succeeds, the source remains offline with a `reference-invalidation` error in its status; retained references may still show their previous status.
 
 `@botlake/core` exports native Effect Schema codecs under `schemas` for JSON values, attributes, predicates, named queries, nodes and graph batches. Use `{ onExcessProperty: "error" }` to reject extra JSON properties. For non-JSON objects, native strict structs ignore inherited extras and reject enumerable symbol keys; existing Graph inputs keep the opposite policy for structs. Existing Zod schema exports stay composable under their original names. Existing graph databases open without a data migration.
