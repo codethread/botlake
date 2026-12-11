@@ -4,6 +4,8 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+References retries failed stale-marking writes at the reconnect interval. Until a write succeeds, the source remains offline with a `reference-invalidation` error in its status; retained references may still show their previous status.
+
 ## 0.8.0
 
 Work tasks can record `complexity` (low, medium, high), `scale` (small, medium, large) and `precedent` (files to copy). Set them with `--complexity`, `--scale` and a repeatable `--precedent` on `bl work create` and `update`; `--no-precedent` records that nothing exists to copy and `update --clear FIELD` returns a field to unassessed. `bl work list` filters by `--complexity` and `--scale`, including closed work. Precedent paths must not start with `-` and can be absolute for a file in another repo. Unset fields are omitted from list and tree output, which show precedent only as `precedentCount` (0 when none were found); `bl work show` has the paths. Existing tasks read as unset with no stored change. See [the Work README](extensions/work/README.md).

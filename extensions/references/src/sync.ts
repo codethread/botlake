@@ -148,12 +148,23 @@ export function referenceSync(ctx: Context, options: Required<ReferenceOptions>)
     }
   }
 
+  function invalidate(follow: Follow): boolean {
+    try {
+      ctx.graph.invalidateReferences({ lakeId: follow.lakeId });
+      return true;
+    } catch (error) {
+      follow.state = "offline";
+      follow.error = { code: "reference-invalidation", message: String(error) };
+      notify(follow);
+      return false;
+    }
+  }
+
   async function run(follow: Follow): Promise<void> {
     const signal = follow.controller.signal;
     const aborted = () => signal.aborted;
     while (!aborted()) {
-      ctx.graph.invalidateReferences({ lakeId: follow.lakeId });
-      await attemptConnection(follow);
+      if (invalidate(follow)) await attemptConnection(follow);
       if (aborted()) break;
       try {
         await pause(ctx, options.reconnectMs, signal);
@@ -221,8 +232,7 @@ export function referenceSync(ctx: Context, options: Required<ReferenceOptions>)
       follow.state = "offline";
       notify(follow);
       follow.dirty.clear();
-      if (follows.get(follow.lakeId) === follow)
-        ctx.graph.invalidateReferences({ lakeId: follow.lakeId });
+      if (follows.get(follow.lakeId) === follow) invalidate(follow);
     }
   }
 
@@ -323,11 +333,18 @@ export function referenceSync(ctx: Context, options: Required<ReferenceOptions>)
     async stop() {
       stopping = true;
       lifetime.abort(new Fault("reference-stopped", "Reference synchronization stopped"));
-      for (const follow of follows.values()) {
-        ctx.graph.invalidateReferences({ lakeId: follow.lakeId });
-        retire(follow);
+      const selected = [...follows.values()];
+      for (const follow of selected) retire(follow);
+      const errors: unknown[] = [];
+      for (const follow of selected) {
+        try {
+          ctx.graph.invalidateReferences({ lakeId: follow.lakeId });
+        } catch (error) {
+          errors.push(error);
+        }
       }
       await Promise.all(tasks);
+      if (errors.length > 0) throw new AggregateError(errors, "Reference invalidation failed");
     },
     async add(
       workspace: string,
