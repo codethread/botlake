@@ -17,6 +17,8 @@ const hookOutput = z.compile(
   }),
 );
 
+const behaviorPromptMs = "8000";
+
 async function run(command: string[], env: Record<string, string | undefined>, stdin = "") {
   const child = Bun.spawn(command, { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   await child.stdin.write(stdin);
@@ -51,7 +53,7 @@ test("built mail plugin notifies Claude, Codex and Pi root sessions", async () =
       await host.botlake(["lake", "start", "--workspace", workspace]);
     }
     // Direct sessions discover the lake from their working directory, as a global install would.
-    const direct = { ...host.env, BL_WORKSPACE: undefined };
+    const direct = { ...host.env, BL_WORKSPACE: undefined, BL_MAIL_PROMPT_MS: behaviorPromptMs };
     const subdir = join(lake, "src");
     await mkdir(subdir);
 
@@ -81,6 +83,15 @@ test("built mail plugin notifies Claude, Codex and Pi root sessions", async () =
       );
     }
 
+    const shims = join(host.dir, "shims");
+    await mkdir(shims);
+    async function shim(name: string, body: string): Promise<Record<string, string | undefined>> {
+      const path = join(shims, name);
+      await Bun.write(path, `#!/bin/sh\n${body}\nexec ${JSON.stringify(host.blBin)} "$@"\n`);
+      await chmod(path, 0o755);
+      return { ...direct, BL_BIN: path };
+    }
+
     for (const provider of ["claude", "codex"] as const) {
       const session = `${provider}-root`;
       const identity = sessionIdentity({ provider, nativeSessionId: session });
@@ -90,7 +101,9 @@ test("built mail plugin notifies Claude, Codex and Pi root sessions", async () =
         session_id: session,
         cwd: subdir,
       });
-      expect(startup.hookSpecificOutput?.hookEventName).toBe("SessionStart");
+      expect(startup.hookSpecificOutput?.hookEventName, JSON.stringify(startup)).toBe(
+        "SessionStart",
+      );
       expect(startup.hookSpecificOutput?.additionalContext).toContain(
         `Your Botlake mail identity is ${identity}`,
       );
@@ -115,7 +128,7 @@ test("built mail plugin notifies Claude, Codex and Pi root sessions", async () =
     const managed = await fire(
       "claude",
       { hook_event_name: "SessionStart", session_id: "managed", cwd: outside },
-      { ...host.env, BL_WORKSPACE: lake },
+      { ...direct, BL_WORKSPACE: lake },
     );
     expect(managed.hookSpecificOutput?.additionalContext).toContain('--workspace "$BL_WORKSPACE"');
 
@@ -142,8 +155,8 @@ test("built mail plugin notifies Claude, Codex and Pi root sessions", async () =
     }
     const turnEndedAt = Date.now();
     const deadline = { hook_event_name: "IdleMailDeadline", turnEndedAt };
-    const { expiresAt } = z.object({ expiresAt: z.number() }).parse(await idleHook(deadline));
-    expect(expiresAt).toBe(turnEndedAt + 300_000);
+    const expiresAt = turnEndedAt + 300_000;
+    expect(await idleHook(deadline)).toEqual({ expiresAt });
     const held = { hook_event_name: "IdleMail", expiresAt };
     // A held wait answers when the mail is sent, not on a polling interval.
     const parked = idleHook(held);
@@ -160,17 +173,52 @@ test("built mail plugin notifies Claude, Codex and Pi root sessions", async () =
     expect(await idleHook(expired)).toEqual({ ids: [], notice: "" });
     expect(await status(idleMail)).toBe("sent");
 
-    const shims = join(host.dir, "shims");
-    await mkdir(shims);
-    async function shim(name: string, body: string): Promise<Record<string, string | undefined>> {
-      const path = join(shims, name);
-      await Bun.write(path, `#!/bin/sh\n${body}\nexec ${JSON.stringify(host.blBin)} "$@"\n`);
-      await chmod(path, 0o755);
-      return { ...direct, BL_BIN: path };
-    }
-
     // A lake too busy to answer is not an outage: tool results stay quiet and the mod retries.
-    const stalled = await shim("stalled-bl", "sleep 4");
+    const stalled = { ...(await shim("stalled-bl", "exec sleep 4")), BL_MAIL_PROMPT_MS: undefined };
+    // The startup case deliberately stalls the inbox, not compatibility discovery.
+    const readyAdmin = join(shims, "ready-admin");
+    const info = join(shims, "lake-info.json");
+    const workspacePath = await realpath(lake);
+    await mkdir(readyAdmin);
+    await Bun.write(
+      info,
+      JSON.stringify(await host.botlake(["lake", "info", "--workspace", lake])),
+    );
+    const admin = join(readyAdmin, "botlake");
+    await Bun.write(
+      admin,
+      `#!/bin/sh
+case "$#:$1:$2:$3:$4" in
+  ${JSON.stringify(`4:lake:info:--workspace:${workspacePath}`)}) exec cat ${JSON.stringify(info)};;
+  *) exit 1;;
+esac
+`,
+    );
+    await chmod(admin, 0o755);
+    const deferredSession = "claude-deferred";
+    const deferredIdentity = sessionIdentity({
+      provider: "claude",
+      nativeSessionId: deferredSession,
+    });
+    const deferredSubject = "Deferred until the next tool";
+    const deferredMail = await send(deferredIdentity, deferredSubject);
+    const deferred = { session_id: deferredSession, cwd: subdir };
+    const busyStartup = await fire(
+      "claude",
+      { ...deferred, hook_event_name: "SessionStart" },
+      { ...stalled, PATH: `${readyAdmin}:${host.env["PATH"] ?? ""}` },
+    );
+    expect(busyStartup.hookSpecificOutput?.hookEventName, JSON.stringify(busyStartup)).toBe(
+      "SessionStart",
+    );
+    expect(busyStartup.hookSpecificOutput?.additionalContext).toContain(
+      `Your Botlake mail identity is ${deferredIdentity}`,
+    );
+    expect(busyStartup.hookSpecificOutput?.additionalContext).not.toContain(deferredSubject);
+    expect(await status(deferredMail)).toBe("sent");
+    const deferredNotice = await fire("claude", { ...deferred, hook_event_name: "PostToolUse" });
+    expect(deferredNotice.hookSpecificOutput?.additionalContext).toContain(deferredSubject);
+    expect(await status(deferredMail)).toBe("delivered");
     expect(await idleHook(deadline, subdir, stalled)).toEqual({ busy: true });
     expect(
       await fire(
@@ -197,30 +245,62 @@ test("built mail plugin notifies Claude, Codex and Pi root sessions", async () =
 const handlers: Record<string, Function> = {};
 adapter({on(event: string, handler: Function) { handlers[event] = handler; }} as never);
 const results: Record<string, unknown> = {};
-for (const cwd of ${JSON.stringify([plain, subdir])}) {
+const busy = Bun.argv[2] === "busy";
+for (const cwd of busy ? [${JSON.stringify(subdir)}] : ${JSON.stringify([plain, subdir])}) {
   const ctx = {mode: "rpc", cwd, sessionManager: {getSessionId: () => ${JSON.stringify(piSession)}}};
   await handlers.session_start({}, ctx);
+  if (busy) process.env.BL_MAIL_PROMPT_MS = ${JSON.stringify(behaviorPromptMs)};
   const sections: Record<string, string> = {botlake: "identity"};
   await handlers.before_agent_start({systemPrompt: "base", systemPromptOptions: {sections}}, ctx);
   results[cwd] = {sections, tool: await handlers.tool_result({content: [{type: "text", text: "ok"}]}, ctx)};
 }
 console.log(JSON.stringify(results));`,
     );
-    const pi = z
-      .record(
-        z.string(),
-        z.object({
-          sections: z.record(z.string(), z.string()),
-          tool: z.object({ content: z.array(z.object({ text: z.string() })) }).optional(),
-        }),
-      )
-      .parse(JSON.parse(await run(["bun", runner], direct)));
+    const piOutput = z.record(
+      z.string(),
+      z.object({
+        sections: z.record(z.string(), z.string()),
+        tool: z.object({ content: z.array(z.object({ text: z.string() })) }).optional(),
+      }),
+    );
+    const pi = piOutput.parse(JSON.parse(await run(["bun", runner], direct)));
     expect(pi[plain]).toEqual({ sections: { botlake: "identity" } });
     expect(pi[subdir]?.sections["botlake"]).toBe("identity");
     expect(pi[subdir]?.sections["botlake-mail"]).toContain(piIdentity);
     expect(pi[subdir]?.tool?.content[0]?.text).toBe("ok");
     expect(pi[subdir]?.tool?.content[1]?.text).toContain("For Pi");
     expect(await status(piMail)).toBe("delivered");
+
+    // A supported RPC session must gain its mailbox on the next hook after a busy version check.
+    const busyAdminDir = join(shims, "busy-admin");
+    await mkdir(busyAdminDir);
+    const busyAdmin = join(busyAdminDir, "botlake");
+    const attempted = join(busyAdminDir, "attempted");
+    await Bun.write(
+      busyAdmin,
+      `#!/bin/sh
+if [ ! -f ${JSON.stringify(attempted)} ]; then
+  touch ${JSON.stringify(attempted)}
+  exec sleep 4
+fi
+exec ${JSON.stringify(host.botlakeBin)} "$@"
+`,
+    );
+    await chmod(busyAdmin, 0o755);
+    const recoveredMail = await send(piIdentity, "For Pi after a busy startup");
+    const recovered = piOutput.parse(
+      JSON.parse(
+        await run(["bun", runner, "busy"], {
+          ...direct,
+          BL_MAIL_PROMPT_MS: undefined,
+          PATH: `${busyAdminDir}:${host.env["PATH"] ?? ""}`,
+        }),
+      ),
+    )[subdir];
+    expect(await Bun.file(attempted).exists()).toBe(true);
+    expect(recovered?.sections["botlake-mail"]).toContain(piIdentity);
+    expect(recovered?.tool?.content[1]?.text).toContain("For Pi after a busy startup");
+    expect(await status(recoveredMail)).toBe("delivered");
 
     // The TUI receives one native turn trigger without any tool call. A tool result fired
     // by that turn must wait for the idle handoff receipt, not announce the same batch.
@@ -359,6 +439,7 @@ test("built mail plugin stays off for the session in lakes whose Mail is too old
     await mkdir(shims);
     await mkdir(legacyShims);
     const calls = join(host.dir, "calls");
+    const busyOnce = join(host.dir, "busy-once");
     const strip = `bun -e 'const i = await Bun.stdin.json(); for (const e of i.extensions) delete e.version; console.log(JSON.stringify(i))'`;
     for (const [dir, filter] of [
       [shims, ""],
@@ -366,7 +447,7 @@ test("built mail plugin stays off for the session in lakes whose Mail is too old
     ] as const) {
       await Bun.write(
         join(dir, "botlake"),
-        `#!/bin/sh\necho botlake >> ${JSON.stringify(calls)}\n${JSON.stringify(host.botlakeBin)} "$@"${filter}\n`,
+        `#!/bin/sh\necho botlake >> ${JSON.stringify(calls)}\nif [ -f ${JSON.stringify(busyOnce)} ]; then\n  rm ${JSON.stringify(busyOnce)}\n  exec sleep 4\nfi\n${JSON.stringify(host.botlakeBin)} "$@"${filter}\n`,
       );
       await chmod(join(dir, "botlake"), 0o755);
     }
@@ -378,6 +459,7 @@ test("built mail plugin stays off for the session in lakes whose Mail is too old
     const counted = (dir: string) => ({
       ...host.env,
       BL_WORKSPACE: undefined,
+      BL_MAIL_PROMPT_MS: behaviorPromptMs,
       BL_BIN: join(shims, "bl"),
       PATH: `${dir}:${host.env["PATH"] ?? ""}`,
     });
@@ -442,24 +524,32 @@ test("built mail plugin stays off for the session in lakes whose Mail is too old
         `import adapter from ${JSON.stringify(piAdapter)};
 const handlers: Record<string, Function> = {};
 const notices: string[] = [];
+const notified = Promise.withResolvers<void>();
 adapter({on(event: string, handler: Function) { handlers[event] = handler; }} as never);
 const ctx = {mode: "tui", cwd: ${JSON.stringify(lake)}, isIdle: () => true,
-  ui: {notify: (text: string) => notices.push(text)}, sessionManager: {getSessionId: () => "pi-old"}};
+  ui: {notify: (text: string) => { notices.push(text); notified.resolve(); }}, sessionManager: {getSessionId: () => "pi-old"}};
 await handlers.session_start({}, ctx);
-handlers.agent_end({messages: [{role: "assistant", stopReason: "stop"}]}, ctx);
+process.env.BL_MAIL_PROMPT_MS = ${JSON.stringify(behaviorPromptMs)};
 const sections: Record<string, string> = {};
 await handlers.before_agent_start({systemPrompt: "base", systemPromptOptions: {sections}}, ctx);
 const tool = await handlers.tool_result({content: []}, ctx);
-await Bun.sleep(500);
+handlers.agent_end({messages: [{role: "assistant", stopReason: "stop"}]}, ctx);
+await notified.promise;
 handlers.session_shutdown({}, ctx);
 console.log(JSON.stringify({notices, sections, tool: tool ?? null}));`,
       );
-      expect(JSON.parse(await run(["bun", runner], counted(dir)))).toEqual({
-        notices: [notice(path, version)],
-        sections: {},
-        tool: null,
-      });
+      const inactive = { notices: [notice(path, version)], sections: {}, tool: null };
+      expect(JSON.parse(await run(["bun", runner], counted(dir)))).toEqual(inactive);
       expect(await drain()).toEqual(["botlake"]);
+      if (dir === shims) {
+        // If the initial version read is busy, don't advertise or poll an unverified mailbox.
+        // The first later hook to get a version response identifies the outdated lake.
+        await Bun.write(busyOnce, "");
+        expect(
+          JSON.parse(await run(["bun", runner], { ...counted(dir), BL_MAIL_PROMPT_MS: undefined })),
+        ).toEqual(inactive);
+        expect(await drain()).toEqual(["botlake", "botlake"]);
+      }
     }
 
     // A supported lake, with or without reported extension versions, keeps Mail active.

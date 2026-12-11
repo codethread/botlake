@@ -122,7 +122,7 @@ export default agents({providers:names.map(name=>builtinProviders[name]({command
       expect(launch.command).toContain(`BL_ACTOR=${identity}`);
     }
 
-    for (const name of ["codex", "pi", "claude"]) {
+    async function verifyProvider(name: string): Promise<void> {
       for (const scenario of ["complete", "failed", "truncated", "no-session"]) {
         const started = idRun.parse(
           await host.bl("providers", "agent", {
@@ -205,6 +205,13 @@ export default agents({providers:names.map(name=>builtinProviders[name]({command
         }
       }
     }
+    // Each provider owns its own sessions; don't stack their settlement polling intervals.
+    const outcomes = await Promise.allSettled(
+      ["codex", "pi", "claude"].map((name) => verifyProvider(name)),
+    );
+    const failure = outcomes.find((outcome) => outcome.status === "rejected");
+    if (failure !== undefined)
+      throw new Error("Native provider scenario failed", { cause: failure.reason });
     await verifyResumedRetryIdentity();
   } finally {
     await host.close();
