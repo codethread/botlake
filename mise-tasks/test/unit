@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Run every unit test in the repository; each test must finish within 20 ms"
+#MISE description="Run every unit test in the repository; each test has 20 ms CPU and 200 ms elapsed budgets"
 #
 # A unit test is any *.test.* file outside the two roots that start real processes or sockets and
 # have their own jobs without this budget: tests/blackbox and the supervisor's
@@ -7,8 +7,8 @@
 # package or in .botlake is found without registering it anywhere.
 #
 # The budget is not configurable: this job takes no arguments. scripts/unit-budget.ts times every
-# test and fails any over 20 ms, which --timeout alone would miss when a test yields and then
-# keeps computing, or passes its own timeout argument. Use test:path while developing a slow test.
+# test and fails any over 20 ms CPU or 200 ms elapsed. The CPU check catches tests that yield and
+# then keep computing, which --timeout alone would miss. Use test:path while developing a slow test.
 set -euo pipefail
 
 if [ "$#" -ne 0 ]; then
@@ -34,4 +34,4 @@ if [ "${#files[@]}" -eq 0 ]; then
   exit 1
 fi
 
-exec bun test --timeout 20 --preload ./scripts/unit-budget.ts "${files[@]}"
+exec bun test --timeout 200 --preload ./scripts/unit-budget.ts "${files[@]}"

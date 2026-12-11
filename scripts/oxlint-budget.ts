@@ -38,6 +38,7 @@ const noMasking = {
     const file = relative(root, context.filename).replaceAll("\\", "/");
     if (/^(tests\/blackbox|cli\/botlake\/test\/contract)\//u.test(file)) return {};
     const unit = /[._](test|spec)\.[cm]?[jt]sx?$/u.test(file);
+    const unitSupport = file === "cli/botlake/test/supervisor-harness.ts";
     const tests = new Set(unit ? registrations : []);
     const eachHooks = new Set(unit ? hooks : []);
     const defaults = new Set(["setDefaultTimeout"]);
@@ -47,8 +48,31 @@ const noMasking = {
     return {
       Program(program) {
         for (const declaration of program.body) {
-          if (declaration.type !== "ImportDeclaration" || declaration.source.value !== "bun:test")
-            continue;
+          if (declaration.type !== "ImportDeclaration") continue;
+          if ((unit || unitSupport) && /^(?:node:)?timers(?:\/|$)/u.test(declaration.source.value))
+            context.report({
+              node: declaration,
+              message: "Unit tests cannot wait on real timers.",
+            });
+          if (
+            (unit || unitSupport) &&
+            declaration.source.value === "bun" &&
+            declaration.importKind !== "type"
+          ) {
+            for (const specifier of declaration.specifiers) {
+              if (specifier.type !== "ImportSpecifier" || specifier.importKind === "type") continue;
+              const imported =
+                specifier.imported.type === "Identifier"
+                  ? specifier.imported.name
+                  : specifier.imported.value;
+              if (imported === "sleep" || imported === "sleepSync")
+                context.report({
+                  node: specifier,
+                  message: "Unit tests cannot wait on real timers.",
+                });
+            }
+          }
+          if (declaration.source.value !== "bun:test") continue;
           for (const specifier of declaration.specifiers) {
             if (specifier.type === "ImportNamespaceSpecifier") namespaces.add(specifier.local.name);
             if (specifier.type !== "ImportSpecifier") continue;

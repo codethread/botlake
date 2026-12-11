@@ -25,7 +25,9 @@ afterEach(() => {
   process.off("unhandledRejection", record);
 });
 
-const settle = () => Bun.sleep(5);
+async function flush() {
+  for (let i = 0; i < 10; i++) await Effect.runPromise(Effect.yieldNow);
+}
 const service = (fake: FakeCustody) => Effect.runSync(Effect.provide(Custody, fake.layer));
 
 test("a request relays bytes both ways and carries a refusal as its message", async () => {
@@ -60,7 +62,7 @@ test("interrupting a request abandons its reply and nothing else", async () => {
   expect(Exit.hasInterrupts(await Effect.runPromise(Fiber.await(fiber)))).toBe(true);
   // Custody finishes its work after the caller left, successfully or not.
   workspace.requests[0]?.fail("late failure");
-  await settle();
+  await flush();
   expect(workspace.requests[0]?.settled).toBe(true);
   expect(workspace.shutdownCalls).toBe(0);
   expect(unhandled).toEqual([]);
@@ -83,7 +85,7 @@ test("shutdown is shared: an interrupted caller leaves it running for the next",
   const second = Effect.runPromise(handle.shutdown).then(() => {
     finished = true;
   });
-  await settle();
+  await flush();
   expect(finished).toBe(false);
   workspace.releaseShutdown();
   await second;

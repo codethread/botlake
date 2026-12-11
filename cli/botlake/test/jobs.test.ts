@@ -32,7 +32,9 @@ afterEach(() => {
   process.off("unhandledRejection", record);
 });
 
-const settle = () => Bun.sleep(5);
+async function flush() {
+  for (let i = 0; i < 10; i++) await Effect.runPromise(Effect.yieldNow);
+}
 const service = (fake: FakeJobs) => Effect.runSync(Effect.provide(Jobs, fake.layer));
 
 test("a job that exits reports its status and is not cancelled afterwards", async () => {
@@ -58,7 +60,7 @@ test("interruption kills the job and completes only once its leader is reaped", 
   const done = Effect.runPromise(Fiber.interrupt(fiber)).then(() => {
     interrupted = true;
   });
-  await settle();
+  await flush();
   expect(job?.cancelled).toBe(true);
   expect(interrupted).toBe(false);
 
@@ -82,7 +84,7 @@ test("a failure to stop an interrupted job joins the interruption instead of van
   const done = Effect.runPromise(Fiber.interrupt(fiber));
   jobs.jobs[0]?.failWait("could not signal group");
   await done;
-  await settle();
+  await flush();
   const exit = await Effect.runPromise(Fiber.await(fiber));
   expect(Exit.hasInterrupts(exit)).toBe(true);
   expect(Exit.hasFails(exit)).toBe(true);

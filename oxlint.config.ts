@@ -403,6 +403,39 @@ export default defineConfig({
   overrides: [
     supervisorOverride,
     {
+      files: [
+        "**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "**/*_{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+        "cli/botlake/test/supervisor-harness.ts",
+      ],
+      excludeFiles: ["tests/blackbox/**", "cli/botlake/test/contract/**"],
+      rules: {
+        "no-restricted-globals": [
+          "error",
+          ...["setTimeout", "setInterval", "setImmediate"].map((name) => ({
+            name,
+            message: "Unit tests cannot wait on real timers.",
+          })),
+        ],
+        "no-restricted-properties": [
+          "error",
+          ...["sleep", "sleepSync"].map((property) => ({
+            object: "Bun",
+            property,
+            message: "Unit tests cannot wait on real timers.",
+          })),
+        ],
+      },
+    },
+    {
+      files: [
+        "cli/botlake/src/domain/**/*.ts",
+        "cli/botlake/src/ports/*.ts",
+        "cli/botlake/src/application/*.ts",
+      ],
+      rules: { "no-restricted-globals": runtimeGlobals },
+    },
+    {
       files: authors,
       excludeFiles: [...support, ...pending],
       rules: {

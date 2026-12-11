@@ -63,19 +63,21 @@ export const clean: MemberExit = {
 export const crashed: MemberExit = { ...clean, code: 1, phase: "ready" };
 
 /** Lets supervisor fibers and memory-listener promises run. */
-export const tick = Effect.promise(() => Bun.sleep(2));
+export const tick = Effect.gen(function* () {
+  for (let i = 0; i < 10; i++) yield* Effect.yieldNow;
+});
 
 /** Polls, yielding to the event loop between reads, for a condition reached asynchronously. */
 export const until = <A>(read: () => A | undefined) =>
-  Effect.promise(async () => {
+  Effect.gen(function* () {
     // A wall-clock bound, so a condition that never arrives fails instead of hanging.
-    const giveUp = performance.now() + 1_000;
-    while (performance.now() < giveUp) {
+    const giveUp = performance.now() + 200;
+    while (true) {
       const value = read();
       if (value !== undefined) return value;
-      await Bun.sleep(0);
+      if (performance.now() >= giveUp) throw new Error("condition not reached");
+      yield* Effect.yieldNow;
     }
-    throw new Error("condition not reached");
   });
 
 interface Call {

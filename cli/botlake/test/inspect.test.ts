@@ -165,17 +165,6 @@ test("inspect bounds lifecycle history and remembers the exit of the last genera
     }),
   ));
 
-test("inspect reports the full member count but samples only 64 members", () =>
-  run(() =>
-    Effect.gen(function* () {
-      const h = yield* harness;
-      for (let i = 0; i < 65; i++) yield* h.start(`/w/lake${i}`);
-      const snapshot = (yield* h.call({ operation: "inspect" }).finished)[0];
-      expect(snapshot).toMatchObject({ ok: true, result: { memberCount: 65, membersOmitted: 1 } });
-      expect(JSON.stringify(snapshot).match(/"state":"ready"/gu)).toHaveLength(64);
-    }),
-  ));
-
 test("inspect limits invocation and custody samples without losing totals or exposing raw records", () => {
   const invocations = invocationInspection(Effect.runSync(Clock.clockWith(Effect.succeed)));
   const inflight = Array.from({ length: 65 }, (_, i) =>

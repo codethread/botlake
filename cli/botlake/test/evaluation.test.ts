@@ -16,7 +16,13 @@ const spec: JobSpec = {
 };
 
 const later = () => performance.now() + 60_000;
-const settle = () => Bun.sleep(5);
+async function until(condition: () => boolean) {
+  const ceiling = performance.now() + 200;
+  while (!condition()) {
+    if (performance.now() > ceiling) throw new Error("condition not reached");
+    await Effect.runPromise(Effect.yieldNow);
+  }
+}
 
 /** Starts a run and returns once the evaluator job has been admitted. */
 async function start(deadlineAt: number, interrupted = Promise.withResolvers<number>().promise) {
@@ -24,7 +30,7 @@ async function start(deadlineAt: number, interrupted = Promise.withResolvers<num
   const ending = Effect.runPromise(
     runEvaluator(spec, deadlineAt, interrupted).pipe(Effect.provide(jobs.layer)),
   );
-  while (jobs.jobs.length === 0) await settle();
+  await until(() => jobs.jobs.length > 0);
   return { job: jobs.jobs[0], ending };
 }
 
@@ -62,7 +68,7 @@ test("an interrupt kills the job and ends only once its leader is reaped", async
     ended = true;
   });
   interrupt.resolve(performance.now());
-  await settle();
+  await until(() => job?.cancelled === true);
   expect(job?.cancelled).toBe(true);
   expect(ended).toBe(false);
   job?.finishCancel();
@@ -74,7 +80,7 @@ test("an interrupt that arrives after the deadline still reports the deadline", 
   const interrupt = Promise.withResolvers<number>();
   const { job, ending } = await start(deadlineAt, interrupt.promise);
   interrupt.resolve(deadlineAt + 1);
-  await settle();
+  await until(() => job?.cancelled === true);
   job?.finishCancel();
   expect(await ending).toEqual({ kind: "deadline" });
 });
@@ -83,7 +89,7 @@ test("a failed wait for an interrupted job's leader is reported, not taken as a 
   const interrupt = Promise.withResolvers<number>();
   const { job, ending } = await start(later(), interrupt.promise);
   interrupt.resolve(performance.now());
-  await settle();
+  await until(() => job?.cancelled === true);
   expect(job?.cancelled).toBe(true);
   job?.failWait("owned job reap failed");
   const ended = await ending;
@@ -98,7 +104,7 @@ test("a failed stop after the deadline reports the deadline as its reason", asyn
   const interrupt = Promise.withResolvers<number>();
   const { job, ending } = await start(deadlineAt, interrupt.promise);
   interrupt.resolve(deadlineAt);
-  await settle();
+  await until(() => job?.cancelled === true);
   job?.failWait("owned job reap failed");
   const ended = await ending;
   expect(ended.kind === "stop-failed" && ended.reason).toBe("deadline");

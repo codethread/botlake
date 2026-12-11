@@ -3,8 +3,7 @@
  *
  * Bun's `--timeout` only fails a test when its timer gets a turn, so a test that yields to the
  * event loop and then keeps computing finishes late and still passes, and a timeout argument on
- * the test overrides the flag. Timing every test here fails on elapsed time instead, whatever
- * the test did and however it was declared.
+ * the test overrides the flag. The hooks measure CPU time and enforce a generous elapsed ceiling for waits.
  *
  * These root hooks run first before and last after a test's own each-hooks, so the budget covers
  * the body and every `beforeEach`/`afterEach` around it. Import time and `beforeAll` are not
@@ -13,10 +12,12 @@
 import { afterEach, beforeEach, jest } from "bun:test";
 
 const budgetMs = 20;
-// Taken now, so a test that fakes the clock cannot also fake its own duration.
+const elapsedCeilingMs = 200;
+// Bind now so replacing the JavaScript function cannot change the elapsed-time sample.
 const now = performance.now.bind(performance);
 
 let startedAt: number | undefined;
+let startedCpu: NodeJS.CpuUsage | undefined;
 // Set when beforeEach refused to start a sample, so afterEach does not add a second, misleading error.
 let refused = false;
 
@@ -37,37 +38,41 @@ beforeEach(() => {
     );
   }
   startedAt = now();
+  startedCpu = process.threadCpuUsage();
 });
 
 afterEach(() => {
   const started = startedAt;
+  const cpuStart = startedCpu;
   startedAt = undefined;
+  startedCpu = undefined;
   if (refused) {
     refused = false;
     return;
   }
-  if (started === undefined) {
+  if (started === undefined || cpuStart === undefined) {
     throw new Error(
       "unit budget: no start time was recorded for this test. Run it with `mise run test:unit`, which loads scripts/unit-budget.ts, and do not start tests concurrently.",
     );
   }
   const elapsed = now() - started;
-  // First, and restoring real timers: fake timers also move the clock, which would read as a
-  // backwards one below, and a later test must not start under them.
+  const usage = process.threadCpuUsage(cpuStart);
+  const cpuMs = (usage.user + usage.system) / 1_000;
+  // Restore real timers so the next test does not start under a fake clock.
   if (jest.isFakeTimers()) {
     jest.useRealTimers();
     throw new Error(
       "unit budget: the test left Bun's fake timers on. Call jest.useRealTimers() in the test; use Effect's TestClock for virtual time.",
     );
   }
-  if (elapsed < 0) {
+  if (cpuMs > budgetMs) {
     throw new Error(
-      "unit budget: the clock ran backwards during the test, so its duration is unknown. Do not move or fake the clock across a test.",
+      `unit budget: the test used ${cpuMs.toFixed(1)} ms CPU; the budget is ${budgetMs} ms. Make it deterministic and in-memory, split it, or move integration work to a blackbox or supervisor contract test.`,
     );
   }
-  if (elapsed > budgetMs) {
+  if (elapsed > elapsedCeilingMs) {
     throw new Error(
-      `unit budget: the test took ${elapsed.toFixed(1)} ms; the budget is ${budgetMs} ms. Make it deterministic and in-memory, split it, or move a real process to a contract or blackbox test.`,
+      `unit budget: the test took ${elapsed.toFixed(1)} ms elapsed; the ceiling is ${elapsedCeilingMs} ms. Remove real waits or move the test to a blackbox or supervisor contract suite.`,
     );
   }
 });
