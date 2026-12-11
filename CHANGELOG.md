@@ -4,7 +4,7 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
-The Mail plugin still introduces your mailbox to Claude Code and Codex when the lake supports Mail but the first inbox read times out. Pending mail stays eligible for the next notification. Pi keeps Mail off until it confirms compatibility. If the lake is busy at startup, a later hook can enable Mail without starting a new session. The foreground command deadline is configurable with `BL_MAIL_PROMPT_MS` (default 2000 milliseconds).
+The Mail plugin still introduces your mailbox to Claude Code and Codex when the lake supports Mail but the first inbox read times out. Pending mail stays eligible for the next notification. Pi keeps Mail off until it confirms compatibility. If the lake is busy at startup, a later hook can enable Mail without starting a new session.
 
 ## 0.7.7 — Run usage and cost
 
