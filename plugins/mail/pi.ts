@@ -91,11 +91,15 @@ export default function mailExtension(pi: PiApi): void {
     session?.idle?.abort();
     session = undefined;
   };
+  const isCurrent = (candidate: Session | undefined, ctx: PiContext): candidate is Session =>
+    candidate !== undefined &&
+    session === candidate &&
+    candidate.sessionId === ctx.sessionManager.getSessionId();
   const checkSupport = (current: Session, ctx: PiContext): Promise<boolean> => {
     if (current.checked) return Promise.resolve(true);
     return (current.checking ??= checkLake(current.box)
       .then(({ active, notice }) => {
-        if (session !== current) return false;
+        if (!isCurrent(current, ctx)) return false;
         if (active) current.checked = true;
         else session = undefined;
         if (notice !== "") ctx.ui.notify(notice, "warning");
@@ -107,9 +111,9 @@ export default function mailExtension(pi: PiApi): void {
   };
   // Each active hook can recover from a busy startup, but no pending check admits Mail.
   const activeSession = async (ctx: PiContext) => {
-    const current = currentSession(session, ctx);
-    if (current === undefined || !(await checkSupport(current, ctx).catch(() => false))) return;
-    return session === current ? current : undefined;
+    const current = session;
+    if (!isCurrent(current, ctx) || !(await checkSupport(current, ctx).catch(() => false))) return;
+    return isCurrent(current, ctx) ? current : undefined;
   };
   pi.on("session_shutdown", stop);
   pi.on("session_start", async (_, ctx) => {
@@ -133,13 +137,15 @@ export default function mailExtension(pi: PiApi): void {
     };
     session = current;
     await checkSupport(current, ctx).catch(() => false);
-    if (session === current)
+    if (isCurrent(current, ctx))
       await traceMail(box, { event: "session-start", provider: "pi", sessionId });
   });
-  pi.on("agent_start", (_, ctx) => currentSession(session, ctx)?.idle?.abort());
+  pi.on("agent_start", (_, ctx) => {
+    if (isCurrent(session, ctx)) session.idle?.abort();
+  });
   pi.on("agent_end", (event, ctx) => {
-    const current = currentSession(session, ctx);
-    if (current === undefined || ctx.mode !== "tui") return;
+    const current = session;
+    if (!isCurrent(current, ctx) || ctx.mode !== "tui") return;
     // This event also fires for aborted or failed runs. Only an actual model response arms Mail.
     const response = event.messages.findLast((message) => message.role === "assistant");
     if (response?.stopReason !== "stop" && response?.stopReason !== "length") return;
@@ -147,14 +153,15 @@ export default function mailExtension(pi: PiApi): void {
     const idle = new AbortController();
     current.idle = idle;
     const turnEndedAt = Date.now();
-    void watchIdleMail(pi, ctx, current, idle.signal, turnEndedAt, () =>
-      checkSupport(current, ctx),
-    );
+    void watchIdleMail(pi, ctx, current, idle.signal, turnEndedAt, {
+      stillCurrent: () => isCurrent(current, ctx),
+      checkSupport: () => checkSupport(current, ctx),
+    });
   });
 
   pi.on("before_agent_start", async (event, ctx) => {
     const current = await activeSession(ctx);
-    if (current === undefined) return;
+    if (!isCurrent(current, ctx)) return;
     const instruction = mailInstruction(current.box);
     if (event.systemPromptOptions !== undefined) {
       event.systemPromptOptions.sections["botlake-mail"] = instruction;
@@ -165,8 +172,10 @@ export default function mailExtension(pi: PiApi): void {
 
   pi.on("tool_result", async (event, ctx) => {
     const current = await activeSession(ctx);
-    if (current === undefined) return;
-    return serialize(current, () => appendMailNotice(current.box, event.content));
+    if (!isCurrent(current, ctx)) return;
+    return serialize(current, async () =>
+      isCurrent(current, ctx) ? appendMailNotice(current.box, event.content) : undefined,
+    );
   });
 }
 
@@ -176,17 +185,16 @@ async function watchIdleMail(
   current: Session,
   signal: AbortSignal,
   turnEndedAt: number,
-  checkSupport: () => Promise<boolean>,
+  admission: { stillCurrent: () => boolean; checkSupport: () => Promise<boolean> },
 ): Promise<void> {
   let misses = 0;
   let expiresAt: number | undefined;
-  const isCurrent = () =>
-    !signal.aborted && current.sessionId === ctx.sessionManager.getSessionId();
+  const isCurrent = () => !signal.aborted && admission.stillCurrent();
   const canWake = (deadline: number) => isCurrent() && ctx.isIdle() && Date.now() < deadline;
   while (isCurrent()) {
     try {
       if (expiresAt === undefined) {
-        if (!(await checkSupport()) || !isCurrent()) return;
+        if (!(await admission.checkSupport()) || !isCurrent()) return;
         const deadline = await idleWakeDeadline(current.box, "pi", turnEndedAt);
         if (deadline === null || !isCurrent()) return;
         expiresAt = deadline;
@@ -241,10 +249,6 @@ function serialize<T>(session: Session, operation: () => Promise<T>): Promise<T>
   const result = session.queue.then(operation);
   session.queue = result.catch(() => null);
   return result;
-}
-
-function currentSession(session: Session | undefined, ctx: PiContext): Session | undefined {
-  return session?.sessionId === ctx.sessionManager.getSessionId() ? session : undefined;
 }
 
 async function appendMailNotice(
