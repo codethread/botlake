@@ -27,14 +27,14 @@ const exitBudgetMs = 2_000;
 test("refused and stalled trace collectors neither block 1,000 real invocations nor prevent stop", async () => {
   const host = await system();
   const pending = Promise.withResolvers<Response>();
-  const seen = Promise.withResolvers<void>();
+  let receivedPost = false;
   const hung = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     idleTimeout: 0,
     async fetch(request) {
       await request.arrayBuffer();
-      seen.resolve();
+      receivedPost = true;
       return pending.promise;
     },
   });
@@ -43,7 +43,6 @@ test("refused and stalled trace collectors neither block 1,000 real invocations 
   await unused.stop(true);
   let workspace = "";
   try {
-    await host.stopSupervisor();
     workspace = await host.workspace("trace", ["./trace.ts"]);
     await Bun.write(
       join(workspace, "trace.ts"),
@@ -56,32 +55,37 @@ test("refused and stalled trace collectors neither block 1,000 real invocations 
       } };
     `,
     );
-    const localRefused = await exercise("local-refused");
-    const refused = await exercise("refused", refusedEndpoint, "transport");
-    expect(refused.peak).toBeLessThanOrEqual(localRefused.peak + rssHeadroom);
-    const localHung = await exercise("local-hung");
-    const stalled = await exercise("hung", `http://127.0.0.1:${hung.port}/v1/traces`, "timeout");
-    await seen.promise;
-    expect(stalled.peak).toBeLessThanOrEqual(localHung.peak + rssHeadroom);
-    console.log("trace contract (RSS bytes/stop ms):", {
-      localRefused,
-      refused,
-      localHung,
-      stalled,
+    // Both collectors are compared against the same tracing-disabled workload.
+    const local = await exercise("local");
+    const refused = await exercise("refused", { endpoint: refusedEndpoint, category: "transport" });
+    expect(refused.peak).toBeLessThanOrEqual(local.peak + rssHeadroom);
+    const stalled = await exercise("hung", {
+      endpoint: `http://127.0.0.1:${hung.port}/v1/traces`,
+      category: "timeout",
     });
+    expect(receivedPost, "Stalled collector did not receive a complete trace POST").toBe(true);
+    expect(stalled.peak).toBeLessThanOrEqual(local.peak + rssHeadroom);
+    console.log("trace contract (RSS bytes/stop ms):", { local, refused, stalled });
   } finally {
     pending.resolve(Response.json({}));
     await hung.stop(true);
     await host.close();
   }
 
-  async function exercise(label: string, endpoint?: string, category?: string) {
-    const home = join(host.dir, label);
-    const daemon = await host.startSupervisor({
-      ...host.env,
-      BL_HOME: home,
-      BL_OTLP_ENDPOINT: endpoint,
-    });
+  async function exercise(
+    label: string,
+    failure?: { endpoint: string; category: "transport" | "timeout" },
+  ) {
+    const home = failure === undefined ? host.home : join(host.dir, label);
+    const daemon =
+      failure === undefined
+        ? undefined
+        : await host.startSupervisor({
+            ...host.env,
+            BL_HOME: home,
+            BL_OTLP_ENDPOINT: failure.endpoint,
+          });
+    const stop = () => (daemon === undefined ? host.stopSupervisor() : daemon.stop());
     const socket = join(home, "botlake.sock");
     const call = (operation: string, requestId: string, payload: object = {}) =>
       exchange(
@@ -110,7 +114,7 @@ test("refused and stalled trace collectors neither block 1,000 real invocations 
         await inspect();
       }
       let tracing = await inspect();
-      if (category !== undefined) {
+      if (failure !== undefined) {
         // A refused/hung attempt and an overflow report different failures. Do not wait for
         // retries or cooldown in the serving path; allow a background attempt to reach its deadline.
         const waitUntil = performance.now() + 3_000;
@@ -121,7 +125,7 @@ test("refused and stalled trace collectors neither block 1,000 real invocations 
         expect(tracing.enabled).toBe(true);
         expect(tracing.droppedSpans).toBeGreaterThan(0);
         expect(tracing.failedHttpAttempts).toBeGreaterThan(0);
-        expect(tracing.lastFailure).toMatchObject({ category });
+        expect(tracing.lastFailure).toMatchObject({ category: failure.category });
       } else {
         expect(tracing).toEqual({
           enabled: false,
@@ -132,12 +136,12 @@ test("refused and stalled trace collectors neither block 1,000 real invocations 
       }
       expect(await call("lake-stop", "stop-lake")).toMatchObject({ ok: true });
       const began = performance.now();
-      await daemon.stop();
+      await stop();
       stopMs = performance.now() - began;
       expect(stopMs).toBeLessThan(exitBudgetMs);
       return { peak, tracing, stopMs };
     } finally {
-      await daemon.stop();
+      await stop();
     }
   }
 }, 45_000);
