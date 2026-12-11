@@ -14,7 +14,7 @@
 
 ## Development setup
 
-Run `mise run bootstrap` in a new checkout for the pinned toolchain, the root Bun workspace install and the built CLIs. `wktree add` runs this for you when the canonical checkout has `.wktree.toml`. `mise tasks` lists every task.
+Run `mise run bootstrap` in a new checkout for the pinned toolchain, the root Bun workspace install and agent skills; it skips the Rust build, which unit tests, types and lint don't need. Run `mise run build:cli` when you need the CLIs in `out/`; `setup`, `install` and `test:blackbox` build their own. `wktree add` runs bootstrap for you when the canonical checkout has `.wktree.toml`. `mise tasks` lists every task.
 
 There is one command per job: `mise run format`, `lint`, `types` and `build`. `mise run verify` runs every check; run it once before landing. While developing, `mise run test:path -- <path>` runs one unit test.
 

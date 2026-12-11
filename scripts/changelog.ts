@@ -89,7 +89,7 @@ async function readHistory() {
 async function currentVersion(): Promise<string> {
   const executable = join(root, "out", "botlake");
   if (!(await Bun.file(executable).exists())) {
-    throw new Error(`Missing ${executable}; run \`mise run bootstrap\` first.`);
+    throw new Error(`Missing ${executable}; run \`mise run build:cli\` first.`);
   }
   const child = Bun.spawn([executable, "--version"], {
     cwd: root,

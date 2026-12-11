@@ -12,29 +12,32 @@ activate_aggressive = true
 # Shared by the tasks below, so only `bootstrap` prints the next steps.
 [tasks.prepare]
 hide = true
-description = "Install workspace dependencies, restore agent skills and build the Botlake CLIs"
+description = "Install workspace dependencies and restore agent skills"
 run = '''
 bun install --frozen-lockfile
 bun run -- skillbox sync --frozen || {
   echo "If skillbox/lock.json is out of date, refresh it with: mise run skills" >&2
   exit 1
 }
-bun run build:cli
 '''
 
+# wktree add runs this in every new worktree, so it leaves the Rust build to build:cli.
 [tasks.bootstrap]
 alias = "default"
-description = "Prepare the checkout: dependencies, agent skills and CLIs in out/; then print the next steps"
+description = "Prepare the checkout: dependencies and agent skills, no Rust build; then print the next steps"
 depends = ["prepare"]
 quiet = true # print the steps, not the command that prints them
 run = '''
 cat <<'NEXT'
 
-Checkout ready. The CLIs are in out/; no service was started and nothing was installed globally.
+Checkout ready for format, lint, types and unit tests. The Rust CLIs were not built; no service
+was started and nothing was installed globally.
 
 Next:
-  out/botlake start   Run a supervisor in another terminal, unless this host already has one
-  mise run setup      Start the development lake, shared by linked worktrees
+  mise run test:path -- <path>
+                      Run the unit tests under one path
+  mise run build:cli  Build the CLIs into out/, only when you need to run them
+  mise run setup      Build the CLIs and start the development lake, shared by linked worktrees
   mise run verify     Run the deterministic checks (other hosts)
   qlock exec --lock /tmp/agent-cpu.lock -w 1800 -- mise run verify
                       Required for deterministic checks on the shared agent host
@@ -42,10 +45,15 @@ Next:
 NEXT
 '''
 
+[tasks."build:cli"]
+description = "Build the release Botlake CLIs into out/ (Rust and Bun)"
+depends = ["prepare"]
+run = "bun run build:cli"
+
 # A host bootstrap outside this repository runs this task; keep its behaviour stable.
 [tasks.install]
-description = "Prepare the checkout and install the Botlake CLIs into GOBIN or ~/.local/bin"
-depends = ["prepare"]
+description = "Build the Botlake CLIs and install them into GOBIN or ~/.local/bin"
+depends = ["build:cli"]
 run = '''
 bin="${GOBIN:-$HOME/.local/bin}"
 install -d "$bin"
@@ -53,8 +61,8 @@ install -m 755 out/botlake out/bl "$bin"
 '''
 
 [tasks.setup]
-description = "Prepare the checkout and start the development lake, shared by linked worktrees (requires a running supervisor)"
-depends = ["prepare"]
+description = "Build the Botlake CLIs and start the development lake, shared by linked worktrees (requires a running supervisor)"
+depends = ["build:cli"]
 run = '''
 export PATH="{{ config_root }}/out:$PATH"
 botlake status >/dev/null || {
