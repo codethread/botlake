@@ -138,13 +138,19 @@
           "path": "skillbox/botlake/botlake-ops"
         },
         {
+          "name": "effect",
+          "directory": "effect",
+          "source": ".",
+          "path": "skillbox/botlake/effect"
+        },
+        {
           "name": "release",
           "directory": "release",
           "source": ".",
           "path": "skillbox/botlake/release"
         }
       ],
-      "sourceHash": "08fd657db93b1d966fc327ef31f86b9f3d03eb16c4d0ed64ba0118b65ed3d1a8"
+      "sourceHash": "f9d1087154e3c23ab404fc0a12bdb7b9625207ea4719edb661010f007afd21e7"
     },
     "development": {
       "members": [
@@ -325,6 +331,11 @@
       "bundle": "botlake",
       "directory": "botlake-ops",
       "hash": "de931010128c6eecbb95faf54e2f3f22d8c163090a8de2ca0656dfbe231e3ea8"
+    },
+    "effect": {
+      "bundle": "botlake",
+      "directory": "effect",
+      "hash": "45cf450da94209eef70ddad6c2bd7dc937d0978c5f12f99270ef814e280663e9"
     },
     "release": {
       "bundle": "botlake",

@@ -54,6 +54,7 @@
         "@botlake/extension-references": "workspace:*",
         "@botlake/extension-work": "workspace:*",
         "@botlake/extension-work-agents": "workspace:*",
+        "@botlake/extension-work-auto-bot": "workspace:*",
         "@botlake/extension-workflow": "workspace:*",
         "xstate": "5.33.3",
         "zod": "^4.6.7",

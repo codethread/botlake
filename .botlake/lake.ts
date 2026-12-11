@@ -1,5 +1,5 @@
 import { createLake } from "@botlake/core";
-import { work, workAutoBot } from "@botlake/extension-ct-config";
+import { work } from "@botlake/extension-ct-config";
 
 import agents from "./src/agents.ts";
 import flags from "./src/flags.ts";
@@ -24,7 +24,7 @@ export const lake = createLake({
     priming,
     work,
     workAgents,
-    workAutoBot,
+    packageExtensions.workAutoBot,
     workflow,
     packageExtensions.cron,
     packageExtensions.ui,
