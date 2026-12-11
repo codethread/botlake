@@ -2,7 +2,8 @@ import { Worker } from "node:worker_threads";
 
 import { z } from "zod";
 
-import { Fault, isFault, jsonSchema } from "../core/json.ts";
+import { jsonSchema } from "../compat-r1.ts";
+import { Fault, isFault } from "../core/json.ts";
 import { workspaceInfoSchema, type WorkspaceInfo } from "./config.ts";
 import { environmentSchema, invocationSchema } from "./protocol.ts";
 import { coreVersion } from "./version.ts";

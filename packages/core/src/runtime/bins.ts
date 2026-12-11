@@ -4,7 +4,8 @@ import { isAbsolute } from "node:path";
 
 import { z } from "zod";
 
-import { jsonSchema, Fault } from "../core/json.ts";
+import { jsonSchema } from "../compat-r1.ts";
+import { Fault } from "../core/json.ts";
 import type { Op } from "./context.ts";
 import { defineOp } from "./ops.ts";
 

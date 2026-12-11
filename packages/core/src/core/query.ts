@@ -1,49 +1,46 @@
 import type { SQLQueryBindings } from "bun:sqlite";
 
+import * as Effect from "effect/Effect";
+import * as Function from "effect/Function";
+import * as Schema from "effect/Schema";
 import { match, P } from "ts-pattern";
-import { z } from "zod";
 
+import { graphStruct } from "./graph-struct.ts";
 import { jsonSchema, Fault, type Json } from "./json.ts";
 import { sql } from "./sql.ts";
 
-const parameterNameSchema = z.compile(z.string());
+const column = Schema.Literals(["id", "title", "state", "created_at", "updated_at", "revision"]);
+const attribute = Schema.Struct({
+  attr: Schema.mutableKey(Schema.NonEmptyString),
+  path: Schema.mutableKey(
+    Schema.mutable(Schema.Array(Schema.NonEmptyString)).pipe(
+      Schema.withDecodingDefault(Effect.sync(() => [])),
+    ),
+  ),
+});
+const fieldSchema = Schema.Union([column, attribute]);
 
-const fieldSchema = z.compile(
-  z.union([
-    z.enum(["id", "title", "state", "created_at", "updated_at", "revision"]),
-    z.strictObject({ attr: z.string().min(1), path: z.array(z.string().min(1)).default([]) }),
-  ]),
-);
+type PredicateInput =
+  | { op: "and" | "or"; args: PredicateInput[] }
+  | { op: "not"; arg: PredicateInput }
+  | { op: "exists" | "missing"; field: typeof fieldSchema.Encoded }
+  | {
+      op: "=" | "!=" | "<" | "<=" | ">" | ">=" | "in";
+      field: typeof fieldSchema.Encoded;
+      value: Json;
+    }
+  | { op: "edge"; direction: "in" | "out"; relation: string; where?: PredicateInput | undefined };
 
-const valueSchema = z.compile(z.union([jsonSchema, z.strictObject({ param: z.string().min(1) })]));
+export const predicateSchema = makePredicateSchema(false);
+export const namedQuerySchema = namedQuery(predicateSchema);
 
-const predicateDefinition: z.ZodType<Predicate> = z.lazy(() =>
-  z.union([
-    z.strictObject({ op: z.enum(["and", "or"]), args: z.array(predicateDefinition).min(1) }),
-    z.strictObject({ op: z.literal("not"), arg: predicateDefinition }),
-    z.strictObject({ op: z.enum(["exists", "missing"]), field: fieldSchema }),
-    z.strictObject({
-      op: z.enum(["=", "!=", "<", "<=", ">", ">=", "in"]),
-      field: fieldSchema,
-      value: valueSchema,
-    }),
-    z.strictObject({
-      op: z.literal("edge"),
-      direction: z.enum(["in", "out"]),
-      relation: z.string().min(1),
-      where: predicateDefinition.optional(),
-    }),
-  ]),
-);
-// Initialize the recursive definition before eager compilation resolves its lazy getter.
-export const predicateSchema = z.compile(predicateDefinition);
-
-export const namedQuerySchema = z.compile(
-  z.strictObject({
-    where: predicateSchema,
-    params: z.array(z.string().min(1)).optional(),
-    description: z.string().min(1),
-  }),
+const graphPredicate = makePredicateSchema(true);
+const strict = { onExcessProperty: "error", errors: "all" } as const;
+const decodePredicate = Schema.decodeUnknownSync(graphPredicate, strict);
+const decodeParameterName = Schema.decodeUnknownSync(Schema.String);
+export const decodeNamedQuery = Schema.decodeUnknownSync(
+  graphStruct(namedQuery(graphPredicate)),
+  strict,
 );
 
 export const q = {
@@ -112,7 +109,7 @@ export const q = {
   },
 };
 
-export type Field = z.infer<typeof fieldSchema>;
+export type Field = typeof fieldSchema.Type;
 
 export interface QueryParameter {
   /** Name resolved from the query's supplied parameter values. */
@@ -219,7 +216,7 @@ export function compileQuery(
           !Array.isArray(value) &&
           "param" in value
         ) {
-          const name = parameterNameSchema.parse(value.param);
+          const name = decodeParameterName(value.param);
           const resolved = params[name];
           if (resolved === undefined) throw new Fault("query", `Missing query parameter: ${name}`);
           value = resolved;
@@ -236,5 +233,50 @@ export function compileQuery(
       })
       .exhaustive();
   }
-  return { sql: visit(predicateSchema.parse(input), "s", false), bindings };
+  return { sql: visit(decodePredicate(input), "s", false), bindings };
+}
+
+function makePredicateSchema(graphKeys: boolean): Schema.Codec<Predicate, PredicateInput> {
+  const struct: typeof graphStruct = graphKeys ? graphStruct : Function.identity;
+  const field = graphKeys ? Schema.Union([column, graphStruct(attribute)]) : fieldSchema;
+  const schema: Schema.Codec<Predicate, PredicateInput> = Schema.suspend(() =>
+    Schema.Union([
+      struct(
+        Schema.Struct({
+          op: Schema.Literals(["and", "or"]),
+          args: Schema.mutable(Schema.Array(schema)).check(Schema.isMinLength(1)),
+        }),
+      ),
+      struct(Schema.Struct({ op: Schema.Literal("not"), arg: schema })),
+      struct(Schema.Struct({ op: Schema.Literals(["exists", "missing"]), field })),
+      struct(
+        Schema.Struct({
+          op: Schema.Literals(["=", "!=", "<", "<=", ">", ">=", "in"]),
+          field,
+          // Parameter objects are JSON too; their name is checked when the query binds them.
+          value: Schema.Union([
+            jsonSchema,
+            struct(Schema.Struct({ param: Schema.NonEmptyString })),
+          ]),
+        }),
+      ),
+      struct(
+        Schema.Struct({
+          op: Schema.Literal("edge"),
+          direction: Schema.Literals(["in", "out"]),
+          relation: Schema.NonEmptyString,
+          where: Schema.optional(schema),
+        }),
+      ),
+    ]),
+  ).annotate({ identifier: "Predicate" });
+  return schema;
+}
+
+function namedQuery(where: Schema.Codec<Predicate, PredicateInput>) {
+  return Schema.Struct({
+    where,
+    params: Schema.optional(Schema.mutable(Schema.Array(Schema.NonEmptyString))),
+    description: Schema.NonEmptyString,
+  });
 }

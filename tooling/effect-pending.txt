@@ -108,13 +108,6 @@ extensions/workflow/src/index.ts
 extensions/workflow/src/node-model.ts
 
 # packages/core
-packages/core/src/core/id-words.ts
-packages/core/src/core/json.ts
-packages/core/src/core/node-id.ts
-packages/core/src/core/node-model.ts
-packages/core/src/core/query.ts
-packages/core/src/core/sql.ts
-packages/core/src/core/store.ts
 packages/core/src/index.ts
 packages/core/src/runtime/bins.ts
 packages/core/src/runtime/cli.ts

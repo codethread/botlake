@@ -6,6 +6,12 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 References retries failed stale-marking writes at the reconnect interval. Until a write succeeds, the source remains offline with a `reference-invalidation` error in its status; retained references may still show their previous status.
 
+`@botlake/core` exports native Effect Schema codecs under `schemas` for JSON values, attributes, predicates, named queries, nodes and graph batches. Use `{ onExcessProperty: "error" }` to reject extra JSON properties. For non-JSON objects, native strict structs ignore inherited extras and reject enumerable symbol keys; existing Graph inputs keep the opposite policy for structs. Existing Zod schema exports stay composable under their original names. Existing graph databases open without a data migration.
+
+`Schema.toJsonSchemaDocument` describes the canonical JSON codec returned by `Schema.toCodecJson`, not the raw Effect codec or the existing Zod document. For example, the canonical batch codec treats `burn: null` as omitted, while the raw batch codec and `graph.batch` reject it.
+
+Graph validation now throws Effect’s `SchemaError` instead of `ZodError`, so diagnostic text differs. Wire error codes and details, the public Zod schemas, and domain `Fault`s are unchanged. Direct Graph callers that catch `ZodError` should catch `SchemaError` for invalid Graph input; CLI and peer callers should check the error code rather than the message.
+
 ## 0.8.0
 
 Work tasks can record `complexity` (low, medium, high), `scale` (small, medium, large) and `precedent` (files to copy). Set them with `--complexity`, `--scale` and a repeatable `--precedent` on `bl work create` and `update`; `--no-precedent` records that nothing exists to copy and `update --clear FIELD` returns a field to unassessed. `bl work list` filters by `--complexity` and `--scale`, including closed work. Precedent paths must not start with `-` and can be absolute for a file in another repo. Unset fields are omitted from list and tree output, which show precedent only as `precedentCount` (0 when none were found); `bl work show` has the paths. Existing tasks read as unset with no stored change. See [the Work README](extensions/work/README.md).

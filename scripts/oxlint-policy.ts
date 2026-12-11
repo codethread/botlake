@@ -57,7 +57,7 @@ const noEffectRun = {
 
 const noZod = {
   create(context) {
-    const message = "Use Effect Schema; Zod is reserved for the Paseo ABI.";
+    const message = "Use Effect Schema; Zod is reserved for the named ABI boundaries.";
     return {
       ImportDeclaration(node) {
         if (zodModule(node.source.value)) context.report({ node, message });

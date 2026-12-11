@@ -1,28 +1,42 @@
+import * as Schema from "effect/Schema";
 import stringify from "fast-json-stable-stringify";
-import { z } from "zod";
 
-export const jsonSchema = z.compile(z.json());
+import { recordSchema } from "./record-schema.ts";
 
-export const attributesSchema = z.compile(z.record(z.string().min(1), jsonSchema));
+export const jsonSchema: Schema.Codec<Json> = Schema.suspend(() =>
+  Schema.Union([
+    Schema.Null,
+    Schema.Boolean,
+    Schema.Finite,
+    Schema.String,
+    Schema.mutable(Schema.Array(jsonSchema)),
+    recordSchema(Schema.String, jsonSchema),
+  ]),
+).annotate({ identifier: "Json" });
+
+export const attributesSchema = recordSchema(Schema.NonEmptyString, jsonSchema);
+
+const decodeJson = Schema.decodeUnknownSync(jsonSchema);
+const decodeAttributes = Schema.decodeUnknownSync(attributesSchema, { onExcessProperty: "error" });
 
 // A worker and its installed extensions can resolve separate copies of this package.
 
 const faultBrand = Symbol.for("@botlake/core/Fault");
 
-export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+export type Json = Schema.MutableJson;
 
 export type Attributes = Record<string, Json>;
 
 export function encode(value: unknown): string {
-  return JSON.stringify(jsonSchema.parse(value));
+  return JSON.stringify(decodeJson(value));
 }
 
 export function decode(text: string): Json {
-  return jsonSchema.parse(JSON.parse(text));
+  return decodeJson(JSON.parse(text));
 }
 
 export function object(text: string): Attributes {
-  return attributesSchema.parse(JSON.parse(text));
+  return decodeAttributes(JSON.parse(text));
 }
 
 export function merge(base: Attributes, patch: Attributes): Attributes {
@@ -68,5 +82,5 @@ export function requireValue<T>(value: T | null | undefined, message: string): T
 }
 
 export function canonical(value: Json): string {
-  return stringify(jsonSchema.parse(value));
+  return stringify(decodeJson(value));
 }

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { Fault, jsonSchema } from "../core/json.ts";
+import { jsonSchema } from "../compat-r1.ts";
+import { Fault } from "../core/json.ts";
 import type { Graph } from "../core/store.ts";
 import type { Clock } from "./clock.ts";
 import { defineOp } from "./ops.ts";

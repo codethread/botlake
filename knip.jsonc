@@ -22,6 +22,7 @@
       ],
     },
     ".botlake": { "entry": "lake.ts" },
+    "packages/core": { "entry": "test/*.test.ts" },
     // Package exports already supply the Core and extension entries loaded by external lakes.
     "plugins/identity": { "entry": "hook.ts" },
     "plugins/mail": {

@@ -4,7 +4,7 @@ import { DepGraph, DepGraphCycleError } from "dependency-graph";
 import { z } from "zod";
 
 import { Fault, requireValue } from "../core/json.ts";
-import { namedQuerySchema } from "../core/query.ts";
+import { decodeNamedQuery } from "../core/query.ts";
 import type { Graph, GraphEvent } from "../core/store.ts";
 import { Bins } from "./bins.ts";
 import { parseArgs, type Command } from "./cli.ts";
@@ -88,7 +88,7 @@ export class Runtime {
         queryName: (name) => {
           queryNameSchema.parse(name);
         },
-        query: (query) => namedQuerySchema.parse(query),
+        query: decodeNamedQuery,
       },
     });
 

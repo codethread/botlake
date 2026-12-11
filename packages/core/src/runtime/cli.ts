@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { jsonSchema, Fault, type Json } from "../core/json.ts";
+import { jsonSchema } from "../compat-r1.ts";
+import { Fault, type Json } from "../core/json.ts";
 
 const numberSchema = z.compile(z.number());
 

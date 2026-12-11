@@ -48,6 +48,13 @@ export default {name:"caller",activate(ctx){ctx.register(defineOp({name:"caller"
     );
     expect(started.code).toBe(0);
 
+    // A nonempty argv value reaches Graph.add, which rejects it after trimming.
+    const invalid = await runCli(host, ["--workspace", "nodes", "node", "add", "   "], "", {
+      BL_ERROR_FORMAT: "json",
+    });
+    expect(invalid).toMatchObject({ code: 1, stdout: "" });
+    expect(JSON.parse(invalid.stderr)).toMatchObject({ code: "runtime", details: null });
+
     const committed = z
       .compile(
         z.object({

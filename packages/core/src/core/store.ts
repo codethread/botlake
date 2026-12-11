@@ -3,10 +3,9 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 
-import { z } from "zod";
+import * as DateTime from "effect/DateTime";
 
 import {
-  attributesSchema,
   canonical,
   decode,
   encode,
@@ -19,134 +18,11 @@ import {
 import { dependencyAttributes, noteAttributes, noteRelations } from "./node-model.ts";
 import { compileQuery, type Predicate } from "./query.ts";
 import { sql } from "./sql.ts";
+import { inputs, rows, type Patch } from "./store-codecs.ts";
 
-const stateSchema = z.compile(z.enum(["active", "closed", "replaced"]));
+export type { Patch } from "./store-codecs.ts";
 
-const rowSchema = z.compile(
-  z.strictObject({
-    id: z.string(),
-    title: z.string(),
-    state: stateSchema,
-    created_at: z.string(),
-    updated_at: z.string(),
-    revision: z.number(),
-  }),
-);
-
-const referenceSchema = z.compile(
-  z.strictObject({
-    lakeId: z.uuid(),
-    workspace: z.string().min(1),
-    nodeId: z.string().min(1),
-    revision: z.number().int().positive(),
-    observedAt: z.number(),
-    status: z.enum(["current", "stale", "missing"]),
-    kind: z.string().min(1).nullable(),
-  }),
-);
-const nullableReferenceSchema = z.compile(referenceSchema.nullable());
-const referenceSourceSchema = z.compile(
-  referenceSchema.pick({ lakeId: true, workspace: true, nodeId: true }),
-);
-const referenceSnapshotSchema = z.compile(
-  z.strictObject({
-    title: z.string().trim().min(1),
-    state: stateSchema,
-    revision: z.number().int().positive(),
-    kind: z.string().min(1).nullable().default(null),
-  }),
-);
-
-export const nodeSchema = z.compile(
-  rowSchema.extend({ attributes: attributesSchema, reference: nullableReferenceSchema }),
-);
-
-const edgeRow = z.compile(
-  z.strictObject({
-    from_id: z.string(),
-    to_id: z.string(),
-    relation: z.string(),
-    attributes: z.string(),
-  }),
-);
-
-const patchSchema = z.compile(
-  z.strictObject({
-    title: z.string().trim().min(1).optional(),
-    state: stateSchema.exclude(["replaced"]).optional(),
-    attributes: attributesSchema.optional(),
-    expectedRevision: z.number().int().positive().optional(),
-  }),
-);
-
-const edgeOpSchema = z.compile(
-  z.discriminatedUnion("op", [
-    z.strictObject({
-      op: z.literal("upsert"),
-      from: z.string().min(1),
-      to: z.string().min(1),
-      relation: z.string().min(1),
-      attributes: attributesSchema.default({}),
-    }),
-    z.strictObject({
-      op: z.literal("remove"),
-      from: z.string().min(1),
-      to: z.string().min(1),
-      relation: z.string().min(1),
-    }),
-  ]),
-);
-
-export const batchSchema = z.compile(
-  z.strictObject({
-    refs: z.record(z.string().min(1), z.string().min(1)).default({}),
-    nodes: z.array(patchSchema.extend({ ref: z.string().min(1) })).default([]),
-    edges: z.array(edgeOpSchema).default([]),
-    burn: z.array(z.string().min(1)).default([]),
-  }),
-);
-
-const databaseVersionSchema = z.compile(z.object({ user_version: z.number() }));
-const lakeIdentitySchema = z.compile(z.object({ lakeId: z.uuid() }));
-const attributeRowsSchema = z.compile(z.array(z.object({ key: z.string(), value: z.string() })));
-const limitSchema = z.compile(z.number().int().positive().max(10000));
-const positiveIntegerSchema = z.compile(z.number().int().positive());
-const offsetSchema = z.compile(z.number().int().nonnegative());
-const countSchema = z.compile(z.object({ count: z.number().int().nonnegative() }));
-const createSchema = z.compile(patchSchema.required({ title: true }));
-const attributeKeysSchema = z.compile(z.array(z.string().min(1)).min(1));
-const edgeRowsSchema = z.compile(z.array(edgeRow));
-const nonemptyTextSchema = z.compile(z.string().min(1));
-const referenceKindsSchema = z.compile(
-  z
-    .array(nonemptyTextSchema)
-    .min(1)
-    .refine((kinds) => new Set(kinds).size === kinds.length, "Reference kinds must be unique"),
-);
 const referenceKindsPath = `$.${JSON.stringify(dependencyAttributes.referenceKinds)}`;
-const idRowSchema = z.compile(z.object({ id: z.string() }));
-const idRowsSchema = z.compile(z.array(idRowSchema));
-const keyRowsSchema = z.compile(z.array(z.object({ key: z.string() })));
-const referenceRowsSchema = z.compile(z.array(rowSchema.extend({ reference: z.string() })));
-const snapshotSchema = z.compile(
-  rowSchema.pick({ id: true, title: true, state: true, revision: true }),
-);
-const snapshotRowsSchema = z.compile(z.array(snapshotSchema));
-const summaryRowsSchema = z.compile(
-  z.array(snapshotSchema.extend({ reference: z.string().nullable() })),
-);
-const snapshotIdsSchema = z.compile(z.array(nonemptyTextSchema).max(1000));
-const referenceScopeSchema = z.compile(
-  z
-    .strictObject({
-      lakeId: z.uuid().optional(),
-      workspace: nonemptyTextSchema.optional(),
-    })
-    .refine(
-      (scope) => scope.lakeId !== undefined || scope.workspace !== undefined,
-      "Select a source lake identity or routing path",
-    ),
-);
 
 const ddl = sql`
   CREATE TABLE nodes (
@@ -215,7 +91,7 @@ const ddl = sql`
 export interface Node {
   id: string;
   title: string;
-  state: z.infer<typeof stateSchema>;
+  state: "active" | "closed" | "replaced";
   created_at: string;
   updated_at: string;
   revision: number;
@@ -305,8 +181,6 @@ export interface Edge {
   attributes: Attributes;
 }
 
-export type Patch = z.infer<typeof patchSchema>;
-
 interface Change {
   kind: "node";
   before: Node | null;
@@ -352,7 +226,7 @@ export class Graph {
   constructor(
     path: string,
     private readonly nextId: () => string,
-    private readonly now: () => number = Date.now,
+    private readonly now: () => number = () => DateTime.toEpochMillis(DateTime.nowUnsafe()),
     private readonly publish: (event: GraphEvent) => void = () => {},
   ) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
@@ -363,9 +237,7 @@ export class Graph {
         PRAGMA foreign_keys = ON;
         PRAGMA busy_timeout = 5000;
       `);
-      const version = databaseVersionSchema.parse(
-        this.db.query(sql`PRAGMA user_version`).get(),
-      ).user_version;
+      const version = rows.version(this.db.query(sql`PRAGMA user_version`).get()).user_version;
       if (version === 0) {
         const tables = this.db
           .query(sql`
@@ -404,7 +276,7 @@ export class Graph {
         CREATE INDEX IF NOT EXISTS references_lake ON node_references(lakeId, node_id);
       `);
       this.db.query(sql`INSERT OR IGNORE INTO lake_metadata VALUES (1, ?)`).run(randomUUID());
-      this.lakeId = lakeIdentitySchema.parse(
+      this.lakeId = rows.lakeIdentity(
         this.db.query(sql`SELECT lake_id AS lakeId FROM lake_metadata WHERE singleton = 1`).get(),
       ).lakeId;
       this.db
@@ -414,7 +286,7 @@ export class Graph {
           UPDATE nodes SET revision = revision + 1, updated_at = ?
           WHERE id IN (SELECT node_id FROM node_references WHERE status = 'current')
         `)
-            .run(new Date(this.now()).toISOString());
+            .run(this.timestamp());
           this.db.run(sql`UPDATE node_references SET status = 'stale' WHERE status = 'current'`);
         })
         .immediate();
@@ -503,7 +375,7 @@ export class Graph {
     id: string,
     { includeArchived = true }: { includeArchived?: boolean | undefined } = {},
   ): Node {
-    const row = rowSchema.parse(
+    const row = rows.node(
       requireValue(
         this.db
           .query(sql`
@@ -515,7 +387,7 @@ export class Graph {
         `Unknown node: ${id}`,
       ),
     );
-    const attrs = attributeRowsSchema.parse(
+    const attrs = rows.attributeEntries(
       this.db
         .query(sql`
           SELECT key, value
@@ -528,7 +400,7 @@ export class Graph {
     return {
       ...row,
       attributes: Object.fromEntries(attrs.map((entry) => [entry.key, decode(entry.value)])),
-      reference: nullableReferenceSchema.parse(
+      reference: rows.nullableReference(
         this.db
           .query(sql`
             SELECT lakeId, workspace, nodeId, revision, observedAt, status, kind
@@ -549,29 +421,28 @@ export class Graph {
         WHERE lakeId = ? AND nodeId = ?
       `)
       .get(lakeId, nodeId);
-    return row === null ? null : this.show(idRowSchema.parse(row).id);
+    return row === null ? null : this.show(rows.id(row).id);
   }
 
   /** Filter and page references before reading their lightweight facts. Pages are not snapshots. */
   references(options: ReferenceSelection = {}): ReferencePage {
-    const limit = limitSchema.parse(options.limit ?? 20);
-    const offset = offsetSchema.parse(options.offset ?? 0);
-    const workspace =
-      options.workspace === undefined ? null : nonemptyTextSchema.parse(options.workspace);
-    const lakeId = options.lakeId === undefined ? null : z.uuid().parse(options.lakeId);
+    const limit = inputs.limit(options.limit ?? 20);
+    const offset = inputs.offset(options.offset ?? 0);
+    const workspace = options.workspace === undefined ? null : inputs.text(options.workspace);
+    const lakeId = options.lakeId === undefined ? null : inputs.uuid(options.lakeId);
     const where = sql`${workspace === null ? "1" : "r.workspace = ?"} AND ${lakeId === null ? "1" : "r.lakeId = ?"}`;
     const values = [
       ...(workspace === null ? [] : [workspace]),
       ...(lakeId === null ? [] : [lakeId]),
     ];
-    const total = countSchema.parse(
+    const total = rows.count(
       this.db
         .query(sql`
           SELECT COUNT(*) AS count FROM node_references r WHERE ${where}
     `)
         .get(...values),
     ).count;
-    const rows = referenceRowsSchema.parse(
+    const references = rows.references(
       this.db
         .query(sql`
       SELECT n.*, json_object(
@@ -585,20 +456,20 @@ export class Graph {
         .all(...values, limit, offset),
     );
     return {
-      nodes: rows.map(({ reference, ...row }) => ({
+      nodes: references.map(({ reference, ...row }) => ({
         ...row,
         attributes: {},
-        reference: referenceSchema.parse(decode(reference)),
+        reference: rows.referenceJson(reference),
       })),
       total,
-      nextOffset: offset + rows.length < total ? offset + rows.length : null,
+      nextOffset: offset + references.length < total ? offset + references.length : null,
     };
   }
 
   /** Read at most 1,000 source-owned core summaries without loading any attributes. */
   snapshots(ids: string[]): NodeSnapshot[] {
-    const requested = snapshotIdsSchema.parse(ids);
-    return snapshotRowsSchema.parse(
+    const requested = inputs.snapshotIds(ids);
+    return rows.snapshots(
       this.db
         .query(sql`
       SELECT n.id, n.title, n.state, n.revision FROM nodes n
@@ -606,14 +477,14 @@ export class Graph {
         AND NOT EXISTS (SELECT 1 FROM node_references r WHERE r.node_id = n.id)
       ORDER BY n.id
     `)
-        .all(encode(requested)),
+        .all(JSON.stringify(requested)),
     );
   }
 
   /** Read at most 1,000 core summaries, including reference provenance, without attributes. */
   summaries(ids: string[]): NodeSummary[] {
-    const requested = snapshotIdsSchema.parse(ids);
-    const rows = summaryRowsSchema.parse(
+    const requested = inputs.snapshotIds(ids);
+    const summaries = rows.summaries(
       this.db
         .query(sql`
       SELECT n.id, n.title, n.state, n.revision, (
@@ -624,20 +495,20 @@ export class Graph {
       ) AS reference
       FROM nodes n WHERE n.id IN (SELECT value FROM json_each(?)) ORDER BY n.id
     `)
-        .all(encode(requested)),
+        .all(JSON.stringify(requested)),
     );
-    return rows.map(({ reference, ...row }) => ({
+    return summaries.map(({ reference, ...row }) => ({
       ...row,
-      reference: reference === null ? null : referenceSchema.parse(decode(reference)),
+      reference: reference === null ? null : rows.referenceJson(reference),
     }));
   }
 
   /** Retain only source identity and summary facts; source attributes remain remote. */
   observeReference(source: ReferenceSource, snapshot: ReferenceSnapshot | null): Node {
-    const { lakeId, workspace, nodeId } = referenceSourceSchema.parse(source);
+    const { lakeId, workspace, nodeId } = inputs.referenceSource(source);
     if (lakeId === this.lakeId)
       throw new Fault("reference-local", "Use the locally owned node directly");
-    const observed = snapshot === null ? null : referenceSnapshotSchema.parse(snapshot);
+    const observed = snapshot === null ? null : inputs.referenceSnapshot(snapshot);
     return this.atomic(() => {
       const before = this.reference(lakeId, nodeId);
       if (observed === null && before === null)
@@ -649,7 +520,7 @@ export class Graph {
         observed.revision < before.reference.revision
       )
         return before;
-      const at = new Date(this.now()).toISOString();
+      const at = this.timestamp();
       const id =
         before === null
           ? this.insertNode(
@@ -703,14 +574,14 @@ export class Graph {
 
   /** Disconnecting never erases retained facts or pretends that prerequisites completed. */
   invalidateReferences(source: ReferenceScope): number {
-    const { lakeId, workspace } = referenceScopeSchema.parse(source);
+    const { lakeId, workspace } = inputs.referenceScope(source);
     const where = sql`${lakeId === undefined ? "1" : "lakeId = ?"} AND ${workspace === undefined ? "1" : "workspace = ?"}`;
     const values = [
       ...(lakeId === undefined ? [] : [lakeId]),
       ...(workspace === undefined ? [] : [workspace]),
     ];
     return this.atomic(() => {
-      const nodes = idRowsSchema.parse(
+      const nodes = rows.ids(
         this.db
           .query(sql`
             SELECT node_id AS id
@@ -731,7 +602,7 @@ export class Graph {
           .query(sql`
             UPDATE nodes SET revision = revision + 1, updated_at = ? WHERE id = ?
           `)
-          .run(new Date(this.now()).toISOString(), id);
+          .run(this.timestamp(), id);
         this.record({ kind: "node", before, after: this.show(id) });
       }
       return nodes.length;
@@ -741,8 +612,8 @@ export class Graph {
   list(
     options: Selection & { limit?: number | undefined; offset?: number | undefined } = {},
   ): Node[] {
-    const limit = limitSchema.parse(options.limit ?? 100);
-    const offset = offsetSchema.parse(options.offset ?? 0);
+    const limit = inputs.limit(options.limit ?? 100);
+    const offset = inputs.offset(options.offset ?? 0);
     return this.select(options, limit, offset);
   }
 
@@ -751,8 +622,7 @@ export class Graph {
   }
 
   count(options: Selection & { limit?: number | undefined } = {}): number {
-    const limit =
-      options.limit === undefined ? undefined : positiveIntegerSchema.parse(options.limit);
+    const limit = options.limit === undefined ? undefined : inputs.positiveInteger(options.limit);
     const selection = this.compileSelection(options);
     const row = this.db
       .query(sql`
@@ -765,7 +635,7 @@ export class Graph {
         )
       `)
       .get(...selection.bindings, ...(limit === undefined ? [] : [limit]));
-    return countSchema.parse(row).count;
+    return rows.count(row).count;
   }
 
   add(input: {
@@ -773,10 +643,10 @@ export class Graph {
     state?: "active" | "closed" | undefined;
     attributes?: Attributes | undefined;
   }): Node {
-    const parsed = createSchema.parse(input);
+    const parsed = inputs.create(input);
 
     return this.atomic(() => {
-      const at = new Date(this.now()).toISOString();
+      const at = this.timestamp();
       const id = this.insertNode(parsed.title, parsed.state ?? "active", at);
       for (const [key, value] of Object.entries(parsed.attributes ?? {}))
         this.db
@@ -794,7 +664,7 @@ export class Graph {
 
   /** Patch node fields; attribute objects merge recursively and null deletes keys. */
   update(id: string, input: Patch): Node {
-    const patch = patchSchema.parse(input);
+    const patch = inputs.patch(input);
     return this.updateNode(
       id,
       patch,
@@ -804,9 +674,9 @@ export class Graph {
 
   /** Replace supplied attribute values verbatim, including null; retain unspecified keys. */
   setAttributes(id: string, values: Attributes, expectedRevision?: number): Node {
-    const attributes = attributesSchema.parse(values);
+    const attributes = inputs.attributes(values);
     const revision =
-      expectedRevision === undefined ? undefined : positiveIntegerSchema.parse(expectedRevision);
+      expectedRevision === undefined ? undefined : inputs.positiveInteger(expectedRevision);
     return this.updateNode(
       id,
       { expectedRevision: revision },
@@ -815,7 +685,7 @@ export class Graph {
   }
 
   archive(id: string, keys: string[]): Node {
-    attributeKeysSchema.parse(keys);
+    inputs.attributeKeys(keys);
 
     return this.atomic(() => {
       const before = this.show(id);
@@ -849,7 +719,7 @@ export class Graph {
               updated_at = ?
           WHERE id = ?
         `)
-        .run(new Date(this.now()).toISOString(), id);
+        .run(this.timestamp(), id);
       const after = this.show(id);
       this.record({ kind: "node", before, after });
       return after;
@@ -857,8 +727,8 @@ export class Graph {
   }
 
   edges(id?: string, relation?: string): Edge[] {
-    return edgeRowsSchema
-      .parse(
+    return rows
+      .edges(
         this.db
           .query(sql`
             SELECT *
@@ -883,18 +753,18 @@ export class Graph {
       `)
       .get(from, to, relation);
     if (row === null) return null;
-    const parsed = edgeRow.parse(row);
+    const parsed = rows.edge(row);
     return { ...parsed, attributes: object(parsed.attributes) };
   }
 
   connect(from: string, to: string, relation: string, attributes: Attributes = {}): Edge {
-    nonemptyTextSchema.parse(relation);
-    attributesSchema.parse(attributes);
+    inputs.text(relation);
+    inputs.attributes(attributes);
     const referenceKinds = attributes[dependencyAttributes.referenceKinds];
     if (
       relation === "depends-on" &&
       referenceKinds !== undefined &&
-      !referenceKindsSchema.safeParse(referenceKinds).success
+      !inputs.isReferenceKinds(referenceKinds)
     )
       throw new Fault(
         "dependency-reference-kinds",
@@ -1034,7 +904,7 @@ export class Graph {
               updated_at = ?
           WHERE id = ?
         `)
-        .run(new Date(this.now()).toISOString(), id);
+        .run(this.timestamp(), id);
       this.record({ kind: "node", before, after: this.show(id) });
       this.connect(replacement, id, "supersedes");
       for (const edge of this.edges(id, "depends-on").filter((entry) => entry.to_id === id)) {
@@ -1114,8 +984,8 @@ export class Graph {
     options: { includeArchived?: boolean | undefined } = {},
   ): { nodes: Node[]; edges: Edge[] } {
     this.show(root);
-    const ids = idRowsSchema
-      .parse(
+    const ids = rows
+      .ids(
         this.db
           .query(sql`
             WITH RECURSIVE tree(id) AS (
@@ -1140,7 +1010,7 @@ export class Graph {
   }
 
   note(target: string, text: string, attributes: Attributes = {}): Node {
-    nonemptyTextSchema.parse(text);
+    inputs.text(text);
 
     return this.atomic(() => {
       this.show(target);
@@ -1150,7 +1020,7 @@ export class Graph {
         attributes: {
           ...attributes,
           [noteAttributes.text]: text,
-          [noteAttributes.at]: new Date(this.now()).toISOString(),
+          [noteAttributes.at]: this.timestamp(),
         },
       });
       this.connect(note.id, target, noteRelations.notes);
@@ -1159,7 +1029,7 @@ export class Graph {
     });
   }
   batch(input: unknown): { refs: Record<string, string>; changes: Mutation[] } {
-    const payload = batchSchema.parse(input);
+    const payload = inputs.batch(input);
     const bound = Object.values(payload.refs);
     if (new Set(bound).size !== bound.length) throw new Fault("batch", "Duplicate node in refs");
     if (new Set(payload.burn).size !== payload.burn.length)
@@ -1204,6 +1074,10 @@ export class Graph {
 
   // -- Private helpers --
 
+  private timestamp(): string {
+    return DateTime.formatIso(DateTime.makeUnsafe(this.now()));
+  }
+
   private insertNode(title: string, state: "active" | "closed", at: string): string {
     for (let attempt = 0; attempt < 32; attempt++) {
       const id = this.nextId();
@@ -1231,7 +1105,7 @@ export class Graph {
 
   private select(options: Selection, limit?: number, offset = 0): Node[] {
     const selection = this.compileSelection(options);
-    const ids = idRowsSchema.parse(
+    const ids = rows.ids(
       this.db
         .query(sql`
           SELECT s.id
@@ -1316,12 +1190,7 @@ export class Graph {
               revision = revision + 1
           WHERE id = ?
         `)
-        .run(
-          patch.title ?? before.title,
-          patch.state ?? before.state,
-          new Date(this.now()).toISOString(),
-          id,
-        );
+        .run(patch.title ?? before.title, patch.state ?? before.state, this.timestamp(), id);
       if (attributes !== undefined) this.writeAttributes(id, attributes.values, attributes.mode);
 
       const after = this.show(id);
@@ -1341,7 +1210,7 @@ export class Graph {
     const before = this.show(id).attributes;
     const after = mode === "merge" ? merge(before, values) : { ...before, ...values };
 
-    const keys = keyRowsSchema.parse(
+    const keys = rows.keys(
       this.db
         .query(sql`
           SELECT key

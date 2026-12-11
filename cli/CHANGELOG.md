@@ -4,6 +4,12 @@ All notable changes to Botlake CLI are documented in this file.
 
 ## 0.4.1
 
+### Changed
+
+- Graph validation diagnostics use Effect Schema (unrelea)
+
+  Invalid graph inputs, such as a whitespace-only node title, have new diagnostic text. Error codes and structured details are unchanged.
+
 ### Fixed
 
 - Keep the lake's launch environment on restart (unrelea)

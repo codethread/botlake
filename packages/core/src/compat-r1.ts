@@ -1,0 +1,105 @@
+import { z } from "zod";
+
+import type { Predicate } from "./core/query.ts";
+
+// R1 removal: drop these five root re-exports and their composition fixtures once
+// old extension callers have moved. The R1 runtime still composes jsonSchema for
+// events, CLI metadata, peer frames, host calls, eval, bins and custody.
+export const jsonSchema = z.compile(z.json());
+
+export const attributesSchema = z.compile(z.record(z.string().min(1), jsonSchema));
+
+const fieldSchema = z.compile(
+  z.union([
+    z.enum(["id", "title", "state", "created_at", "updated_at", "revision"]),
+    z.strictObject({ attr: z.string().min(1), path: z.array(z.string().min(1)).default([]) }),
+  ]),
+);
+
+const valueSchema = z.compile(z.union([jsonSchema, z.strictObject({ param: z.string().min(1) })]));
+
+const predicateDefinition: z.ZodType<Predicate> = z.lazy(() =>
+  z.union([
+    z.strictObject({ op: z.enum(["and", "or"]), args: z.array(predicateDefinition).min(1) }),
+    z.strictObject({ op: z.literal("not"), arg: predicateDefinition }),
+    z.strictObject({ op: z.enum(["exists", "missing"]), field: fieldSchema }),
+    z.strictObject({
+      op: z.enum(["=", "!=", "<", "<=", ">", ">=", "in"]),
+      field: fieldSchema,
+      value: valueSchema,
+    }),
+    z.strictObject({
+      op: z.literal("edge"),
+      direction: z.enum(["in", "out"]),
+      relation: z.string().min(1),
+      where: predicateDefinition.optional(),
+    }),
+  ]),
+);
+// Initialize the recursive definition before eager compilation resolves its lazy getter.
+export const predicateSchema = z.compile(predicateDefinition);
+
+const stateSchema = z.compile(z.enum(["active", "closed", "replaced"]));
+
+const rowSchema = z.compile(
+  z.strictObject({
+    id: z.string(),
+    title: z.string(),
+    state: stateSchema,
+    created_at: z.string(),
+    updated_at: z.string(),
+    revision: z.number(),
+  }),
+);
+
+const referenceSchema = z.compile(
+  z.strictObject({
+    lakeId: z.uuid(),
+    workspace: z.string().min(1),
+    nodeId: z.string().min(1),
+    revision: z.number().int().positive(),
+    observedAt: z.number(),
+    status: z.enum(["current", "stale", "missing"]),
+    kind: z.string().min(1).nullable(),
+  }),
+);
+const nullableReferenceSchema = z.compile(referenceSchema.nullable());
+export const nodeSchema = z.compile(
+  rowSchema.extend({ attributes: attributesSchema, reference: nullableReferenceSchema }),
+);
+
+const patchSchema = z.compile(
+  z.strictObject({
+    title: z.string().trim().min(1).optional(),
+    state: stateSchema.exclude(["replaced"]).optional(),
+    attributes: attributesSchema.optional(),
+    expectedRevision: z.number().int().positive().optional(),
+  }),
+);
+
+const edgeOpSchema = z.compile(
+  z.discriminatedUnion("op", [
+    z.strictObject({
+      op: z.literal("upsert"),
+      from: z.string().min(1),
+      to: z.string().min(1),
+      relation: z.string().min(1),
+      attributes: attributesSchema.default({}),
+    }),
+    z.strictObject({
+      op: z.literal("remove"),
+      from: z.string().min(1),
+      to: z.string().min(1),
+      relation: z.string().min(1),
+    }),
+  ]),
+);
+
+export const batchSchema = z.compile(
+  z.strictObject({
+    refs: z.record(z.string().min(1), z.string().min(1)).default({}),
+    nodes: z.array(patchSchema.extend({ ref: z.string().min(1) })).default([]),
+    edges: z.array(edgeOpSchema).default([]),
+    burn: z.array(z.string().min(1)).default([]),
+  }),
+);

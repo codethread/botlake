@@ -104,7 +104,10 @@ export const boundaryOverrides = boundaries.map((row) => {
   if (path === undefined || role === undefined || extra !== undefined)
     throw new Error(`Invalid boundary: ${row}`);
   validatePath(path);
-  if (role === "zod-abi" && path === "plugins/paseo/shared/lookup.ts")
+  if (
+    (role === "zod-abi" && path === "plugins/paseo/shared/lookup.ts") ||
+    (role === "core-r1-zod" && path === "packages/core/src/compat-r1.ts")
+  )
     return { files: [path], rules: { "lake-policy/no-zod": "off" as const } };
   if (role === "core-bridge" && path.startsWith("packages/core/src/"))
     return {

@@ -1,1 +1,2 @@
+packages/core/src/compat-r1.ts core-r1-zod
 plugins/paseo/shared/lookup.ts zod-abi

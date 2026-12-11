@@ -2,7 +2,8 @@ import { createConnection } from "node:net";
 
 import { z } from "zod";
 
-import { jsonSchema, Fault, type Json } from "../core/json.ts";
+import { jsonSchema } from "../compat-r1.ts";
+import { Fault, type Json } from "../core/json.ts";
 
 const frameSchema = z.compile(
   z.union([

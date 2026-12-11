@@ -2,7 +2,8 @@ import { createConnection } from "node:net";
 
 import { z } from "zod";
 
-import { Fault, jsonSchema } from "../core/json.ts";
+import { jsonSchema } from "../compat-r1.ts";
+import { Fault } from "../core/json.ts";
 import { eventFrameSchema, type EventFrame } from "./events.ts";
 
 const errorSchema = z.object({

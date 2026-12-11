@@ -1,6 +1,7 @@
 import { z } from "zod";
 
-import { jsonSchema, Fault, type Json } from "../core/json.ts";
+import { jsonSchema } from "../compat-r1.ts";
+import { Fault, type Json } from "../core/json.ts";
 import { botlakeCall } from "./client.ts";
 import type { Processes, ProcessFact, ProcessSpec, Peers, PeerCallOptions } from "./context.ts";
 import { watchPeer } from "./peer-stream.ts";

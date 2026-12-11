@@ -1,4 +1,12 @@
-export { Graph, batchSchema, nodeSchema } from "./core/store.ts";
+export { Graph } from "./core/store.ts";
+export {
+  attributesSchema,
+  batchSchema,
+  jsonSchema,
+  nodeSchema,
+  predicateSchema,
+} from "./compat-r1.ts";
+export * as schemas from "./core/schemas.ts";
 export { nodeId } from "./core/node-id.ts";
 export { dependencyAttributes, noteAttributes, noteRelations } from "./core/node-model.ts";
 
@@ -19,19 +27,11 @@ export type {
   GraphEvent,
   Selection,
 } from "./core/store.ts";
-export {
-  Fault,
-  isFault,
-  jsonSchema,
-  attributesSchema,
-  canonical,
-  encode,
-  requireValue,
-} from "./core/json.ts";
+export { Fault, isFault, canonical, encode, requireValue } from "./core/json.ts";
 
 export type { Json, Attributes } from "./core/json.ts";
 export { sql } from "./core/sql.ts";
-export { compileQuery, q, predicateSchema } from "./core/query.ts";
+export { compileQuery, q } from "./core/query.ts";
 
 export type { Field, Predicate, QueryParameter, NamedQuery } from "./core/query.ts";
 export { Runtime, isStream } from "./runtime/runtime.ts";

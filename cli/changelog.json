@@ -16,6 +16,14 @@
             "text": "Upgrade both the CLI and the running supervisor before relying on environment preservation. A new CLI with an old supervisor can clear the lake's launch environment on restart. An old CLI still sends its entire caller environment, even to a new supervisor. Compare cli_version from botlake --version and botlakeVersion from botlake status with the release that includes this fix."
           }
         ]
+      },
+      {
+        "commit": "unreleased",
+        "category": "changed",
+        "summary": "Graph validation diagnostics use Effect Schema",
+        "body": "Invalid graph inputs, such as a whitespace-only node title, have new diagnostic text. Error codes and structured details are unchanged.",
+        "breaking": [],
+        "adoption": []
       }
     ]
   },
