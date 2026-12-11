@@ -1,6 +1,6 @@
 {
   "name": "@botlake/extension-flags",
-  "version": "0.7.8",
+  "version": "0.8.0",
   "description": "Persistent workspace-local boolean flags.",
   "license": "MIT",
   "repository": {
