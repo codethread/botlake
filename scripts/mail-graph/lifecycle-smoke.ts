@@ -1,4 +1,3 @@
-// oxlint-disable import/max-dependencies -- This smoke composes the selected public extensions.
 // Real disposable SQLite, public operations and injected custody; no model calls.
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";

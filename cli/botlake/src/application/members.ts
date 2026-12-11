@@ -1,4 +1,3 @@
-/* oxlint-disable import/max-dependencies -- Effect is imported module by module, as the plan requires, and each counts. */
 /**
  * The member interpreter. It owns the registry, applies each member event in one synchronous step
  * together with the registry change it implies, and executes the commands the machine chooses.

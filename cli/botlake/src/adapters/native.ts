@@ -66,6 +66,32 @@ interface Loaded {
   readonly path: string;
 }
 
+const operations = {
+  resolveContext: true,
+  defaultWorkspace: true,
+  timeoutMs: true,
+  tryLock: true,
+  nativeDiagnostics: true,
+  openCustody: true,
+  newJobCancel: true,
+  openCapturePipe: true,
+  runOwnedJob: true,
+} satisfies Record<keyof Native, true>;
+
+function isNative(value: unknown): value is Native {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Object.keys(operations).every((name) => typeof Reflect.get(value, name) === "function")
+  );
+}
+
+/** The addon is foreign code: check it offers every operation before it is used as Native. */
+function foreign(exports: unknown): Native {
+  if (!isNative(exports)) throw new Error("the botlake native addon does not implement Native");
+  return exports;
+}
+
 let loaded: Loaded | undefined;
 
 export function addonPath(): string {
@@ -92,8 +118,7 @@ function load(): Loaded {
 /** Source runs resolve the staged addon through NODE_PATH. */
 function loadStaged(): Loaded {
   // Keep this literal: bun build --compile resolves and embeds the staged cdylib.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the N-API bridge implements Native.
-  const native = require("botlake-native.node") as Native;
+  const native = foreign(require("botlake-native.node"));
   const path = Object.keys(require.cache).find((key) => require.cache[key]?.exports === native);
   if (path === undefined) throw new Error("cannot locate the loaded botlake native addon");
   return { native, path };
@@ -112,10 +137,9 @@ function loadEmbedded(): Loaded | undefined {
   if (embedded === undefined) return undefined;
   // Embedded names are relative to the bunfs root, which holds the compiled entrypoint.
   const path = extract(readFileSync(join(dirname(Bun.main), embedded)));
-  const module = { exports: {} };
+  const module: { exports: unknown } = { exports: {} };
   process.dlopen(module, path);
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the N-API bridge implements Native.
-  return { native: module.exports as Native, path };
+  return { native: foreign(module.exports), path };
 }
 
 /**

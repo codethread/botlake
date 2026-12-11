@@ -1,5 +1,4 @@
 // Run: bun scripts/work-auto-bot-smoke.ts — disposable SQLite and packed CLI; no live model calls.
-// oxlint-disable import/max-dependencies -- This smoke composes the selected public extensions.
 import assert from "node:assert/strict";
 import { realpathSync } from "node:fs";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";

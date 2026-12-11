@@ -66,35 +66,29 @@ if (
 )
   throw new Error("bunfig.toml cannot contain test settings");
 
-// Existing directives at the comparison base are finite debt; newly authored code cannot add any.
+// Inline suppressions are refused everywhere except in sources still on the pending list: there,
+// directives already at the comparison base are finite debt and no new one may appear.
 const directivePattern =
   /(?:\/\/|\/\*)\s*(?:(?:oxlint|eslint)-disable|@ts-(?:ignore|nocheck)\b)[^\n]*/gu;
 const sourceFiles = git("ls-files", "-z", "--cached", "--others", "--exclude-standard")
   .split("\0")
-  .filter(Boolean);
+  .filter((path) => /\.[cm]?[jt]sx?$/u.test(path));
+const refused: string[] = [];
 for (const path of sourceFiles) {
-  const unit =
-    /[._](?:test|spec)\.[cm]?[jt]sx?$/u.test(path) &&
-    !/^(?:tests\/blackbox|cli\/botlake\/test\/contract)\//u.test(path);
-  const authored =
-    /^(?:(?:packages|extensions|plugins|\.botlake)\/|cli\/botlake\/src\/).+\.(?:[cm]?[jt]sx?)$/u.test(
-      path,
-    ) && !/(?:^|\/)(?:tests?|fixtures)\//u.test(path);
-  if ((!unit && !authored) || !existsSync(resolve(root, path))) continue;
+  if (!existsSync(resolve(root, path))) continue;
   const directives = readFileSync(resolve(root, path), "utf8").match(directivePattern) ?? [];
   if (directives.length === 0) continue;
-  const existed =
-    (unit || pending.has(path) || path.startsWith("cli/botlake/src/")) &&
-    git("ls-tree", "--name-only", base, "--", path).trim() !== "";
-  const old: string[] = existed
+  const debt = pending.has(path) && git("ls-tree", "--name-only", base, "--", path).trim() !== "";
+  const old: string[] = debt
     ? [...(git("show", `${base}:${path}`).match(directivePattern) ?? [])]
     : [];
   for (const directive of directives) {
     const index = old.indexOf(directive);
-    if (index < 0) throw new Error(`New inline suppression in ${path}: ${directive}`);
-    old.splice(index, 1);
+    if (index < 0) refused.push(`${path}: ${directive}`);
+    else old.splice(index, 1);
   }
 }
+if (refused.length > 0) throw new Error(`New inline suppressions:\n${refused.join("\n")}`);
 
 const baseHasList = git("ls-tree", "--name-only", base, "--", pendingFile).trim() !== "";
 if (baseHasList) assertShrinks(historicalEntries(git("show", `${base}:${pendingFile}`)), pending);

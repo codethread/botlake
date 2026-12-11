@@ -2,7 +2,6 @@
  * The admin command tree. effect/cli owns parsing, help and shell completions; handlers import
  * their implementation lazily so a command loads only its own graph.
  */
-/* oxlint-disable import/max-dependencies -- the command tree reads each command's configuration. */
 import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
@@ -118,7 +117,6 @@ const start = Command.make("start", {}, () =>
   commandEffect(async () => {
     // Filesystem work abandoned by shutdown can still keep Bun alive after every owned resource
     // has closed. End the supervisor with its actual exit status, rather than waiting on that I/O.
-    // oxlint-disable-next-line no-restricted-imports -- the one lazy edge into the supervisor graph.
     process.exit(await (await import("./start.ts")).start());
   }),
 ).pipe(

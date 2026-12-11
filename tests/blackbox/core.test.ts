@@ -764,15 +764,18 @@ test("callback priming uses only the current operation-prime invocation", async 
   const throwing: PrimerCallback = () => {
     throw new Error("caller-specific failure");
   };
-  // @ts-expect-error Exercise untyped workspace modules that violate the callback contract.
-  // oxlint-disable-next-line unicorn/no-useless-undefined -- undefined is the regression input.
-  const undefinedResult: PrimerCallback = () => undefined;
-  // @ts-expect-error Exercise untyped workspace modules that violate the callback contract.
-  const nullResult: PrimerCallback = () => null;
-  // @ts-expect-error Exercise untyped workspace modules that violate the callback contract.
-  const invalid: PrimerCallback = () => 42;
-  // @ts-expect-error Primer callbacks are deliberately synchronous.
-  const asynchronous: PrimerCallback = () => Promise.resolve("not synchronous");
+  // Only the function type is checked here: the discovery calls below check each return value.
+  const uncheckedPrimerFixture = z.custom<PrimerCallback>((value) => typeof value === "function");
+  const untyped = z
+    .compile(
+      z.object({
+        undefinedResult: uncheckedPrimerFixture,
+        nullResult: uncheckedPrimerFixture,
+        invalid: uncheckedPrimerFixture,
+        asynchronous: uncheckedPrimerFixture,
+      }),
+    )
+    .parse(await import(new URL("fixtures/untyped-primers.js", import.meta.url).href));
 
   await disposable(
     async (runtime) => {
@@ -827,10 +830,10 @@ test("callback priming uses only the current operation-prime invocation", async 
       priming({
         tailored: callback,
         throwing,
-        undefined: undefinedResult,
-        null: nullResult,
-        invalid,
-        async: asynchronous,
+        undefined: untyped.undefinedResult,
+        null: untyped.nullResult,
+        invalid: untyped.invalid,
+        async: untyped.asynchronous,
       }),
     ],
   );

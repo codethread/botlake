@@ -1,4 +1,3 @@
-/* oxlint-disable import/max-dependencies -- Effect is imported module by module, as the plan requires, and each counts. */
 /**
  * `invoke`: admit one call to a published member, post it to the lake and relay the reply. The
  * translator decides every frame; this module only moves bytes and signals. A caller that goes

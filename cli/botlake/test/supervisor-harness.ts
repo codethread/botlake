@@ -1,4 +1,3 @@
-/* oxlint-disable import/max-dependencies -- the harness wires every in-memory port. */
 /**
  * The supervisor over in-memory ports and a test clock: requests go in as lines through the
  * memory listener, the fake host plays each runner and the fake transport plays each lake.

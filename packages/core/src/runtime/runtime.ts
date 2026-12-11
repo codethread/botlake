@@ -1,4 +1,3 @@
-/* oxlint-disable import/max-dependencies -- Runtime composes core services and invocation scope. */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomInt } from "node:crypto";
 

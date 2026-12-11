@@ -1,4 +1,3 @@
-/* oxlint-disable import/max-dependencies -- the composition root wires every adapter. */
 import { fstat, rmSync, writeSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import { promisify } from "node:util";

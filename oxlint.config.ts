@@ -92,6 +92,17 @@ const basePlugins = [
   "promise",
 ] satisfies NonNullable<OxlintConfig["plugins"]>;
 
+const adminImportPatterns = [
+  "**/application/*",
+  "!**/application/evaluation.ts",
+  "**/adapters/*",
+  "!**/adapters/filesystem.ts",
+  "!**/adapters/jobs.ts",
+  "!**/adapters/native.ts",
+];
+const adminImportMessage =
+  "Admin commands do not import the supervisor graph; main loads start.ts lazily.";
+
 const baseline = {
   plugins: basePlugins,
   options: {
@@ -150,6 +161,8 @@ const baseline = {
     "unicorn/require-post-message-target-origin": "off",
     "promise/always-return": "off",
     "eslint/max-lines": "off",
+    // Our rules require one import per Effect module, so the count punishes the enforced style.
+    "import/max-dependencies": "off",
   },
   ignorePatterns: ["node_modules/", "dist/", "out/", "coverage/"],
   overrides: [
@@ -207,12 +220,6 @@ const baseline = {
             ],
           },
         ],
-      },
-    },
-    {
-      files: ["tests/blackbox/**/*.ts"],
-      rules: {
-        "import/max-dependencies": "off",
       },
     },
     {
@@ -304,21 +311,19 @@ const baseline = {
           "error",
           {
             patterns: [
-              {
-                group: [
-                  "**/start.ts",
-                  "**/application/*",
-                  "!**/application/evaluation.ts",
-                  "**/adapters/*",
-                  "!**/adapters/filesystem.ts",
-                  "!**/adapters/jobs.ts",
-                  "!**/adapters/native.ts",
-                ],
-                message:
-                  "Admin commands do not import the supervisor graph; main loads start.ts lazily.",
-              },
+              { group: ["**/start.ts", ...adminImportPatterns], message: adminImportMessage },
             ],
           },
+        ],
+      },
+    },
+    {
+      // The one lazy edge into the supervisor graph: `botlake start` imports ./start.ts on demand.
+      files: ["cli/botlake/src/entrypoints/cli.ts"],
+      rules: {
+        "no-restricted-imports": [
+          "error",
+          { patterns: [{ group: adminImportPatterns, message: adminImportMessage }] },
         ],
       },
     },
@@ -326,6 +331,13 @@ const baseline = {
       files: ["cli/botlake/src/entrypoints/start.ts"],
       rules: {
         "no-restricted-imports": "off",
+      },
+    },
+    {
+      // XState's setup<> takes positional generics whose "none" is {}; never or Record<string, never> change its types.
+      files: ["cli/botlake/src/domain/lake/member.ts"],
+      rules: {
+        "typescript/no-generated-empty-object-type": "off",
       },
     },
   ],

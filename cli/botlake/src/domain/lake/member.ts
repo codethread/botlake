@@ -141,7 +141,6 @@ type Args = { readonly context: MemberContext; readonly event: MemberEvent };
 
 // The `command` action does nothing when run: `step` collects its params as the commands.
 // No actors, children, guards or delays: the empty slots are XState's way of saying none.
-/* oxlint-disable typescript/no-generated-empty-object-type */
 const machineSetup = setup<
   MemberContext,
   MemberEvent,
@@ -153,7 +152,6 @@ const machineSetup = setup<
   "published" | "admitting",
   { readonly path: string }
 >({ actions: { command: () => {} } });
-/* oxlint-enable typescript/no-generated-empty-object-type */
 const assign = machineSetup.assign;
 
 const command = (make: (args: Args) => MemberCommand) => ({
@@ -605,10 +603,13 @@ function describeExit(status: ExitStatus): string {
 
 // -- Private helpers --
 
+function is<T extends MemberEvent["type"]>(event: MemberEvent, type: T): event is Event<T> {
+  return event.type === type;
+}
+
 function as<T extends MemberEvent["type"]>(event: MemberEvent, type: T): Event<T> {
-  if (event.type !== type) throw new TypeError(`expected ${type}, got ${event.type}`);
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- narrowed by the check above.
-  return event as Event<T>;
+  if (!is(event, type)) throw new TypeError(`expected ${type}, got ${event.type}`);
+  return event;
 }
 
 function isStale(context: MemberContext, event: MemberEvent): boolean {

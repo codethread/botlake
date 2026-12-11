@@ -1,4 +1,3 @@
-/* oxlint-disable import/max-dependencies -- the application layer, its two ports and the log capture are wired here. */
 import { expect, test } from "bun:test";
 
 import * as Effect from "effect/Effect";

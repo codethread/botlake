@@ -185,10 +185,12 @@ function readPlan(
 /** A JSON object, or undefined for null or absence (Go's nil). Anything else is a type error. */
 function record(value: unknown): Record<string, unknown> | undefined {
   if (value === undefined || value === null) return undefined;
-  if (typeof value !== "object" || Array.isArray(value))
-    throw new TypeError("json: bin plan field must be an object");
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- a parsed JSON object.
-  return value as Record<string, unknown>;
+  if (!isObject(value)) throw new TypeError("json: bin plan field must be an object");
+  return value;
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function optionalBoolean(value: unknown): boolean | undefined {

@@ -1,5 +1,4 @@
 /** `botlake lake eval`: run trusted JavaScript in a caller-side Bun process against a running lake. */
-/* oxlint-disable import/max-dependencies -- the composition root for one evaluator run. */
 import { randomInt } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

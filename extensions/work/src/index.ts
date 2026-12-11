@@ -1,4 +1,3 @@
-/* oxlint-disable import/max-dependencies -- Work composes its domain modules into one extension. */
 import {
   defineOp,
   Fault,

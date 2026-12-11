@@ -1,5 +1,4 @@
 // Run: bun scripts/work-agent-smoke.ts — deterministic SQLite liveness checks plus a packaged CLI boundary smoke.
-// oxlint-disable import/max-dependencies -- This standalone smoke composes the selected extensions.
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";

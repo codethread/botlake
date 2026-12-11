@@ -1,4 +1,3 @@
-/* oxlint-disable import/max-dependencies -- Effect is imported module by module, as the plan requires, and each counts. */
 /**
  * The supervisor: one request line in, protocol frames out. Operations are a dispatch table over the
  * member interpreter, custody and the relay. Shutdown has one idempotent owner.
