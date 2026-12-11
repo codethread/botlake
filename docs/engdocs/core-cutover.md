@@ -22,7 +22,7 @@ Use this runbook for the Botlake checkout’s own lake. Its next start uses the 
 
 ## Replace only the target
 
-1. In main, take the verified candidate and run `mise exec -- bun install --frozen-lockfile` before starting or restarting any lake. In particular, run it immediately after a landing changes `bun.lock`.
+1. In main, take the verified candidate and run `mise exec -- bun install --frozen-lockfile` before starting or restarting any lake.
 2. Run preflight from main. It checks that the local Core link and the runner file the supervisor would launch resolve into this checkout. It imports the actual configuration without activating it. If the install or preflight fails, don’t restart.
 
    ```sh

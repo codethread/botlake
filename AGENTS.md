@@ -20,8 +20,6 @@ There is one command per job: `mise run format`, `lint`, `types` and `build`. `m
 
 For an editor or agent LSP client, start the workspace Effect TypeScript server with `mise exec -- bun run effect-tsgo tsc --lsp --stdio`.
 
-After landing a change to `bun.lock`, run `mise exec -- bun install --frozen-lockfile` in the main checkout before restarting any lake that loads from it.
-
 ## Development cycle
 
 1. build (make it work)

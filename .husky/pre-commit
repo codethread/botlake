@@ -1,2 +1,13 @@
+# A staged lockfile or manifest means the checkout's node_modules may lack what lands
+# (a squash into main stages the new lockfile there), so install exactly that first.
+# Bun reads the working tree, so refuse unless it matches the index for those files.
+refuse() { echo "pre-commit: $1" >&2; exit 1; }
+staged=$(git diff --cached --name-only -- bun.lock ':(glob)**/package.json') || refuse "git could not list the staged files."
+if [ -n "$staged" ]; then
+  unstaged=$(git diff --name-only -- bun.lock ':(glob)**/package.json') || refuse "git could not list the unstaged files."
+  untracked=$(git ls-files --others --exclude-standard -- bun.lock ':(glob)**/package.json') || refuse "git could not list the untracked files."
+  [ -z "$unstaged$untracked" ] || refuse "bun.lock or a package.json differs from the index (or is untracked); stage or stash those changes so the install and the commit see the same files: $unstaged $untracked"
+  mise exec -- bun install --frozen-lockfile
+fi
 mise exec -- bun run lint-staged
 mise run types
