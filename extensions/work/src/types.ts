@@ -71,7 +71,16 @@ export interface Task extends ItemBase {
   origin: "planned" | "unplanned";
   /** P0 is immediate attention; P4 is lowest urgency. */
   priority: "P0" | "P1" | "P2" | "P3" | "P4";
+  /** How hard the task is for the agent doing it, after counting what it can copy; null is unassessed. */
+  complexity: "low" | "medium" | "high" | null;
+  /** How much there is to do regardless of difficulty; null is unassessed. */
+  scale: "small" | "medium" | "large" | null;
+  /** Files to copy as `path` or `path:line`; empty means none were found, null is unassessed. */
+  precedent: string[] | null;
 }
+
+/** Task fields that start unassessed and can be returned to that state. */
+type TaskAssessment = "complexity" | "scale" | "precedent";
 
 export interface Group extends ItemBase {
   /** Non-assignable context containing groups and tasks. */
@@ -158,6 +167,9 @@ export type CreateItem = CreateBase &
         audience?: Task["audience"] | undefined;
         origin?: Task["origin"] | undefined;
         priority?: Task["priority"] | undefined;
+        complexity?: NonNullable<Task["complexity"]> | undefined;
+        scale?: NonNullable<Task["scale"]> | undefined;
+        precedent?: string[] | undefined;
       }
   );
 
@@ -168,6 +180,12 @@ export interface UpdateItem {
   audience?: Task["audience"] | undefined;
   origin?: Task["origin"] | undefined;
   priority?: Task["priority"] | undefined;
+  complexity?: NonNullable<Task["complexity"]> | undefined;
+  scale?: NonNullable<Task["scale"]> | undefined;
+  /** Replaces the whole list. */
+  precedent?: string[] | undefined;
+  /** Returns these fields to unassessed. */
+  clear?: TaskAssessment[] | undefined;
   expectedRevision?: number | undefined;
 }
 
@@ -180,6 +198,11 @@ interface SummaryBase {
   audience: Task["audience"] | null;
   origin: Task["origin"] | null;
   priority: Task["priority"] | null;
+  /** Assessment fields are present only once set. */
+  complexity?: NonNullable<Task["complexity"]>;
+  scale?: NonNullable<Task["scale"]>;
+  /** Entries in the precedent list: 0 means none were found; absent means unassessed. */
+  precedentCount?: number;
   parent: string | null;
 }
 
@@ -204,6 +227,8 @@ export interface ListOptions {
   assignee?: string | undefined;
   origin?: Task["origin"] | undefined;
   audience?: Task["audience"] | undefined;
+  complexity?: NonNullable<Task["complexity"]> | undefined;
+  scale?: NonNullable<Task["scale"]> | undefined;
   search?: string | undefined;
   parent?: string | undefined;
   limit?: number | undefined;

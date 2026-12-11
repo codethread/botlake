@@ -1,6 +1,7 @@
 /* oxlint-disable import/max-dependencies -- Work composes its domain modules into one extension. */
 import {
   defineOp,
+  Fault,
   jsonSchema,
   q,
   requireValue,
@@ -105,6 +106,7 @@ const about = [
   "Abandon is terminal withdrawal: it preserves completed history and cooperates with Workflow to stop pending actions.",
   "Release requires the current assignment token, so stale observations cannot clear a newer owner.",
   "List defaults to open work; search includes closed work.",
+  "Tasks may record complexity (low, medium, high: how hard for the agent, counting what it can copy), scale (small, medium, large: how much to do) and precedent (files to copy as path or path:line from the git root, or absolute for another repo; --no-precedent means none exist; list and tree show only a precedentCount, show has the paths). Unset means unassessed.",
 ].join(" ");
 
 const text = z.string().trim().min(1);
@@ -131,10 +133,15 @@ const input = z.compile(
       createInput.options[0].extend({
         command: z.literal("create"),
         kind: z.literal("task").default("task"),
+        noPrecedent: z.boolean().optional(),
       }),
       createInput.options[1].extend({ command: z.literal("create") }),
     ]),
-    updateInput.extend({ command: z.literal("update"), ...item }),
+    updateInput.extend({
+      command: z.literal("update"),
+      ...item,
+      noPrecedent: z.boolean().optional(),
+    }),
     listInput.extend({ command: z.literal("list") }),
     topologyInput.extend({ command: z.literal("tree") }),
     topologyInput
@@ -240,6 +247,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
             "Claim before starting; a claim reserves responsibility, not proof of execution.",
             "When blocked on a machine-checkable condition, create a gate with bl gate create … --dependent TASK.",
             "New scope is new work, so create a task rather than widening the current one.",
+            "When creating a task, set --complexity, --scale and --precedent if you can judge them; leave unset otherwise.",
             "Record a concise outcome in notes. Close the task once its outcome is met, unless asked only to report.",
             "Use work abandon ID --reason TEXT to withdraw work without claiming success.",
           ].join(" "),
@@ -292,6 +300,8 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                   audience: { type: "string", description: "AFK or HITL; default AFK" },
                   origin: { type: "string", description: "planned or unplanned; default planned" },
                   priority: { type: "string", description: "P0 (highest) through P4; default P2" },
+                  ...assessmentFlags,
+                  ...precedentFlags,
                   prerequisite: {
                     key: "prerequisites",
                     type: "string",
@@ -369,6 +379,21 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                   audience: { type: "string", description: "AFK or HITL" },
                   origin: { type: "string", description: "planned or unplanned" },
                   priority: { type: "string", description: "P0 (highest) through P4" },
+                  complexity: {
+                    ...assessmentFlags.complexity,
+                    description: "low, medium or high; see create",
+                  },
+                  scale: {
+                    ...assessmentFlags.scale,
+                    description: "small, medium or large; see create",
+                  },
+                  ...precedentFlags,
+                  clear: {
+                    type: "string",
+                    multiple: true,
+                    description:
+                      "Repeat per field to return to unassessed: complexity, scale or precedent; at least one",
+                  },
                   "expected-revision": {
                     key: "expectedRevision",
                     type: "number",
@@ -411,6 +436,14 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                   origin: {
                     type: "string",
                     description: "planned or unplanned; no origin filter by default",
+                  },
+                  complexity: {
+                    type: "string",
+                    description: "low, medium or high; unassessed tasks never match",
+                  },
+                  scale: {
+                    type: "string",
+                    description: "small, medium or large; unassessed tasks never match",
                   },
                   parent: {
                     type: "string",
@@ -720,16 +753,16 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                   : jsonSchema.parse(result);
               }
               case "create": {
-                const { command: _, ...request } = value;
+                const { command: _, ...rest } = value;
                 const result = store.create({
-                  ...request,
-                  by: request.by ?? invocation.identity ?? undefined,
+                  ...(rest.kind === "task" ? withEmptyPrecedent(rest) : rest),
+                  by: rest.by ?? invocation.identity ?? undefined,
                 });
                 return { id: result.id, kind: result.kind, state: result.state };
               }
               case "update": {
                 const { command: _, id, ...request } = value;
-                const result = store.update(id, request);
+                const result = store.update(id, withEmptyPrecedent(request));
                 return { id, revision: result.revision };
               }
               case "show": {
@@ -851,6 +884,40 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
 export default work();
 
 // -- CLI fragments --
+
+/** `--no-precedent` records that someone looked and found nothing to copy. */
+function withEmptyPrecedent<
+  T extends { noPrecedent?: boolean | undefined; precedent?: string[] | undefined },
+>({ noPrecedent, ...request }: T): Omit<T, "noPrecedent"> {
+  if (noPrecedent !== true) return request;
+  if (request.precedent !== undefined)
+    throw new Fault("work", "Use either --precedent or --no-precedent, not both");
+  return { ...request, precedent: [] };
+}
+
+const assessmentFlags = {
+  complexity: {
+    type: "string" as const,
+    description: "low, medium or high: how hard for the agent, counting what it can copy",
+  },
+  scale: {
+    type: "string" as const,
+    description: "small, medium or large: how much there is to do, regardless of difficulty",
+  },
+};
+const precedentFlags = {
+  precedent: {
+    type: "string" as const,
+    multiple: true as const,
+    description:
+      "Repeat per file to copy, as path or path:line from the git root, or absolute for another repo; cannot start with - (write ./--name)",
+  },
+  "no-precedent": {
+    key: "noPrecedent",
+    type: "boolean" as const,
+    description: "Record that nothing exists to copy",
+  },
+};
 
 function projectWorkDetail(detail: WorkDetail, options: z.infer<typeof showInput>) {
   const { description, ...workItem } = detail.item;

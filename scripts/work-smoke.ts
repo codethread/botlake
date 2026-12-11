@@ -28,6 +28,9 @@ const task = z.object({
   audience: z.enum(["AFK", "HITL"]),
   origin: z.enum(["planned", "unplanned"]),
   priority: z.string(),
+  complexity: z.string().nullable(),
+  scale: z.string().nullable(),
+  precedent: z.array(z.string()).nullable(),
   closedBy: z.string().nullable(),
   closedAt: z.string().nullable(),
 });
@@ -47,6 +50,9 @@ const summary = z.strictObject({
   audience: z.string().nullable(),
   origin: z.string().nullable(),
   priority: z.string().nullable(),
+  complexity: z.string().optional(),
+  scale: z.string().optional(),
+  precedentCount: z.number().optional(),
   parent: z.string().nullable(),
   gate: z.object({ probe: z.string(), status: z.unknown() }).nullable(),
 });
@@ -363,6 +369,147 @@ try {
   );
   assert.ok(urgent.nodes.some(({ id }) => id === planned));
   evidence.push("native Work attributes and queryable task facts");
+
+  // Complexity, scale and precedent: optional, no default, clearable, filterable, tasks only.
+  // Exercised through JSON input and through real command-line arguments, which parse differently.
+  const attributesOf = async (id: string) =>
+    z
+      .object({ attributes: attributesSchema })
+      .parse(await host.bl(workspace, "node", { command: "show", id })).attributes;
+  const assessmentKeys = [
+    workAttributes.complexity,
+    workAttributes.scale,
+    workAttributes.precedent,
+  ];
+  const precedentOf = async (id: string) => task.parse((await show(id)).item).precedent;
+  const cliFailure = async (args: string[], match: RegExp) => {
+    assert.match(z.string().parse(await cli(args, false)), match);
+  };
+
+  const unassessed = task.parse((await show(await create("Unassessed"))).item);
+  assert.deepEqual(
+    [unassessed.complexity, unassessed.scale, unassessed.precedent],
+    [null, null, null],
+  );
+  const jsonId = await create("Assessed by JSON", {
+    complexity: "high",
+    scale: "small",
+    precedent: ["extensions/work/src/store.ts:90", "/vendor/lib/queue.ts"],
+  });
+  const argvId = identifier.parse(
+    await cli([
+      "work",
+      "create",
+      "Assessed by argv",
+      "--complexity",
+      "medium",
+      "--scale",
+      "large",
+      "--precedent",
+      "a.ts:1",
+      "--precedent",
+      "b.ts",
+    ]),
+  ).id;
+  const noneId = identifier.parse(
+    await cli(["work", "create", "Looked, none", "--no-precedent"]),
+  ).id;
+  assert.deepEqual(await precedentOf(jsonId), [
+    "extensions/work/src/store.ts:90",
+    "/vendor/lib/queue.ts",
+  ]);
+  assert.deepEqual(
+    [task.parse((await show(argvId)).item).complexity, await precedentOf(argvId)],
+    ["medium", ["a.ts:1", "b.ts"]],
+  );
+  assert.deepEqual(await precedentOf(noneId), []);
+
+  // Lists carry a count, never the paths; unassessed is absent and "none found" is 0.
+  const rows = new Map(
+    page
+      .parse(await cli(["work", "list", "--search", "assessed"]))
+      .items.concat(page.parse(await cli(["work", "list", "--search", "Looked"])).items)
+      .map((row) => [row.id, row]),
+  );
+  assert.equal(rows.get(jsonId)?.precedentCount, 2);
+  assert.equal(rows.get(argvId)?.precedentCount, 2);
+  assert.equal(rows.get(noneId)?.precedentCount, 0);
+  const bareRow = (await list({ search: "Unassessed" })).items[0];
+  assert.ok(bareRow !== undefined && !("complexity" in bareRow) && !("precedentCount" in bareRow));
+  const treeJson = JSON.stringify(await cli(["work", "tree", "--format", "json"]));
+  assert.ok(treeJson.includes('"precedentCount":2') && !treeJson.includes("queue.ts"));
+
+  // Clear through argv, then read what is actually stored.
+  await cli(["work", "update", jsonId, "--clear", "complexity", "--clear", "precedent"]);
+  const cleared = task.parse((await show(jsonId)).item);
+  assert.deepEqual([cleared.complexity, cleared.scale, cleared.precedent], [null, "small", null]);
+  const stored = await attributesOf(jsonId);
+  assert.ok(!(workAttributes.complexity in stored) && !(workAttributes.precedent in stored));
+  assert.equal(stored[workAttributes.scale], "small");
+  const clearedRow = (await list({ search: "Assessed by JSON" })).items[0];
+  assert.ok(clearedRow !== undefined && !("precedentCount" in clearedRow));
+  await cli(["work", "update", argvId, "--clear", "scale", "--clear", "complexity"]);
+  const storedArgv = await attributesOf(argvId);
+  assert.deepEqual(
+    assessmentKeys.map((key) => key in storedArgv),
+    [false, false, true],
+  );
+  assert.equal((await list({ search: "Assessed by argv" })).items[0]?.precedentCount, 2);
+
+  // Update through both routes; precedent replaces, [] and --no-precedent mean "looked, none".
+  await call({ command: "update", id: argvId, complexity: "low", precedent: ["a.ts"] });
+  assert.deepEqual(await precedentOf(argvId), ["a.ts"]);
+  await call({ command: "update", id: argvId, precedent: [] });
+  assert.deepEqual(await precedentOf(argvId), []);
+  await cli(["work", "update", argvId, "--precedent", "x.ts", "--precedent", "y.ts:3"]);
+  assert.deepEqual(await precedentOf(argvId), ["x.ts", "y.ts:3"]);
+  await cli(["work", "update", argvId, "--no-precedent"]);
+  assert.deepEqual(await precedentOf(argvId), []);
+
+  // A mistyped flag must not become a path, and must not clobber what was stored.
+  await cli(["work", "update", argvId, "--precedent", "keep.ts"]);
+  await cliFailure(
+    ["work", "update", argvId, "--precedent", "--no-precedent"],
+    /cannot start with.*write \.\/--name/su,
+  );
+  assert.deepEqual(await precedentOf(argvId), ["keep.ts"]);
+  await cli(["work", "update", argvId, "--precedent", "./--odd-name"]);
+  assert.deepEqual(await precedentOf(argvId), ["./--odd-name"]);
+
+  await failure({ command: "update", id: argvId, complexity: "huge" }, /low.*medium.*high/su);
+  await failure({ command: "update", id: argvId, scale: "tiny" }, /small.*medium.*large/su);
+  await failure({ command: "update", id: argvId, precedent: ["a", "a"] }, /unique/iu);
+  await failure({ command: "update", id: argvId, precedent: ["  "] }, /too small|empty|>=1/iu);
+  await failure({ command: "update", id: argvId, precedent: ["-x"] }, /cannot start with/iu);
+  await failure({ command: "update", id: argvId, clear: [] }, /clear/iu);
+  await failure(
+    { command: "update", id: argvId, scale: "large", clear: ["scale"] },
+    /set and clear/iu,
+  );
+  await failure(
+    { command: "create", kind: "group", title: "Group", complexity: "low" },
+    /complexity/iu,
+  );
+  await failure({ command: "update", id: scope, scale: "large" }, /Only tasks/iu);
+
+  // Filters work through argv and include closed work with --state all.
+  await close(jsonId);
+  const closedHigh = await create("Closed high", { complexity: "high" });
+  await close(closedHigh);
+  assert.ok(!ids(await list({ complexity: "high" })).includes(closedHigh));
+  const highAll = ids(
+    page.parse(await cli(["work", "list", "--complexity", "high", "--state", "all"])),
+  );
+  assert.ok(highAll.includes(closedHigh) && !highAll.includes(jsonId) && !highAll.includes(scope));
+  const smallAll = ids(
+    page.parse(await cli(["work", "list", "--scale", "small", "--state", "all"])),
+  );
+  assert.ok(smallAll.includes(jsonId) && !smallAll.includes(closedHigh));
+  const stillBare = await attributesOf(unassessed.id);
+  assert.ok(!assessmentKeys.some((key) => key in stillBare));
+  evidence.push(
+    "complexity, scale and precedent: set, list counts, clear in storage, filter, refuse, absent when unset, via JSON and argv",
+  );
 
   const humanQueue = ids(await list({ view: "human", assignee: "human" }));
   assert.ok(humanQueue.indexOf(planned) < humanQueue.indexOf(interruption));

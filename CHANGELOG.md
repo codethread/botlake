@@ -4,6 +4,8 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+Work tasks can record `complexity` (low, medium, high), `scale` (small, medium, large) and `precedent` (files to copy). Set them with `--complexity`, `--scale` and a repeatable `--precedent` on `bl work create` and `update`; `--no-precedent` records that nothing exists to copy and `update --clear FIELD` returns a field to unassessed. `bl work list` filters by `--complexity` and `--scale`, including closed work. Precedent paths must not start with `-` and can be absolute for a file in another repo. Unset fields are omitted from list and tree output, which show precedent only as `precedentCount` (0 when none were found); `bl work show` has the paths. Existing tasks read as unset with no stored change. See [the Work README](extensions/work/README.md).
+
 ## 0.7.7 — Run usage and cost
 
 `bl agent activity peek RUN_ID` now shows what a managed Claude or Codex run spent, in `latestUsage`. Claude reports tokens and USD cost; Codex reports tokens, and its cost stays null. A resumed run shows only its own spend. The first resume of a session that predates this version includes the session's earlier spend. See [usage and cost](extensions/agents/README.md#usage-and-cost). Custom providers can return an optional `usage` from `finish()`.

@@ -123,6 +123,11 @@ function renderDetails(
   if (!("ready" in node)) return;
   const metadata = [
     ...(node.priority === null ? [] : [node.priority]),
+    ...(node.complexity === undefined ? [] : [`${node.complexity} complexity`]),
+    ...(node.scale === undefined ? [] : [`${node.scale} scale`]),
+    ...(node.precedentCount === undefined
+      ? []
+      : [node.precedentCount === 0 ? "no precedent" : `precedent ${node.precedentCount}`]),
     ...(node.kind === "group" ? ["group"] : []),
     ...(node.kind === "gate" ? ["gate"] : []),
     node.state,

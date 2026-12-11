@@ -70,6 +70,11 @@ const requiredReferenceKindsSchema = z.tuple([
   z.literal("work/group"),
   z.literal("work/gate"),
 ]);
+const assessmentFields = {
+  complexity: taskDataSchema.shape.complexity,
+  scale: taskDataSchema.shape.scale,
+  precedent: taskDataSchema.shape.precedent,
+};
 const createCommon = {
   title: text,
   description: z.string().default(""),
@@ -88,6 +93,7 @@ export const createInput = z.compile(
       audience: taskDataSchema.shape.audience.default("AFK"),
       origin: taskDataSchema.shape.origin.default("planned"),
       priority: taskDataSchema.shape.priority.default("P2"),
+      ...assessmentFields,
     }),
     z.strictObject({ kind: z.literal("group"), ...createCommon }),
   ]),
@@ -125,6 +131,11 @@ export const updateInput = z.compile(
     audience: taskDataSchema.shape.audience.optional(),
     origin: taskDataSchema.shape.origin.optional(),
     priority: taskDataSchema.shape.priority.optional(),
+    ...assessmentFields,
+    clear: z
+      .array(z.enum(["complexity", "scale", "precedent"]))
+      .min(1)
+      .optional(),
     expectedRevision: z.number().int().positive().optional(),
   }),
 );
@@ -140,6 +151,8 @@ export const listInput = z.compile(
     assignee: text.optional(),
     origin: taskDataSchema.shape.origin.optional(),
     audience: taskDataSchema.shape.audience.optional(),
+    complexity: taskDataSchema.shape.complexity,
+    scale: taskDataSchema.shape.scale,
     search: text.optional(),
     parent: text.optional(),
     ...pagination,
@@ -182,6 +195,9 @@ export function workStore(ctx: Context): WorkStore {
               audience: input.audience,
               origin: input.origin,
               priority: input.priority,
+              ...(input.complexity === undefined ? {} : { complexity: input.complexity }),
+              ...(input.scale === undefined ? {} : { scale: input.scale }),
+              ...(input.precedent === undefined ? {} : { precedent: input.precedent }),
               criteria: input.acceptanceCriteria.map((condition) => ({
                 id: crypto.randomUUID(),
                 condition,
@@ -239,6 +255,9 @@ export function workStore(ctx: Context): WorkStore {
       audience: data.audience,
       origin: data.origin,
       priority: data.priority,
+      complexity: data.complexity ?? null,
+      scale: data.scale ?? null,
+      precedent: data.precedent ?? null,
     };
   }
 
@@ -258,24 +277,43 @@ export function workStore(ctx: Context): WorkStore {
         throw new Fault("work", "Preserve completed scope; reopen for recovery or create new work");
       if (
         data.kind !== "task" &&
-        [input.notes, input.audience, input.origin, input.priority].some(
-          (value) => value !== undefined,
-        )
+        [
+          input.notes,
+          input.audience,
+          input.origin,
+          input.priority,
+          input.complexity,
+          input.scale,
+          input.precedent,
+          input.clear,
+        ].some((value) => value !== undefined)
       )
         throw new Fault("work", "Only tasks have task fields");
+      const cleared = new Set(input.clear);
+      for (const field of cleared)
+        if (input[field] !== undefined)
+          throw new Fault("work", `Cannot set and clear ${field} in one update`);
       if (input.description !== undefined) data.description = input.description;
       if (data.kind === "task") {
         if (input.notes !== undefined) data.notes = input.notes;
         if (input.audience !== undefined) data.audience = input.audience;
         if (input.origin !== undefined) data.origin = input.origin;
         if (input.priority !== undefined) data.priority = input.priority;
+        if (input.complexity !== undefined) data.complexity = input.complexity;
+        if (input.scale !== undefined) data.scale = input.scale;
+        if (input.precedent !== undefined) data.precedent = input.precedent;
+        for (const field of cleared) delete data[field];
       }
       graph.update(id, {
         ...(input.title === undefined ? {} : { title: input.title }),
         ...(input.expectedRevision === undefined
           ? {}
           : { expectedRevision: input.expectedRevision }),
-        attributes: attributesFor(data),
+        // A merge patch deletes a key only when it is null.
+        attributes: {
+          ...attributesFor(data),
+          ...Object.fromEntries([...cleared].map((field) => [workAttributes[field], null])),
+        },
       });
       return get(id);
     }, authority);
@@ -351,6 +389,7 @@ export function workStore(ctx: Context): WorkStore {
       audience: item.kind === "task" ? item.audience : null,
       origin: item.kind === "task" ? item.origin : null,
       priority: item.kind === "task" ? item.priority : null,
+      ...(item.kind === "task" ? assessed(item) : {}),
       parent: parentOf(id),
       gate: item.kind === "gate" ? { probe: item.probe, status: item.status } : null,
     };
@@ -370,6 +409,9 @@ export function workStore(ctx: Context): WorkStore {
     if (input.origin !== undefined) where.push(q.eq(q.attr(workAttributes.origin), input.origin));
     if (input.audience !== undefined)
       where.push(q.eq(q.attr(workAttributes.audience), input.audience));
+    if (input.complexity !== undefined)
+      where.push(q.eq(q.attr(workAttributes.complexity), input.complexity));
+    if (input.scale !== undefined) where.push(q.eq(q.attr(workAttributes.scale), input.scale));
     const matches = graph
       .all({ where: q.and(...where), includeArchived: true })
       .filter((node) => {
@@ -404,6 +446,8 @@ export function workStore(ctx: Context): WorkStore {
       input.assignee === undefined &&
       input.audience === undefined &&
       input.origin === undefined &&
+      input.complexity === undefined &&
+      input.scale === undefined &&
       input.parent === undefined
     ) {
       const ownedWork = q.eq(q.attr(workAttributes.item), true);
@@ -489,6 +533,7 @@ export function workStore(ctx: Context): WorkStore {
         audience: data.kind === "task" ? data.audience : null,
         origin: data.kind === "task" ? data.origin : null,
         priority: data.kind === "task" ? data.priority : null,
+        ...(data.kind === "task" ? assessed(data) : {}),
         parent: parents.get(node.id) ?? null,
         gate: data.kind === "gate" ? { probe: data.probe, status: data.status } : null,
       };
@@ -976,6 +1021,9 @@ function read(node: Node): WorkData {
     audience: attributes[workAttributes.audience],
     origin: attributes[workAttributes.origin],
     priority: attributes[workAttributes.priority],
+    complexity: attributes[workAttributes.complexity],
+    scale: attributes[workAttributes.scale],
+    precedent: attributes[workAttributes.precedent],
     probe: attributes[workAttributes.probe],
     params: attributes[workAttributes.params],
     policy: attributes[workAttributes.policy],
@@ -1013,8 +1061,28 @@ function attributesFor(data: WorkData): Attributes {
     [workAttributes.audience]: data.audience,
     [workAttributes.origin]: data.origin,
     [workAttributes.priority]: data.priority,
+    ...(data.complexity === undefined ? {} : { [workAttributes.complexity]: data.complexity }),
+    ...(data.scale === undefined ? {} : { [workAttributes.scale]: data.scale }),
+    ...(data.precedent === undefined ? {} : { [workAttributes.precedent]: data.precedent }),
     [workAttributes.criteria]: data.criteria,
     [workAttributes.assignments]: data.assignments,
+  };
+}
+
+/** Summary fields for whichever assessments are set; unset ones stay absent. Paths are only in show. */
+function assessed(task: {
+  complexity?: TaskData["complexity"] | null;
+  scale?: TaskData["scale"] | null;
+  precedent?: TaskData["precedent"] | null;
+}) {
+  return {
+    ...(task.complexity === undefined || task.complexity === null
+      ? {}
+      : { complexity: task.complexity }),
+    ...(task.scale === undefined || task.scale === null ? {} : { scale: task.scale }),
+    ...(task.precedent === undefined || task.precedent === null
+      ? {}
+      : { precedentCount: task.precedent.length }),
   };
 }
 

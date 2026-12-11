@@ -16,6 +16,12 @@ export const workAttributes = {
   origin: "work/origin",
   /** Task urgency from P0 through P4. */
   priority: "work/priority",
+  /** How hard the task is for its agent, after counting what it can copy. Absent until assessed. */
+  complexity: "work/complexity",
+  /** How much there is to do, regardless of difficulty. Absent until assessed. */
+  scale: "work/scale",
+  /** Files to copy; an empty list records that none exist. Absent until assessed. */
+  precedent: "work/precedent",
   /** Trusted probe name for a machine-checked gate. */
   probe: "work/probe",
   /** Probe parameters for a machine-checked gate. */
@@ -116,6 +122,20 @@ export const gateStatusSchema = z.discriminatedUnion("status", [
   z.object({ status: z.literal("dismissed"), at: z.iso.datetime(), by: text, reason: text }),
 ]);
 
+/**
+ * Paths as `path` or `path:line`: from the task's git root, or absolute for a file in another repo.
+ * Unique after trimming; existence is deliberately unchecked. A leading "-" is refused because the
+ * CLI parser would otherwise let a mistyped flag, such as `--precedent --no-precedent`, become a path.
+ */
+const precedentSchema = z
+  .array(
+    text.refine(
+      (path) => !path.startsWith("-"),
+      'Precedent entries cannot start with "-"; write ./--name for a file really called that',
+    ),
+  )
+  .refine((paths) => new Set(paths).size === paths.length, "Precedent entries must be unique");
+
 export const taskDataSchema = z.object({
   kind: z.literal("task"),
   ...commonData,
@@ -123,6 +143,9 @@ export const taskDataSchema = z.object({
   audience: z.enum(["AFK", "HITL"]),
   origin: z.enum(["planned", "unplanned"]),
   priority: z.enum(["P0", "P1", "P2", "P3", "P4"]),
+  complexity: z.enum(["low", "medium", "high"]).optional(),
+  scale: z.enum(["small", "medium", "large"]).optional(),
+  precedent: precedentSchema.optional(),
   criteria: z.array(storedCriterionSchema),
   assignments: z.array(assignmentSchema),
 });

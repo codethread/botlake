@@ -113,6 +113,16 @@ TypeScript consumers use `workLinks(ctx, references.get(ctx)).link({ from, to, t
 
 Defaults are AFK, planned, P2. P0 is immediate attention; P1–P4 decrease in urgency. `list --view human --assignee PERSON` shows ready HITL work routed to that person; filter `--origin planned|unplanned` for planned handoffs or interruptions. `available` excludes HITL, assigned and waiting work. `assigned` and `waiting` overlap. Assignment is responsibility, not proof of execution. Human assignments never expire automatically.
 
+Tasks can record how hard and how big they are, and what already exists to copy. All three are optional with no default; unset means nobody has assessed the task, which differs from low, small or an empty list.
+
+| Field | Values | Meaning |
+| --- | --- | --- |
+| `--complexity` | `low`, `medium`, `high` | How hard the problem is for the agent doing it, after counting what it can copy. A cancellable async queue is high from scratch and low when a library or this repo already provides most of it. |
+| `--scale` | `small`, `medium`, `large` | How much there is to do, regardless of difficulty. |
+| `--precedent` | repeatable `path` or `path:line` | What to copy: from the task's git root, or absolute for a file in another repo such as a vendored library. `--no-precedent` records that someone looked and found nothing. Entries must be non-blank, unique and must not start with `-` (the parser would take a mistyped flag as a path; write `./--name` for a file really called that). Paths are not checked, since a task may concern another repo or a branch. |
+
+Set them on `create` or `update`; updating `--precedent` replaces the whole list. `update ID --clear complexity --clear scale --clear precedent` returns fields to unassessed. `clear` needs at least one field. `show` reports unset fields as null and is the only place the precedent paths appear; `list`, `tree` and `graph` omit unset fields and report precedent as `precedentCount`, which is 0 when someone looked and found nothing. `list --complexity high --scale small` filters by either, including closed work with `--state all`; unassessed tasks never match. Groups and gates refuse these fields.
+
 Criteria are optional. `criterion add TASK CONDITION` appends an immutable condition. `criterion resolve TASK CRITERION TEXT` records an assessment, including unmet or no longer required. Every added condition must be resolved before task closure; readiness is not a universal closure guard. Findings belong in notes; no global notes-presence rule applies.
 
 `reopen ID --reason TEXT` is recovery, not new scope. It retains previous criterion resolutions and closure history. Reopen closed containing groups first. Use `criterion correct` to append a corrected assessment or `criterion reopen` to restore an open condition explicitly. Neither operation erases the original condition or prior assessments. Corrections may annotate closed work; reopening a condition requires an open task. Completed scope normally becomes new work.
@@ -139,7 +149,7 @@ Work stays small on purpose. Use the existing pieces before adding a field, type
 | A dependency that requires success | Nothing. The dependent reads the prerequisite's notes, then continues, reopens work, creates follow-on work or stops with an explanation. |
 | A close reason or acknowledgement state | Notes explain why work ended. Acknowledgement does not settle a need; close the task that does. |
 
-Audience is participation mode, not an approval verdict. Origin records how work arose, not when it was created: a review created at the last minute is still planned. Priority is independent of both.
+Audience is participation mode, not an approval verdict. Origin records how work arose, not when it was created: a review created at the last minute is still planned. Priority is independent of both, and of complexity and scale.
 
 ## Tree and graph
 
