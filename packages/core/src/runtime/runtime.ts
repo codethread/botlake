@@ -1,20 +1,25 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomInt } from "node:crypto";
 
 import { DepGraph, DepGraphCycleError } from "dependency-graph";
 import { z } from "zod";
 
 import { Fault, requireValue } from "../core/json.ts";
-import { nodeId } from "../core/node-id.ts";
-import { namedQuerySchema, type NamedQuery } from "../core/query.ts";
-import { Graph, type GraphEvent } from "../core/store.ts";
+import { namedQuerySchema } from "../core/query.ts";
+import type { Graph, GraphEvent } from "../core/store.ts";
 import { Bins } from "./bins.ts";
-import { parseArgs, validateCommand, type Command } from "./cli.ts";
-import { systemClock, type Clock } from "./clock.ts";
+import { parseArgs, type Command } from "./cli.ts";
+import type { Clock } from "./clock.ts";
 import type { Context, Invocation, Op, Peers, Processes, Resource, Extension } from "./context.ts";
-import { Events, nodesChanged } from "./events.ts";
-import { operationPrimer, primingRegistration, validatePriming } from "./priming.ts";
-import { Scheduler } from "./scheduler.ts";
+import { selectPeerCustody } from "./peer-custody-construction.ts";
+import { operationPrimer, validatePriming } from "./priming.ts";
+import type { Scheduler } from "./scheduler.ts";
+import {
+  createRegistrations,
+  constructStore,
+  registerStoreEvents,
+  metaOps,
+} from "./store-events-construction.ts";
+import { constructScheduler, selectClock } from "./wake-construction.ts";
 
 const operationNameSchema = z.compile(z.string().trim().min(1));
 const identitySchema = z.compile(z.string().trim().min(1, "Identity must not be blank"));
@@ -29,8 +34,6 @@ const unavailable: Processes = {
   acknowledge: () => Promise.reject(new Fault("process", "Botlake custody is unavailable")),
 };
 
-const metaOps = new Set(["help", "about", "prime", "schema"]);
-
 export function isStream(value: unknown): value is AsyncIterable<unknown> {
   return typeof value === "object" && value !== null && Symbol.asyncIterator in value;
 }
@@ -41,14 +44,9 @@ export class Runtime {
   readonly context: Context;
   readonly errors: unknown[] = [];
   private readonly invocationEnv = new AsyncLocalStorage<Context["env"]>();
-  private readonly queries = new Map<string, NamedQuery>();
-  private readonly ops = new Map<string, Op>();
-  private primerAdditions: Parameters<Context[typeof primingRegistration]>[0] | undefined;
-  private readonly resources: Resource[] = [];
+  private readonly registrations: ReturnType<typeof createRegistrations>;
   private readonly started: Resource[] = [];
-  private readonly subscribers: ((event: GraphEvent) => Promise<void> | void)[] = [];
   private eventQueue = Promise.resolve();
-  private readonly events: Events;
   private phase: "registering" | "starting" | "ready" | "stopping" | "stopped" = "registering";
 
   constructor(options: {
@@ -60,32 +58,39 @@ export class Runtime {
     peers?: Peers;
   }) {
     const bins = new Bins();
-    const clock = options.clock ?? systemClock;
+    const clock = selectClock(options.clock);
     const env = { lake: { ...(options.env ?? process.env) }, bl: {} };
     const invocationEnv = this.invocationEnv;
 
-    this.graph = new Graph(
-      options.database,
-      () => nodeId(randomInt),
-      () => clock.now(),
-      (event) => {
-        this.publish(event);
-      },
-    );
-
-    this.scheduler = new Scheduler(this.graph, clock, (error) => {
+    this.graph = constructStore(options.database, clock, (event) => {
+      this.publish(event);
+    });
+    this.scheduler = constructScheduler(this.graph, clock, (error) => {
       this.errors.push(error);
     });
-    this.events = new Events(
-      this.graph,
+    this.registrations = createRegistrations({
+      bins,
+      graph: this.graph,
       clock,
-      (error) => {
+      report: (error) => {
         this.errors.push(error);
       },
-      (action) => {
+      enqueue: (action) => {
         this.eventQueue = this.eventQueue.then(action);
       },
-    );
+      collecting: () => {
+        this.collecting();
+      },
+      validate: {
+        opName: (name) => {
+          operationNameSchema.parse(name);
+        },
+        queryName: (name) => {
+          queryNameSchema.parse(name);
+        },
+        query: (query) => namedQuerySchema.parse(query),
+      },
+    });
 
     const context = {
       workspace: options.workspace ?? process.cwd(),
@@ -95,75 +100,22 @@ export class Runtime {
       graph: this.graph,
       scheduler: this.scheduler,
       clock,
-      processes: options.processes ?? unavailable,
-      peers: options.peers ?? {
-        resolve: () => Promise.reject(new Fault("peer", "Peer routing is unavailable")),
-        call: () => Promise.reject(new Fault("peer", "Peer routing is unavailable")),
-        watch() {
-          throw new Fault("peer", "Peer routing is unavailable");
-        },
-      },
-      register: (op) => {
-        this.collecting();
-        operationNameSchema.parse(op.name);
-        if (this.ops.has(op.name) || metaOps.has(op.name))
-          throw new Fault("collision", `Duplicate op: ${op.name}`);
-
-        this.ops.set(op.name, op.cli === undefined ? op : { ...op, cli: validateCommand(op.cli) });
-      },
-      [primingRegistration]: (additions) => {
-        this.collecting();
-        if (this.primerAdditions !== undefined)
-          throw new Fault("collision", "Priming configuration is already registered");
-        this.primerAdditions = additions;
-      },
-      registerQuery: (name, query) => {
-        this.collecting();
-        queryNameSchema.parse(name);
-        if (this.queries.has(name)) throw new Fault("collision", `Duplicate query: ${name}`);
-
-        this.queries.set(name, namedQuerySchema.parse(query));
-      },
-      namedQuery: (name) => this.queries.get(name),
-      queryCatalog: () => Object.fromEntries(this.queries),
-      resource: (resource) => {
-        this.collecting();
-
-        this.resources.push(resource);
-      },
-      subscribe: (handler) => {
-        this.collecting();
-
-        this.subscribers.push(handler);
-      },
-      registerEvent: (event) => {
-        this.collecting();
-        this.events.register(event);
-      },
-      on: (event, handler) => this.events.on(event, handler),
-      emit: (event, data) => {
-        this.events.emit(event, data);
-      },
-      bin: (name, bin) => {
-        this.collecting();
-
-        bins.register(name, bin);
-      },
+      ...selectPeerCustody(options, {
+        processes: unavailable,
+        peers: () => ({
+          resolve: () => Promise.reject(new Fault("peer", "Peer routing is unavailable")),
+          call: () => Promise.reject(new Fault("peer", "Peer routing is unavailable")),
+          watch() {
+            throw new Fault("peer", "Peer routing is unavailable");
+          },
+        }),
+      }),
+      ...this.registrations.callbacks,
     } satisfies Context;
     this.context = context;
 
-    this.context.register(bins.operation());
-    this.context.register(this.events.operations());
-    this.context.registerEvent(nodesChanged);
-    this.context.subscribe((event) => {
-      const ids = new Set<string>();
-      for (const change of event.changes) {
-        if (change.kind !== "node") continue;
-        const node = change.after ?? change.before;
-        if (node?.reference === null) ids.add(node.id);
-      }
-      if (ids.size > 0) this.context.emit(nodesChanged, { ids: [...ids].toSorted() });
-    });
+    this.context.register(this.registrations.bins.operation());
+    registerStoreEvents(this.context, this.registrations.events);
   }
 
   async start(extensions: Extension[]): Promise<void> {
@@ -198,15 +150,15 @@ export class Runtime {
       }
 
       for (const name of ordered) await selected.getNodeData(name).activate(this.context);
-      for (const op of this.ops.values())
+      for (const op of this.registrations.ops.values())
         for (const dependency of op.dependencies)
-          if (!this.ops.has(dependency) && !metaOps.has(dependency))
+          if (!this.registrations.ops.has(dependency) && !metaOps.has(dependency))
             throw new Fault("dependency", `${op.name} requires ${dependency}`);
-      validatePriming(this.primerAdditions, this.ops);
+      validatePriming(this.registrations.primerAdditions(), this.registrations.ops);
       this.scheduler.validate();
 
       this.phase = "starting";
-      for (const resource of this.resources) {
+      for (const resource of this.registrations.resources) {
         this.started.push(resource);
         await resource.start();
       }
@@ -256,7 +208,7 @@ export class Runtime {
       throw new Fault("discovery", `${tier} requires an operation: bl ${tier} OP`);
     if (tier === "schema" && path.length > 0)
       throw new Fault("discovery", "Schemas describe an entire operation: bl schema OP");
-    const cliOps = [...this.ops.values()].filter(
+    const cliOps = [...this.registrations.ops.values()].filter(
       (op): op is Op & { cli: Command } => op.cli !== undefined,
     );
     const ops =
@@ -299,7 +251,12 @@ export class Runtime {
             ...scope,
             primer:
               path.length === 0
-                ? operationPrimer(this.primerAdditions, op, this.context, invocation)
+                ? operationPrimer(
+                    this.registrations.primerAdditions(),
+                    op,
+                    this.context,
+                    invocation,
+                  )
                 : `No runbook is declared for ${[op.name, ...path].join(" ")}.`,
           };
         default:
@@ -355,7 +312,7 @@ export class Runtime {
       }
     }
 
-    const op = requireValue(this.ops.get(name), `Unknown op: ${name}`);
+    const op = requireValue(this.registrations.ops.get(name), `Unknown op: ${name}`);
     const env = { lake: this.context.env.lake, bl: { ...options.env } };
     const timeout = options.timeoutMs ?? (op.deadline === "unbounded" ? null : 30000);
     if (timeout !== null && (!Number.isFinite(timeout) || timeout <= 0))
@@ -498,7 +455,7 @@ export class Runtime {
     }
 
     await this.drain();
-    this.events.close();
+    this.registrations.events.close();
     this.graph.close();
     this.phase = "stopped";
     if (errors.length > 0) throw new AggregateError(errors, "Resource shutdown failed");
@@ -553,7 +510,7 @@ export class Runtime {
 
   private publish(event: GraphEvent): void {
     this.eventQueue = this.eventQueue.then(async () => {
-      for (const subscriber of this.subscribers) {
+      for (const subscriber of this.registrations.subscribers) {
         try {
           await subscriber(event);
         } catch (error) {
