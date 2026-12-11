@@ -11,6 +11,16 @@
  */
 import { afterEach, beforeEach, jest } from "bun:test";
 
+import { warmSupervisorHarness } from "../cli/botlake/test/supervisor-harness.ts";
+
+// Supervisor tests share the Effect runtime and in-memory lake lifecycle, so their first user
+// would otherwise pay that cold cost. Warm-ups exclude all first-use cost on the exercised path,
+// including genuine process-once work. Recurring test work still counts; unlisted cold paths can
+// still push their first user over budget. Add an entry here with its shared cost and use only
+// disposable fixture state. Never import or run test files here.
+const harnessWarmups = [warmSupervisorHarness];
+for (const warmup of harnessWarmups) await warmup();
+
 const budgetMs = 20;
 const elapsedCeilingMs = 200;
 // Bind now so replacing the JavaScript function cannot change the elapsed-time sample.

@@ -302,20 +302,47 @@ export function lifecycle(reason: "stop" | "restart", delivery: "not-admitted" |
 
 /** Runs a test with a test clock, capturing every structured log line. */
 export function run(body: (logs: unknown[]) => Effect.Effect<void, unknown, Scope.Scope>) {
-  const logs: unknown[] = [];
+  return Effect.runPromise(withTestRuntime(body));
+}
+
+/** Exercises the shared fake lake lifecycle before any unit test is measured. */
+export function warmSupervisorHarness() {
+  let step = "fixture setup";
+  const warmup = withTestRuntime(() =>
+    Effect.gen(function* () {
+      const h = yield* harness;
+      const workspace = "/w/warmup";
+      step = "lake-start";
+      const original = yield* h.start(workspace);
+      step = "lake-restart";
+      const restart = h.call({ operation: "lake-restart", workspace });
+      const [replacement] = yield* Effect.all(
+        [
+          Effect.gen(function* () {
+            yield* h.answerDrain(original, "restart");
+            const runner = yield* h.nextRunner;
+            yield* h.handshake(runner, workspace);
+            return runner;
+          }),
+          requireWarmupReply(step, restart),
+        ],
+        { concurrency: 2 },
+      );
+      step = "lake-stop";
+      const stop = h.call({ operation: "lake-stop", workspace });
+      yield* Effect.all([h.answerDrain(replacement), requireWarmupReply(step, stop)], {
+        concurrency: 2,
+        discard: true,
+      });
+    }),
+  );
+  // Time out outside the TestClock so interruption closes the fixture scope on a live deadline.
   return Effect.runPromise(
-    body(logs).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.merge(
-          TestClock.layer(),
-          Logger.layer([
-            jsonLines((line) => {
-              logs.push(JSON.parse(line));
-            }),
-          ]),
-        ),
-      ),
+    warmup.pipe(
+      Effect.timeoutOrElse({
+        duration: "2 seconds",
+        orElse: () => Effect.fail(new TestFailure(`supervisor warm-up timed out during ${step}`)),
+      }),
     ),
   );
 }
@@ -324,3 +351,39 @@ export const messages = (logs: readonly unknown[]) =>
   logs.map((entry) =>
     typeof entry === "object" && entry !== null && "message" in entry ? entry.message : undefined,
   );
+
+function requireWarmupReply(operation: string, call: Call) {
+  return call.finished.pipe(
+    Effect.flatMap((frames) => {
+      const [frame] = frames;
+      if (
+        frames.length === 1 &&
+        typeof frame === "object" &&
+        frame !== null &&
+        "ok" in frame &&
+        frame.ok === true
+      )
+        return Effect.void;
+      return Effect.fail(
+        new TestFailure(`supervisor warm-up ${operation} failed: ${JSON.stringify(frames)}`),
+      );
+    }),
+  );
+}
+
+function withTestRuntime(body: (logs: unknown[]) => Effect.Effect<void, unknown, Scope.Scope>) {
+  const logs: unknown[] = [];
+  return body(logs).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.merge(
+        TestClock.layer(),
+        Logger.layer([
+          jsonLines((line) => {
+            logs.push(JSON.parse(line));
+          }),
+        ]),
+      ),
+    ),
+  );
+}

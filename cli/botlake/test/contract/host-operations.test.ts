@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 
 import * as Effect from "effect/Effect";
 
-import { bytes, coreVersion, reply } from "./lake/support.ts";
-import { botlakeError, clean, crashed, harness, run, until } from "./supervisor-harness.ts";
+import { bytes, coreVersion, reply } from "../lake/support.ts";
+import { botlakeError, clean, crashed, harness, run, until } from "../supervisor-harness.ts";
 
 const alphaPath = "/w/alpha";
 const betaPath = "/w/beta";

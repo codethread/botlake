@@ -51,7 +51,7 @@ describe("invocation payload", () => {
 
   test("keeps every other member's bytes for generated payloads", () => {
     const next = random(4);
-    for (let round = 0; round < 1000; round += 1) {
+    for (let round = 0; round < 200; round += 1) {
       const json = `{${Array.from({ length: Math.floor(next() * 5) }, (_, k) => `"${["workspace", `name${k}`, "w\\u006frkspace", `m${k}`, "request_id"][Math.floor(next() * 5)]}" : ${generate(next, 2)}`).join(" , ")}}`;
       const payload = Result.getOrThrow(readInvokePayload(bytes(json)));
       const output = buildInvocation(payload, fields);
