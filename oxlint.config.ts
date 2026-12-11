@@ -33,6 +33,12 @@ const supervisorOverride: NonNullable<OxlintConfig["overrides"]>[number] = {
   },
 };
 
+const ambientModuleOverride: NonNullable<OxlintConfig["overrides"]>[number] = {
+  files: ["plugins/mail/claude.ts"],
+  // Claude's hook engine provides this ambient module, not the npm registry.
+  rules: { "package-seam/listed-imports": ["error", "claude-code"] },
+};
+
 const runtimeModules = [
   "node:*",
   "!node:path",
@@ -411,9 +417,12 @@ export default defineConfig({
     "effecttsgo/strict-effect-provide": "off",
     "effecttsgo/unsafe-effect-type-assertion": "off",
     "unit-budget/no-masking": "error",
+    // Applies to every authored file, tests and fixtures included.
+    "package-seam/listed-imports": "error",
   },
   overrides: [
     supervisorOverride,
+    ambientModuleOverride,
     {
       files: [
         "**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",

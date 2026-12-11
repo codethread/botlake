@@ -8,6 +8,7 @@
     "xstate": "5.33.3"
   },
   "devDependencies": {
+    "@botlake/core": "workspace:*",
     "@types/bun": "1.4.4"
   }
 }
