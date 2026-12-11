@@ -16,7 +16,7 @@
     "lint": "bun --bun effect-tsgo oxlint -c oxlint.config.ts --deny-warnings . .botlake",
     "lint:fix": "bun --bun effect-tsgo oxlint -c oxlint.config.ts --fix --deny-warnings . .botlake",
     "typecheck": "effect-tsgo tsc --build tsconfig.check.json",
-    "check": "bun run changelog:check && bun run typecheck && bun run lint && bun run format:check && knip --no-progress && knip --strict --dependencies --workspace ./cli/botlake --no-progress",
+    "check": "bun run changelog:check && bun run typecheck && bun run lint && bun run format:check && knip --no-progress",
     "changelog": "bun scripts/changelog.ts query",
     "changelog:generate": "bun scripts/changelog.ts generate",
     "changelog:check": "bun scripts/changelog.ts check",

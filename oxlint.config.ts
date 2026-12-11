@@ -1,7 +1,37 @@
+import { readFileSync } from "node:fs";
+
 import { recommended, strict } from "@effect/tsgo/oxlint-presets";
 import { defineConfig, type OxlintConfig } from "oxlint";
+import { z } from "zod";
 
 import { boundaryOverrides, pending } from "./tooling/effect-policy.ts";
+
+const manifestSchema = z.object({
+  name: z.string(),
+  dependencies: z.record(z.string(), z.string()).optional(),
+  peerDependencies: z.record(z.string(), z.string()).optional(),
+  optionalDependencies: z.record(z.string(), z.string()).optional(),
+});
+const supervisorManifest = manifestSchema.parse(
+  JSON.parse(readFileSync(new URL("cli/botlake/package.json", import.meta.url), "utf8")),
+);
+const supervisorOverride: NonNullable<OxlintConfig["overrides"]>[number] = {
+  files: ["cli/botlake/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
+  excludeFiles: [
+    "cli/botlake/test/**",
+    "**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+    "**/*_{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
+  ],
+  rules: {
+    "package-seam/declared-imports": [
+      "error",
+      supervisorManifest.name,
+      ...Object.keys(supervisorManifest.dependencies ?? {}),
+      ...Object.keys(supervisorManifest.peerDependencies ?? {}),
+      ...Object.keys(supervisorManifest.optionalDependencies ?? {}),
+    ],
+  },
+};
 
 const runtimeModules = [
   "node:*",
@@ -360,6 +390,7 @@ export default defineConfig({
     "./scripts/oxlint-effect.ts",
     "./scripts/oxlint-budget.ts",
     "./scripts/oxlint-policy.ts",
+    "./scripts/oxlint-package.ts",
   ],
   rules: {
     "effecttsgo/unstable-api-usage": "error",
@@ -370,6 +401,7 @@ export default defineConfig({
     "unit-budget/no-masking": "error",
   },
   overrides: [
+    supervisorOverride,
     {
       files: authors,
       excludeFiles: [...support, ...pending],
