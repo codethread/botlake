@@ -13,3 +13,5 @@
 - [7. An npm-v tag publishes the runtime from GitHub Actions](adr/0007-tag-publishes-npm.md)
 - [8. One command releases the runtime and the plugins](adr/0008-one-command-release.md)
 - [9. The same command releases the CLIs](adr/0009-cli-release-command.md)
+- [10. Botlake is an Effect repo](adr/0010-effect-repo.md)
+- [11. Extensions have two authoring APIs](adr/0011-two-extension-apis.md)
