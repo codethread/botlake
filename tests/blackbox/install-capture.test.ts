@@ -22,7 +22,8 @@ test("compiled install adapter drains one bounded pipe without leaking inherited
     const fakeBun = join(dir, "bin", "bun");
     await copyFile(fixture, fakeBun);
     await chmod(fakeBun, 0o700);
-    const { addon } = await buildRust(["--release"]);
+    const addon =
+      process.env["BOTLAKE_TEST_RELEASE_ADDON"] ?? (await buildRust(["--release"])).addon;
     const bin = join(dir, "probe");
     await compileNativeBun("test/install-capture-probe.ts", bin, addon);
     const result = spawnSync(bin, [dir], {

@@ -80,6 +80,7 @@ async function prepare(tree: string, version: string, origin: Origin): Promise<P
   const versions = await pluginVersions((path) => readFile(join(tree, path), "utf8"));
   await setVersion(tree, [...versions.keys()], version);
   const source = commitAll(tree, `chore(plugins): release plugins ${version}`);
+  await install(tree);
   await checkCommit(tree, source, queued(["mise", "run", "verify"]));
   const built = await build(origin.repo, tree);
   await step(

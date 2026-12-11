@@ -18,7 +18,7 @@ const dummyEndpoint = "http://127.0.0.1:1/v1/traces";
 test("compiled admin commands leave the supervisor graph unevaluated", async () => {
   const host = await system();
   try {
-    const { addon } = await buildRust(["--quiet"]);
+    const addon = process.env["BOTLAKE_TEST_DEV_ADDON"] ?? (await buildRust(["--quiet"])).addon;
     const stagedAddon = join(host.dir, "botlake-native.node");
     await copyFile(addon, stagedAddon);
     const probe = join(host.dir, "botlake-probe");

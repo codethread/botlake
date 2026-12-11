@@ -22,6 +22,8 @@ const builds = join(tmpdir(), "botlake-cli-builds");
  * first process to claim the owner file builds; the others wait for its result.
  */
 export async function builtCli(): Promise<string> {
+  const prepared = process.env["BOTLAKE_TEST_BUILD_BIN"];
+  if (prepared !== undefined) return prepared;
   const dir = join(builds, runKey(testRun()));
   const bin = join(dir, "bin");
   const result = join(dir, "result");

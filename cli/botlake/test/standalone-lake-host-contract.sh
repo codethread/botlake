@@ -7,14 +7,19 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../../.."
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/lh.XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 
-cargo build --manifest-path cli/Cargo.toml --locked --package botlake-node --target-dir "$PWD/cli/target"
-case "$(uname -s)" in
-  Darwin) suffix=dylib ;;
-  Linux) suffix=so ;;
-  *) echo 'Lake host contracts require Darwin or Linux' >&2; exit 1 ;;
-esac
+if [[ ${BOTLAKE_TEST_DEV_ADDON+x} == x ]]; then
+  addon=$BOTLAKE_TEST_DEV_ADDON
+else
+  cargo build --manifest-path cli/Cargo.toml --locked --package botlake-node --target-dir "$PWD/cli/target"
+  case "$(uname -s)" in
+    Darwin) suffix=dylib ;;
+    Linux) suffix=so ;;
+    *) echo 'Lake host contracts require Darwin or Linux' >&2; exit 1 ;;
+  esac
+  addon="cli/target/debug/libbotlake_node.$suffix"
+fi
 mkdir -p "$scratch/addon" "$scratch/probe-bin"
-cp "cli/target/debug/libbotlake_node.$suffix" "$scratch/addon/botlake-native.node"
+cp "$addon" "$scratch/addon/botlake-native.node"
 cc -std=c11 -Wall -Wextra -Werror cli/botlake/test/fixtures/lake-host/exec-probe.c -o "$scratch/probe-bin/bun"
 
 # Pass an unrelated fd through the watchdog, leaving it inheritable in the test supervisor.

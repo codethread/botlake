@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "..");
 
@@ -15,10 +15,18 @@ export const bunCompileFlags = [
   "--no-compile-autoload-bunfig",
 ];
 
-export async function buildCli(destination: string, profile: "dev" | "release" = "release") {
+export async function buildCli(
+  destination: string,
+  profile: "dev" | "release" = "release",
+  addonSnapshot?: string,
+) {
   const output = resolve(destination);
   await mkdir(output, { recursive: true });
   const { bl, addon } = await buildRust([profile === "release" ? "--release" : "--quiet"]);
+  if (addonSnapshot !== undefined) {
+    await mkdir(dirname(resolve(addonSnapshot)), { recursive: true });
+    await copyFile(addon, resolve(addonSnapshot));
+  }
   await run(["install", "-m", "755", bl, join(output, "bl")], root);
   // Both CLIs use the same build ID, stamped by bl.
   const version: unknown = JSON.parse(await run([bl, "--version"], root));
@@ -131,4 +139,9 @@ async function run(argv: string[], cwd: string, env = process.env): Promise<stri
   return stdout;
 }
 
-if (import.meta.main) await buildCli(join(root, "out"));
+if (import.meta.main) {
+  const [destination = join(root, "out"), profile = "release", addonSnapshot] = Bun.argv.slice(2);
+  if (profile !== "dev" && profile !== "release")
+    throw new Error("Expected dev or release profile");
+  await buildCli(destination, profile, addonSnapshot);
+}

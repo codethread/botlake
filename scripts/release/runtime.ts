@@ -37,6 +37,7 @@ async function prepare(tree: string, version: string, origin: Origin): Promise<P
   await setVersion(tree, manifests, version);
   await writeFile(changelogPath, changelog.replace("\n## Unreleased\n", `\n## ${version}\n`));
   const released = commitAll(tree, `chore(release): release runtime ${version}`);
+  await install(tree);
   await checkCommit(tree, released, queued(["mise", "run", "verify"]));
   const archives = await packTwice(origin.repo, tree, released);
   await step(

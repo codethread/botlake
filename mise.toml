@@ -64,15 +64,50 @@ botlake status >/dev/null || {
 env -u BL_WORKSPACE botlake lake start
 '''
 
-[tasks.verify]
-description = "Run every check: types, lint, format, changelog, Rust lints, Cargo, supervisor and blackbox tests"
-depends = ["prepare"]
+[tasks.format]
+description = "Format TypeScript and Rust"
+run = ["bun run format", "cargo fmt --manifest-path cli/Cargo.toml --all"]
+
+[tasks."format:check"]
+hide = true
+description = "Check formatting without changing files"
+run = ["bun run format:check", "cargo fmt --manifest-path cli/Cargo.toml --all --check"]
+
+[tasks.lint]
+description = "Check lint, package dependencies and Rust Clippy"
 run = [
-  "bun run check",
-  "bun run check:rust",
+  "bun run lint",
+  "bun run -- knip --no-progress",
+  "cargo clippy --manifest-path cli/Cargo.toml --workspace --locked --all-targets -- -D warnings",
+]
+
+[tasks.types]
+description = "Typecheck the whole workspace"
+run = "bun run typecheck"
+
+[tasks.build]
+description = "Build release and test CLIs, native addon and plugins"
+run = [
+  "bun scripts/build-cli.ts out release out/test-addons/release.node",
+  "bun scripts/build-cli.ts out/test-cli dev out/test-addons/dev.node",
+  "bun scripts/plugins.ts",
+]
+
+[tasks."test:blackbox"]
+description = "Run all process contracts, compatibility and disposable smokes"
+depends = ["build"]
+run = "bash scripts/check-blackbox.sh"
+
+[tasks.verify]
+description = "Check formatting, lint, types, changelog, builds and every deterministic suite"
+run = [
+  "mise run format:check",
+  "mise run lint",
+  "mise run types",
+  "bun run changelog:check",
   "cargo test --manifest-path cli/Cargo.toml --workspace --locked",
-  "bun run test:botlake",
-  "bun run test",
+  "mise run test:unit",
+  "mise run test:blackbox",
 ]
 
 [tasks."verify:supervisor"]

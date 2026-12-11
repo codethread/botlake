@@ -321,9 +321,10 @@ exec ${Bun.which("brew")} "$@"`,
     origin,
     "HEAD:refs/heads/main",
     `${dist}:refs/heads/dist-plugins`,
-    ...tags.map((tag) => `refs/tags/${tag}`),
+    ...[...new Set([...tags, "v0.3.4"])].map((tag) => `refs/tags/${tag}`),
     ...tags.map((tag) => `refs/tags/${tag}^{commit}:refs/closed/${tag}`),
   );
+  log(`compat tag: ${git(origin, "show-ref", "--verify", "refs/tags/v0.3.4")}`);
   git(dir, "clone", "--quiet", origin, repo);
   git(repo, "config", "user.name", "Release smoke");
   git(repo, "config", "user.email", "smoke@example.invalid");
