@@ -9,6 +9,8 @@
         "scripts/mail-graph/!({fixture,peers}).ts",
         "scripts/profiling/ts-hotpaths.ts",
         "cli/crates/custody/proof/{run,probe}.ts",
+        // Installed as the external lake's startup entry by the cutover rehearsal.
+        "tests/blackbox/fixtures/cutover/linked-consumer/lake.ts",
       ],
       // Follow the same config as the Effect launcher, not just Knip's default Oxlint filename.
       "oxlint": { "config": "oxlint.config.ts" },

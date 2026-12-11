@@ -2,6 +2,7 @@
 
 - [Overview, development and limits](overview.md)
 - [Roll back a CLI release](cli-release.md)
+- [Replace or recover a source-linked lake](core-cutover.md)
 
 ## Decisions
 

@@ -84,6 +84,84 @@ function watchdog(ms: number | undefined) {
   return ms === undefined ? {} : { timeout: ms, killSignal: "SIGKILL" as const };
 }
 
+export async function startFixtureSupervisor(
+  botlakeBin: string,
+  env: Env,
+  logPath: string,
+  stopCli: (signal: AbortSignal) => Promise<unknown>,
+): Promise<Supervisor> {
+  // Keep diagnostics without waiting for stderr EOF from any descendants.
+  const stderr = Bun.file(logPath);
+  const daemon = Bun.spawn([botlakeBin, "start"], {
+    env,
+    stdout: "pipe",
+    stderr,
+  });
+  const running = () => daemon.exitCode === null && daemon.signalCode === null;
+  const kill = () => {
+    if (running()) daemon.kill("SIGKILL");
+  };
+  const reader = daemon.stdout.getReader();
+  const readReady = async () => {
+    const expected = '{"ready":true}\n';
+    let line = "";
+    while (line.length < expected.length) {
+      const { done, value } = await reader.read();
+      if (done) throw new Error("EOF before the supervisor ready line");
+      // Check the exact bytes through LF and reject a bad prefix without buffering more.
+      line += Buffer.from(value).toString("latin1", 0, expected.length - line.length);
+      if (!expected.startsWith(line))
+        throw new Error(`Invalid supervisor ready line: ${JSON.stringify(line)}`);
+    }
+  };
+  try {
+    await within(readReady(), 10_000, "No supervisor ready line within 10 s");
+  } catch (cause) {
+    kill();
+    await daemon.exited;
+    throw new Error(`${botlakeBin} start did not become ready:\n${await stderr.text()}`, {
+      cause,
+    });
+  } finally {
+    reader.releaseLock();
+  }
+
+  async function stop(issueStop?: () => Promise<void>): Promise<void> {
+    const admin = new AbortController();
+    const stopAndWait = async () => {
+      if (running()) {
+        if (issueStop === undefined) await stopCli(admin.signal);
+        else await issueStop();
+      }
+      await daemon.exited;
+    };
+    try {
+      await within(stopAndWait(), 20_000, `Supervisor ${daemon.pid} did not stop within 20 s`);
+    } catch (error) {
+      admin.abort();
+      // Signal only our daemon. Give this independent shutdown the full 10 s lake
+      // stop budget plus time for custody cleanup before escalating to SIGKILL.
+      if (running()) {
+        daemon.kill("SIGTERM");
+        const timer = setTimeout(kill, 20_000);
+        try {
+          await daemon.exited;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+      throw error;
+    }
+    if (daemon.signalCode !== null || daemon.exitCode !== 0)
+      throw new Error(
+        `Supervisor ${daemon.pid} exited ${daemon.signalCode ?? String(daemon.exitCode)}:\n${await stderr.text()}`,
+      );
+  }
+
+  let stopping: Promise<void> | undefined;
+  return { pid: daemon.pid, stop: (issueStop) => (stopping ??= stop(issueStop)), kill };
+}
+
 async function within<T>(pending: Promise<T>, ms: number, message: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -197,79 +275,13 @@ async function setup(dir: string, bins: Executables, options: FixtureOptions): P
   };
 
   let supervisorCount = 0;
-  async function startSupervisor(supervisorEnv: Env): Promise<Supervisor> {
-    // Keep diagnostics without waiting for stderr EOF from any descendants.
-    const stderr = Bun.file(join(dir, `supervisor-${++supervisorCount}.stderr`));
-    const daemon = Bun.spawn([botlakeBin, "start"], {
-      env: supervisorEnv,
-      stdout: "pipe",
-      stderr,
-    });
-    const running = () => daemon.exitCode === null && daemon.signalCode === null;
-    const kill = () => {
-      if (running()) daemon.kill("SIGKILL");
-    };
-    const reader = daemon.stdout.getReader();
-    const readReady = async () => {
-      const expected = '{"ready":true}\n';
-      let line = "";
-      while (line.length < expected.length) {
-        const { done, value } = await reader.read();
-        if (done) throw new Error("EOF before the supervisor ready line");
-        // Check the exact bytes through LF and reject a bad prefix without buffering more.
-        line += Buffer.from(value).toString("latin1", 0, expected.length - line.length);
-        if (!expected.startsWith(line))
-          throw new Error(`Invalid supervisor ready line: ${JSON.stringify(line)}`);
-      }
-    };
-    try {
-      await within(readReady(), 10_000, "No supervisor ready line within 10 s");
-    } catch (cause) {
-      kill();
-      await daemon.exited;
-      throw new Error(`${botlakeBin} start did not become ready:\n${await stderr.text()}`, {
-        cause,
-      });
-    } finally {
-      reader.releaseLock();
-    }
-
-    async function stop(issueStop?: () => Promise<void>): Promise<void> {
-      const admin = new AbortController();
-      const stopAndWait = async () => {
-        if (running()) {
-          if (issueStop === undefined)
-            await run(botlakeBin, ["stop"], true, supervisorEnv, admin.signal);
-          else await issueStop();
-        }
-        await daemon.exited;
-      };
-      try {
-        await within(stopAndWait(), 20_000, `Supervisor ${daemon.pid} did not stop within 20 s`);
-      } catch (error) {
-        admin.abort();
-        // Signal only our daemon. Give this independent shutdown the full 10 s lake
-        // stop budget plus time for custody cleanup before escalating to SIGKILL.
-        if (running()) {
-          daemon.kill("SIGTERM");
-          const timer = setTimeout(kill, 20_000);
-          try {
-            await daemon.exited;
-          } finally {
-            clearTimeout(timer);
-          }
-        }
-        throw error;
-      }
-      if (daemon.signalCode !== null || daemon.exitCode !== 0)
-        throw new Error(
-          `Supervisor ${daemon.pid} exited ${daemon.signalCode ?? String(daemon.exitCode)}:\n${await stderr.text()}`,
-        );
-    }
-
-    let stopping: Promise<void> | undefined;
-    return { pid: daemon.pid, stop: (issueStop) => (stopping ??= stop(issueStop)), kill };
-  }
+  const startSupervisor = (supervisorEnv: Env) =>
+    startFixtureSupervisor(
+      botlakeBin,
+      supervisorEnv,
+      join(dir, `supervisor-${++supervisorCount}.stderr`),
+      (signal) => run(botlakeBin, ["stop"], true, supervisorEnv, signal),
+    );
 
   async function run(
     binary: string,
