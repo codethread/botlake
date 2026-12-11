@@ -50,15 +50,18 @@ interface PiResults {
   session_shutdown: void;
   agent_start: void;
   agent_end: void;
-  before_agent_start: { systemPrompt: string };
+  before_agent_start: { systemPrompt: string } | { message: PiMessage };
   tool_result: { content: ToolContent[] };
 }
 
+interface PiMessage {
+  customType: string;
+  content: string;
+  display: boolean;
+}
+
 interface PiApi {
-  sendMessage(
-    message: { customType: string; content: string; display: boolean },
-    options: { triggerTurn: true },
-  ): void;
+  sendMessage(message: PiMessage, options: { triggerTurn: true }): void;
   on<K extends keyof PiEvents>(
     event: K,
     handler: (
@@ -78,6 +81,11 @@ interface Session {
   // Mail stays inactive until the lake's version check passes.
   checked: boolean;
   checking: Promise<boolean> | undefined;
+  failedChecks: number;
+  // Until then, prompts and tool results go ahead without waiting for another check.
+  nextCheckAt: number;
+  // An outage the session has not been told about yet.
+  outage: string | undefined;
 }
 
 export default function mailExtension(pi: PiApi): void {
@@ -105,15 +113,32 @@ export default function mailExtension(pi: PiApi): void {
         if (notice !== "") ctx.ui.notify(notice, "warning");
         return active;
       })
+      .catch((error: unknown) => {
+        current.failedChecks += 1;
+        // Startup is often the only busy moment, so the first prompt checks again at once.
+        if (current.failedChecks > 1)
+          current.nextCheckAt = Date.now() + retryPause(current.failedChecks);
+        if (current.failedChecks === 2) current.outage = errorMessage(error);
+        throw error;
+      })
       .finally(() => {
         current.checking = undefined;
       }));
   };
-  // Each active hook can recover from a busy startup, but no pending check admits Mail.
+  // Hooks can recover from a busy startup, but no pending check admits Mail.
   const activeSession = async (ctx: PiContext) => {
     const current = session;
-    if (!isCurrent(current, ctx) || !(await checkSupport(current, ctx).catch(() => false))) return;
+    if (!isCurrent(current, ctx)) return;
+    if (!current.checked && Date.now() < current.nextCheckAt) return;
+    if (!(await checkSupport(current, ctx).catch(() => false))) return;
     return isCurrent(current, ctx) ? current : undefined;
+  };
+  // A message stays in the transcript, so one tells the model even where Pi has no UI.
+  const reportOutage = (ctx: PiContext) => {
+    if (!isCurrent(session, ctx) || session.outage === undefined) return;
+    const content = `Mail unavailable: ${session.outage}. If the lake recovers, new mail appears after a later tool call.`;
+    session.outage = undefined;
+    return { message: { customType: "botlake-mail", content, display: true } };
   };
   pi.on("session_shutdown", stop);
   pi.on("session_start", async (_, ctx) => {
@@ -134,6 +159,9 @@ export default function mailExtension(pi: PiApi): void {
       handedOff: [],
       checked: false,
       checking: undefined,
+      failedChecks: 0,
+      nextCheckAt: 0,
+      outage: undefined,
     };
     session = current;
     await checkSupport(current, ctx).catch(() => false);
@@ -161,7 +189,7 @@ export default function mailExtension(pi: PiApi): void {
 
   pi.on("before_agent_start", async (event, ctx) => {
     const current = await activeSession(ctx);
-    if (!isCurrent(current, ctx)) return;
+    if (!isCurrent(current, ctx)) return reportOutage(ctx);
     const instruction = mailInstruction(current.box);
     if (event.systemPromptOptions !== undefined) {
       event.systemPromptOptions.sections["botlake-mail"] = instruction;
@@ -230,11 +258,7 @@ async function watchIdleMail(
       if (misses === WARN_AFTER)
         ctx.ui.notify(`Mail unavailable: ${errorMessage(error)}`, "warning");
     }
-    const pause = Math.min(
-      RETRY_MS * 2 ** misses,
-      MAX_RETRY_MS,
-      (expiresAt ?? Infinity) - Date.now(),
-    );
+    const pause = Math.min(retryPause(misses), (expiresAt ?? Infinity) - Date.now());
     if (!isCurrent() || pause <= 0) return;
     try {
       await delay(pause, undefined, { signal, ref: false });
@@ -242,6 +266,10 @@ async function watchIdleMail(
       if (!signal.aborted) throw error;
     }
   }
+}
+
+function retryPause(misses: number): number {
+  return Math.min(RETRY_MS * 2 ** misses, MAX_RETRY_MS);
 }
 
 // The idle watcher's handoff and tool results share a lane from poll through receipt.

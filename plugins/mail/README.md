@@ -30,6 +30,10 @@ codex plugin marketplace add "$PWD/out/plugins" && codex plugin add botlake-mail
 
 Needs Bun, `botlake` and `bl` on `PATH` (`BL_BIN` overrides `bl`). Codex asks to trust the hooks via `/hooks`. Don't also load the adapter per run (`pi -e`, `codex --config hooks.*`): it would run twice. Sessions outside a lake that selects Mail stay silent.
 
+## Repeated notices
+
+Claude Code and Codex drop a hook's output if it runs past five seconds. On a slow machine the plugin gives up recording delivery before then, so the same mail can be announced again after the next tool call. A repeated notice is not a new message.
+
 ## Lake requirements
 
 The plugin needs Mail 0.7.4 or later (`MIN_MAIL_VERSION` in `client.ts`). Once per session it reads the lake's Mail version with `botlake lake info`, or from Mail's `package.json` on lakes that predate the `version` field. In a lake whose Mail is older, the plugin stays off for the rest of the session and shows one line, for example:
@@ -38,7 +42,7 @@ The plugin needs Mail 0.7.4 or later (`MIN_MAIL_VERSION` in `client.ts`). Once p
 Botlake mail is off for this session: lake dots runs Mail 0.7.0, this plugin needs 0.7.4 or later. Upgrade the lake's @botlake packages, then run: botlake lake restart --workspace /path/to/dots
 ```
 
-Claude Code and Codex show it at startup, Pi as a warning and Paseo Mail in its plugin log. Upgrade the lake, restart it, then start a new session. If the lake can't be checked, for example because it isn't running, the plugin checks again later and reports an outage as usual. Maintainers raise the minimum by hand only when the plugin starts sending a Mail command that older lakes lack; release versions alone don't change it.
+Claude Code and Codex show it at startup, Pi as a warning and Paseo Mail in its plugin log. Upgrade the lake, restart it, then start a new session. If the lake can't be checked, for example because it isn't running, the plugin checks again later and reports an outage as usual. Pi adds one `Mail unavailable` message to the session, headless or not, and spaces later checks up to a minute apart so prompts and tools don't wait on each one. Maintainers raise the minimum by hand only when the plugin starts sending a Mail command that older lakes lack; release versions alone don't change it.
 
 ## Mail at an idle prompt
 

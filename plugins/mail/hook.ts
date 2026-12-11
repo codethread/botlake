@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -12,6 +12,7 @@ import {
   MailTimeout,
   openMailbox,
   pollMail,
+  promptMs,
   reportDelivery,
   traceMail,
   waitMail,
@@ -46,6 +47,10 @@ const hookInput = z.discriminatedUnion("hook_event_name", [
     ids: z.array(z.string()),
   }),
 ]);
+
+// A second inside the hosts' 5 s hook limit (hooks.json), for process start and exit. Fixed,
+// whatever BL_MAIL_PROMPT_MS allows a single answer.
+const RECEIPT_DEADLINE_MS = 4000;
 
 const supportSchema = z.object({ active: z.boolean(), notice: z.string() });
 
@@ -116,8 +121,11 @@ try {
             },
       );
       written = true;
-      // Record the handoff only after the host has the notice; a failed report leaves mail eligible.
-      if (poll.ids.length > 0) await reportDelivery(box, poll.ids);
+      // The host accepts the notice only if this process exits within its limit, so a skipped or
+      // failed receipt leaves mail eligible: a repeated notice is better than a lost one.
+      const remainingMs = Math.floor(RECEIPT_DEADLINE_MS - performance.now());
+      if (poll.ids.length > 0 && remainingMs > 0)
+        await reportDelivery(box, poll.ids, Math.min(promptMs(box), remainingMs));
     }
   }
 } catch (error) {
@@ -134,7 +142,8 @@ function busy(error: unknown): object | undefined {
 }
 
 // Hook processes are short-lived, so the session's verdict is kept in a temp file. SessionStart
-// checks afresh; other events check only when no verdict exists, as after a plugin update.
+// checks afresh, first dropping the old verdict so that a failed check cannot leave it in force;
+// other events check only when no verdict exists.
 async function sessionSupport(
   box: Mailbox,
   sessionId: string,
@@ -143,7 +152,8 @@ async function sessionSupport(
   const key = createHash("sha256").update(`${provider}\0${sessionId}\0${box.workspace}`);
   const directory = join(tmpdir(), "botlake-mail");
   const file = join(directory, `${key.digest("hex").slice(0, 32)}.json`);
-  if (!fresh) {
+  if (fresh) await rm(file, { force: true });
+  else {
     const saved = await readFile(file, "utf8").catch(() => null);
     if (saved !== null) return { ...supportSchema.parse(JSON.parse(saved)), checked: false };
   }

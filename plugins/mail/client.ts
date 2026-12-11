@@ -164,8 +164,12 @@ export async function waitMail(
   return summarize(box, response);
 }
 
-export async function reportDelivery(box: Mailbox, ids: string[]): Promise<void> {
-  receiptSchema.parse(await invokeMail(box, { command: "delivered", ids }, promptMs(box)));
+export async function reportDelivery(
+  box: Mailbox,
+  ids: string[],
+  timeoutMs = promptMs(box),
+): Promise<void> {
+  receiptSchema.parse(await invokeMail(box, { command: "delivered", ids }, timeoutMs));
 }
 
 export async function traceMail(box: Mailbox, observation: Record<string, unknown>): Promise<void> {
@@ -182,8 +186,8 @@ export async function traceMail(box: Mailbox, observation: Record<string, unknow
   }
 }
 
-// Tests override the two-second foreground limit to separate behavior from speed.
-function promptMs(box: Mailbox): number {
+/** How long a session waits for one answer. Tests raise it to separate behavior from speed. */
+export function promptMs(box: Mailbox): number {
   const configured = box.env["BL_MAIL_PROMPT_MS"];
   return configured === undefined ? 2000 : promptMsSchema.parse(configured);
 }
