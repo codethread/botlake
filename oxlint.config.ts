@@ -4,7 +4,12 @@ import { recommended, strict } from "@effect/tsgo/oxlint-presets";
 import { defineConfig, type OxlintConfig } from "oxlint";
 import { z } from "zod";
 
-import { boundaryOverrides, pending } from "./tooling/effect-policy.ts";
+import {
+  asyncMessage as message,
+  boundaryOverrides,
+  pending,
+  strictGlobals,
+} from "./tooling/effect-policy.ts";
 
 const manifestSchema = z.object({
   name: z.string(),
@@ -360,8 +365,6 @@ const support = [
   "**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
   "**/*_{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
 ];
-const message =
-  "Use Effect composition instead of raw Promise, timer or unmanaged fiber operations.";
 const properties = [
   ...["all", "allSettled", "any", "race", "reject", "resolve", "withResolvers"].map((property) => ({
     object: "Promise",
@@ -388,18 +391,6 @@ const properties = [
   { object: "Bun", property: "sleepSync", message },
   { object: "AbortSignal", property: "timeout", message },
 ];
-const globals = [
-  "AbortController",
-  "setTimeout",
-  "setInterval",
-  "setImmediate",
-  "clearTimeout",
-  "clearInterval",
-  "queueMicrotask",
-  "globalThis",
-].map((name) => ({ name, message }));
-globals.push({ name: "console", message: "Use Effect.log and its siblings." });
-
 export default defineConfig({
   extends: [baseline, recommended],
   plugins: [...basePlugins, ...(recommended.plugins ?? [])],
@@ -472,7 +463,7 @@ export default defineConfig({
         "lake-policy/no-effect-run": "error",
         "lake-policy/no-forbidden-imports": "error",
         "no-restricted-properties": ["error", ...properties],
-        "no-restricted-globals": ["error", ...globals],
+        "no-restricted-globals": ["error", ...strictGlobals],
       },
     },
     ...boundaryOverrides,

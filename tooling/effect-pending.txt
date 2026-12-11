@@ -112,7 +112,6 @@ packages/core/src/index.ts
 packages/core/src/runtime/bins.ts
 packages/core/src/runtime/cli.ts
 packages/core/src/runtime/client.ts
-packages/core/src/runtime/clock.ts
 packages/core/src/runtime/context.ts
 packages/core/src/runtime/custody.ts
 packages/core/src/runtime/eval.ts
@@ -124,7 +123,6 @@ packages/core/src/runtime/priming.ts
 packages/core/src/runtime/protocol.ts
 packages/core/src/runtime/runner.ts
 packages/core/src/runtime/runtime.ts
-packages/core/src/runtime/scheduler.ts
 packages/core/src/runtime/worker.ts
 
 # packages/native-session

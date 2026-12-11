@@ -5,6 +5,7 @@ import { z } from "zod";
 import { Fault, requireValue } from "../core/json.ts";
 import { decodeNamedQuery } from "../core/query.ts";
 import type { Graph, GraphEvent } from "../core/store.ts";
+import type { Scheduler } from "../wakes/scheduler.ts";
 import { createActivationHost } from "./activation-host.ts";
 import { Bins } from "./bins.ts";
 import { parseArgs, type Command } from "./cli.ts";
@@ -13,7 +14,6 @@ import type { Context, Invocation, Op, Peers, Processes, Extension } from "./con
 import { runLakeEffect } from "./effect-bridge.ts";
 import { selectPeerCustody } from "./peer-custody-construction.ts";
 import { operationPrimer, validatePriming } from "./priming.ts";
-import type { Scheduler } from "./scheduler.ts";
 import {
   createRegistrations,
   constructStore,
@@ -59,6 +59,8 @@ export class Runtime {
     clock?: Clock;
     processes?: Processes;
     peers?: Peers;
+    /** Reports an unexpected driver failure to the owner of an activated runtime. */
+    onFatal?: (error: Error) => void;
   }) {
     const bins = new Bins();
     const clock = selectClock(options.clock);
@@ -68,9 +70,23 @@ export class Runtime {
     this.graph = constructStore(options.database, clock, (event) => {
       this.publish(event);
     });
-    this.scheduler = constructScheduler(this.graph, clock, (error) => {
-      this.errors.push(error);
-    });
+    let schedulerDefect: Error | undefined;
+    let activated = false;
+    this.scheduler = constructScheduler(
+      this.graph,
+      clock,
+      (error) => {
+        this.errors.push(error);
+      },
+      (error) => {
+        this.errors.push(error);
+        if (schedulerDefect !== undefined) return;
+        schedulerDefect = error;
+        if (!activated) return;
+        this.stopAfterDefect();
+        options.onFatal?.(error);
+      },
+    );
     this.registrations = createRegistrations({
       bins,
       graph: this.graph,
@@ -126,10 +142,12 @@ export class Runtime {
         this.beginStart();
       },
       ready: () => {
+        if (schedulerDefect !== undefined) throw schedulerDefect;
+        activated = true;
         this.phase = "ready";
       },
-      startScheduler: () => {
-        this.scheduler.start();
+      startScheduler: (scope) => {
+        this.scheduler.start(scope);
       },
       stopScheduler: () => this.scheduler.stop(),
       stopping: () => {
@@ -424,6 +442,12 @@ export class Runtime {
   }
 
   // -- Private helpers --
+
+  private stopAfterDefect(): void {
+    void this.stop().catch((error: unknown) => {
+      this.errors.push(error);
+    });
+  }
 
   private createInvocation(
     options: {

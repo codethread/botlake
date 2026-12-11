@@ -3,12 +3,12 @@ import type { z } from "zod";
 import type { Json } from "../core/json.ts";
 import type { NamedQuery } from "../core/query.ts";
 import type { Graph, GraphEvent } from "../core/store.ts";
+import type { Scheduler } from "../wakes/scheduler.ts";
 import type { Bin } from "./bins.ts";
 import type { Command } from "./cli.ts";
 import type { Clock } from "./clock.ts";
 import type { factSchema } from "./custody.ts";
 import type { EventDefinition, EventFrame, EventHandler, EventPhase } from "./events.ts";
-import type { Scheduler } from "./scheduler.ts";
 
 export interface Invocation {
   /** Normalized opaque caller name, or null for an anonymous invocation. */

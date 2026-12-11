@@ -1,6 +1,6 @@
 import type { Graph } from "../core/store.ts";
+import { Scheduler } from "../wakes/scheduler.ts";
 import { systemClock, type Clock } from "./clock.ts";
-import { Scheduler } from "./scheduler.ts";
 
 export function selectClock(clock: Clock | undefined): Clock {
   return clock ?? systemClock;
@@ -9,7 +9,8 @@ export function selectClock(clock: Clock | undefined): Clock {
 export function constructScheduler(
   graph: Graph,
   clock: Clock,
-  report: (error: unknown) => void,
+  report: (error: Error) => void,
+  fatal: (error: Error) => void,
 ): Scheduler {
-  return new Scheduler(graph, clock, report);
+  return new Scheduler(graph, clock, report, fatal);
 }

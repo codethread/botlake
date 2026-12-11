@@ -6,6 +6,10 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 Core adds `defineExtension` for scoped native registrars. Select them alongside existing extensions in `createLake`; import alone starts nothing. Startup validates prerequisites before activation, and both failed startup and shutdown finalize acquired resources in reverse dependency order.
 
+Core records wake handler failures in `Runtime.errors` with the wake key, generation, handler and attempt, retaining the original error as the cause. An unexpected scheduler failure revokes runtime admission and reports the failure to its host instead of leaving a ready runtime that cannot deliver wakes. Existing wake rows, retry times and history still work without a database migration.
+
+A `ctx.scheduler.tick()` call made while a wake handler is starting now requests another pass instead of dispatching recursively. The nested call returns before newly due handlers run. The outer tick still enters those handlers and arms the next deadline before returning.
+
 References retries failed stale-marking writes at the reconnect interval. Until a write succeeds, the source remains offline with a `reference-invalidation` error in its status; retained references may still show their previous status.
 
 `@botlake/core` exports native Effect Schema codecs under `schemas` for JSON values, attributes, predicates, named queries, nodes and graph batches. Use `{ onExcessProperty: "error" }` to reject extra JSON properties. For non-JSON objects, native strict structs ignore inherited extras and reject enumerable symbol keys; existing Graph inputs keep the opposite policy for structs. Existing Zod schema exports stay composable under their original names. Existing graph databases open without a data migration.

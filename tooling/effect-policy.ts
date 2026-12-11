@@ -2,6 +2,8 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { resolve, relative } from "node:path";
 
+import type { OxlintConfig } from "oxlint";
+
 const root = resolve(import.meta.dirname, "..");
 const pendingFile = "tooling/effect-pending.txt";
 const boundariesFile = "tooling/effect-boundaries.txt";
@@ -93,13 +95,29 @@ if (refused.length > 0) throw new Error(`New inline suppressions:\n${refused.joi
 const baseHasList = git("ls-tree", "--name-only", base, "--", pendingFile).trim() !== "";
 if (baseHasList) assertShrinks(historicalEntries(git("show", `${base}:${pendingFile}`)), pending);
 
+export const asyncMessage =
+  "Use Effect composition instead of raw Promise, timer or unmanaged fiber operations.";
+export const strictGlobals = [
+  "AbortController",
+  "setTimeout",
+  "setInterval",
+  "setImmediate",
+  "clearTimeout",
+  "clearInterval",
+  "queueMicrotask",
+  "globalThis",
+].map((name) => ({ name, message: asyncMessage }));
+strictGlobals.push({ name: "console", message: "Use Effect.log and its siblings." });
+
 const boundaries = lines(readFileSync(resolve(root, boundariesFile), "utf8"));
 if (
   new Set(boundaries).size !== boundaries.length ||
   boundaries.some((row, index) => index > 0 && row <= (boundaries[index - 1] ?? ""))
 )
   throw new Error("Effect boundary rows must be unique and sorted");
-export const boundaryOverrides = boundaries.map((row) => {
+export const boundaryOverrides = boundaries.map((row) => boundaryOverride(row));
+
+function boundaryOverride(row: string): NonNullable<OxlintConfig["overrides"]>[number] {
   const [path, role, extra] = row.split(" ");
   if (path === undefined || role === undefined || extra !== undefined)
     throw new Error(`Invalid boundary: ${row}`);
@@ -118,6 +136,16 @@ export const boundaryOverrides = boundaries.map((row) => {
         "effecttsgo/new-promise": "off" as const,
       },
     };
+  if (role === "wake-clock" && path === "packages/core/src/wakes/clock.ts")
+    return {
+      files: [path],
+      rules: {
+        "no-restricted-globals": [
+          "error",
+          ...strictGlobals.filter(({ name }) => name !== "setTimeout" && name !== "clearTimeout"),
+        ],
+      },
+    };
   if (role === "diary-promise" && path.startsWith("extensions/diary/src/"))
     return {
       files: [path],
@@ -127,4 +155,4 @@ export const boundaryOverrides = boundaries.map((row) => {
       },
     };
   throw new Error(`Unknown Effect boundary: ${row}`);
-});
+}

@@ -19,6 +19,10 @@ All notable changes to Botlake CLI are documented in this file.
   - **Breaking:** Scripts that change the lake's launch environment on restart must now pass --replace-env. This replaces it with the caller's entire environment.
   - **Adoption (required):** Upgrade both the CLI and the running supervisor before relying on environment preservation. A new CLI with an old supervisor can clear the lake's launch environment on restart. An old CLI still sends its entire caller environment, even to a new supervisor. Compare cli\_version from botlake --version and botlakeVersion from botlake status with the release that includes this fix.
 
+- Report lake wake driver failures to the supervisor (unrelea)
+
+  An unexpected failure in the durable wake driver exits the affected lake runner with a diagnostic. The supervisor can replace that runner and redeliver from the existing wake rows; a handler failure still records a retry without stopping the lake.
+
 ## 0.4.0 - 2026-12-09
 
 ### Added

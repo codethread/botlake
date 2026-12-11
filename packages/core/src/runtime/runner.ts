@@ -68,6 +68,17 @@ function failure(error: unknown): {
   };
 }
 
+function sendFailure(error: unknown): void {
+  send({
+    v: lakeWireVersion,
+    kind: "failed",
+    generation: launch.generation,
+    phase:
+      currentPhase() === "ready" ? "drain" : currentPhase() === "prepared" ? "activate" : "prepare",
+    error: failure(error),
+  });
+}
+
 async function stop(_reason: "restart" | "stop", finishMs: number): Promise<void> {
   if (phase === "stopped") return;
   void server?.stop(false);
@@ -93,6 +104,11 @@ async function activate(info: Awaited<ReturnType<typeof loadLakeConfig>>): Promi
     workspace: launch.workspace,
     env: launch.env,
     ...botlakeServices(launch.botlakeSocket, launch.workspace),
+    onFatal(error) {
+      sendFailure(error);
+      void output.end();
+      process.exit(1);
+    },
   });
   runtime = activeRuntime;
   await activeRuntime.start(info.config.extensions);
@@ -244,14 +260,7 @@ try {
   }
   await stop("stop", 5_000);
 } catch (error) {
-  send({
-    v: lakeWireVersion,
-    kind: "failed",
-    generation: launch.generation,
-    phase:
-      currentPhase() === "ready" ? "drain" : currentPhase() === "prepared" ? "activate" : "prepare",
-    error: failure(error),
-  });
+  sendFailure(error);
   await server?.stop(true);
   await runtime?.stop().catch(() => {});
   void output.end();

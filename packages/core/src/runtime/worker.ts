@@ -26,6 +26,9 @@ const runtime = new Runtime({
   workspace: data.workspace,
   env: data.env,
   ...botlakeServices(data.botlakeSocket, data.workspace),
+  onFatal(error) {
+    port.postMessage({ fatal: errorFrame(error) });
+  },
 });
 
 const controllers = new Map<string, AbortController>();

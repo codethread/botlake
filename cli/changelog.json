@@ -24,6 +24,14 @@
         "body": "Invalid graph inputs, such as a whitespace-only node title, have new diagnostic text. Error codes and structured details are unchanged.",
         "breaking": [],
         "adoption": []
+      },
+      {
+        "commit": "unreleased",
+        "category": "fixed",
+        "summary": "Report lake wake driver failures to the supervisor",
+        "body": "An unexpected failure in the durable wake driver exits the affected lake runner with a diagnostic. The supervisor can replace that runner and redeliver from the existing wake rows; a handler failure still records a retry without stopping the lake.",
+        "breaking": [],
+        "adoption": []
       }
     ]
   },

@@ -1,3 +1,4 @@
 packages/core/src/compat-r1.ts core-r1-zod
 packages/core/src/runtime/effect-bridge.ts core-bridge
+packages/core/src/wakes/clock.ts wake-clock
 plugins/paseo/shared/lookup.ts zod-abi

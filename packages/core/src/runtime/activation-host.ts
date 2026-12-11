@@ -13,7 +13,7 @@ interface LakeLifecycle {
   collecting(): void;
   beginStart(): void;
   ready(): void;
-  startScheduler(): void;
+  startScheduler(scope: Scope.Scope): void;
   stopScheduler(): Promise<void>;
   stopping(): void;
   closeStore(): Promise<void>;
@@ -152,7 +152,7 @@ export function createActivationHost(lake: LakeLifecycle) {
     for (const work of starts) yield* advance(work);
     yield* advance(
       Effect.sync(() => {
-        lake.startScheduler();
+        lake.startScheduler(scope);
       }),
     );
     yield* Effect.suspend(() => {
