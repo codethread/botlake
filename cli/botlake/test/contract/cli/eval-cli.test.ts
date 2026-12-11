@@ -29,8 +29,8 @@ test("lake eval reports the failed process-group stop as a JSON CLI error", asyn
     server.listen(join(home, "botlake.sock"));
     await once(server, "listening");
 
-    const main = new URL("../src/entrypoints/main.ts", import.meta.url).href;
-    const native = new URL("../src/adapters/native.ts", import.meta.url).href;
+    const main = new URL("../../../src/entrypoints/main.ts", import.meta.url).href;
+    const native = new URL("../../../src/adapters/native.ts", import.meta.url).href;
     // Replace only the addon in this child. The CLI, Jobs adapter, cancellation and reporter are real.
     const child = Bun.spawn(
       [

@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const entry = fileURLToPath(new URL("../src/entrypoints/main.ts", import.meta.url));
+const entry = fileURLToPath(new URL("../../../src/entrypoints/main.ts", import.meta.url));
 
 async function temporary(fn: (root: string) => Promise<void>): Promise<void> {
   const dir = await mkdtemp(join(tmpdir(), "botlake-init-"));

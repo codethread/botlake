@@ -1,0 +1,73 @@
+/**
+ * The 20 ms unit budget, loaded with `bun test --preload` by `mise run test:unit` and nowhere else.
+ *
+ * Bun's `--timeout` only fails a test when its timer gets a turn, so a test that yields to the
+ * event loop and then keeps computing finishes late and still passes, and a timeout argument on
+ * the test overrides the flag. Timing every test here fails on elapsed time instead, whatever
+ * the test did and however it was declared.
+ *
+ * These root hooks run first before and last after a test's own each-hooks, so the budget covers
+ * the body and every `beforeEach`/`afterEach` around it. Import time and `beforeAll` are not
+ * timed: do not park slow work there.
+ */
+import { afterEach, beforeEach, jest } from "bun:test";
+
+const budgetMs = 20;
+// Taken now, so a test that fakes the clock cannot also fake its own duration.
+const now = performance.now.bind(performance);
+
+let startedAt: number | undefined;
+// Set when beforeEach refused to start a sample, so afterEach does not add a second, misleading error.
+let refused = false;
+
+beforeEach(() => {
+  // Before sampling: under fake timers the clock is not wall time, so no sample would mean anything.
+  if (jest.isFakeTimers()) {
+    refused = true;
+    jest.useRealTimers();
+    throw new Error(
+      "unit budget: Bun's fake timers were already on when the test started, for example from a beforeAll. Install them inside the test and call jest.useRealTimers() there; use Effect's TestClock for virtual time.",
+    );
+  }
+  if (startedAt !== undefined) {
+    refused = true;
+    startedAt = undefined;
+    throw new Error(
+      "unit budget: a test started before the previous one finished. Unit tests cannot run concurrently; remove test.concurrent or --concurrent.",
+    );
+  }
+  startedAt = now();
+});
+
+afterEach(() => {
+  const started = startedAt;
+  startedAt = undefined;
+  if (refused) {
+    refused = false;
+    return;
+  }
+  if (started === undefined) {
+    throw new Error(
+      "unit budget: no start time was recorded for this test. Run it with `mise run test:unit`, which loads scripts/unit-budget.ts, and do not start tests concurrently.",
+    );
+  }
+  const elapsed = now() - started;
+  // First, and restoring real timers: fake timers also move the clock, which would read as a
+  // backwards one below, and a later test must not start under them.
+  if (jest.isFakeTimers()) {
+    jest.useRealTimers();
+    throw new Error(
+      "unit budget: the test left Bun's fake timers on. Call jest.useRealTimers() in the test; use Effect's TestClock for virtual time.",
+    );
+  }
+  if (elapsed < 0) {
+    throw new Error(
+      "unit budget: the clock ran backwards during the test, so its duration is unknown. Do not move or fake the clock across a test.",
+    );
+  }
+  if (elapsed > budgetMs) {
+    throw new Error(
+      `unit budget: the test took ${elapsed.toFixed(1)} ms; the budget is ${budgetMs} ms. Make it deterministic and in-memory, split it, or move a real process to a contract or blackbox test.`,
+    );
+  }
+});

@@ -6,11 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { expectProtocol } from "./wire/protocol.ts";
+import { expectProtocol } from "../../wire/protocol.ts";
 
-const main = fileURLToPath(new URL("../src/entrypoints/main.ts", import.meta.url));
-const client = new URL("../src/entrypoints/client.ts", import.meta.url).href;
-const presenter = new URL("../src/entrypoints/output.ts", import.meta.url).href;
+const main = fileURLToPath(new URL("../../../src/entrypoints/main.ts", import.meta.url));
+const client = new URL("../../../src/entrypoints/client.ts", import.meta.url).href;
+const presenter = new URL("../../../src/entrypoints/output.ts", import.meta.url).href;
 
 interface Options {
   readonly mode?: string;
@@ -30,10 +30,7 @@ async function run(home: string, options: Options) {
   const compiled = process.env["BOTLAKE_ADMIN_PROBE"];
   const probe =
     compiled === undefined
-      ? [
-          process.execPath,
-          fileURLToPath(new URL("./contract/listener/admin-probe.ts", import.meta.url)),
-        ]
+      ? [process.execPath, fileURLToPath(new URL("../listener/admin-probe.ts", import.meta.url))]
       : [compiled];
   const args =
     options.args === undefined

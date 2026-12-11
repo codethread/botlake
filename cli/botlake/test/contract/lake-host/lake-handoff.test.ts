@@ -14,11 +14,11 @@ import { join } from "node:path";
 
 import { Cause, Effect, Exit, Layer } from "effect";
 
-import { standaloneLakeHostLayer } from "../src/adapters/standalone-lake-host.ts";
-import { supervisorEnvLayer } from "../src/adapters/supervisor-env.ts";
-import { LakeHost } from "../src/ports/lake-host.ts";
-import { Lease, type LeasePort } from "../src/ports/lease.ts";
-import { hostAdapters } from "./fixtures/host-adapters.ts";
+import { standaloneLakeHostLayer } from "../../../src/adapters/standalone-lake-host.ts";
+import { supervisorEnvLayer } from "../../../src/adapters/supervisor-env.ts";
+import { LakeHost } from "../../../src/ports/lake-host.ts";
+import { Lease, type LeasePort } from "../../../src/ports/lease.ts";
+import { hostAdapters } from "../../fixtures/host-adapters.ts";
 
 function fixture(temp: string, script: string) {
   const workspace = join(temp, "ws");

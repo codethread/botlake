@@ -23,7 +23,7 @@ test("dispatch and invoke spans end at the flushed opener, independent of item c
       const h = yield* harness;
       const member = yield* h.start("/w/alpha");
       let expectedCount: number | undefined;
-      for (const [index, count] of [1, 1_000].entries()) {
+      for (const [index, count] of [1, 100].entries()) {
         const before = spans.length;
         const frameCount = { written: 0 };
         const releaseOpener = Promise.withResolvers<void>();

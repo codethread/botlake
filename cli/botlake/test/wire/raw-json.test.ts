@@ -11,41 +11,39 @@ function valid(input: Uint8Array): boolean {
 }
 
 describe("scan", () => {
-  test("agrees with JSON.parse on generated and mutated texts", () => {
-    const next = random(1);
-    const significant = [
-      '"',
-      "\\",
-      "{",
-      "}",
-      "[",
-      "]",
-      ",",
-      ":",
-      " ",
-      "-",
-      "0",
-      "e",
-      ".",
-      "u",
-      "n",
-    ];
-    for (let round = 0; round < 4000; round += 1) {
-      const json = generate(next, 0);
-      expect(valid(bytes(json))).toBe(true);
+  // The scanner must accept every generated text and give JSON.parse's verdict on a one-character
+  // mutation of it. Each mutation kind runs from four independent seeds, so every case is a small
+  // deterministic slice that replays alone and stays far below the unit budget.
+  const significant = ['"', "\\", "{", "}", "[", "]", ",", ":", " ", "-", "0", "e", ".", "u", "n"];
+  const mutations: Record<string, (json: string, next: () => number) => string> = {
+    "deleting a character": (json, next) => {
       const at = Math.floor(next() * (json.length + 1));
-      const mutated =
-        next() < 0.5
-          ? json.slice(0, at) + json.slice(at + 1)
-          : json.slice(0, at) +
-            significant[Math.floor(next() * significant.length)] +
-            json.slice(at);
-      expect({ mutated, valid: valid(bytes(mutated)) }).toEqual({
-        mutated,
-        valid: parses(mutated),
-      });
-    }
-  });
+      return json.slice(0, at) + json.slice(at + 1);
+    },
+    "inserting a significant character": (json, next) => {
+      const at = Math.floor(next() * (json.length + 1));
+      return (
+        json.slice(0, at) + significant[Math.floor(next() * significant.length)] + json.slice(at)
+      );
+    },
+  };
+  for (const [kind, mutate] of Object.entries(mutations)) {
+    test.each([1, 2, 3, 4])(
+      `agrees with JSON.parse on generated texts after ${kind}, seed %d`,
+      (seed) => {
+        const next = random(seed);
+        for (let round = 0; round < 500; round += 1) {
+          const json = generate(next, 0);
+          expect(valid(bytes(json))).toBe(true);
+          const mutated = mutate(json, next);
+          expect({ mutated, valid: valid(bytes(mutated)) }).toEqual({
+            mutated,
+            valid: parses(mutated),
+          });
+        }
+      },
+    );
+  }
 
   test("checks the number grammar without decoding", () => {
     for (const token of numbers) {

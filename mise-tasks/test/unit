@@ -1,5 +1,37 @@
 #!/usr/bin/env bash
-#MISE description="Run supervisor unit tests; socket and process contracts run separately"
+#MISE description="Run every unit test in the repository; each test must finish within 20 ms"
+#
+# A unit test is any *.test.* file outside the two roots that start real processes or sockets and
+# have their own jobs without this budget: tests/blackbox and the supervisor's
+# cli/botlake/test/contract. Discovery reads the tracked and not-ignored files, so a test in a new
+# package or in .botlake is found without registering it anywhere.
+#
+# The budget is not configurable: this job takes no arguments. scripts/unit-budget.ts times every
+# test and fails any over 20 ms, which --timeout alone would miss when a test yields and then
+# keeps computing, or passes its own timeout argument. Use test:path while developing a slow test.
 set -euo pipefail
-cd cli/botlake
-exec bun test --path-ignore-patterns='test/contract/**'
+
+if [ "$#" -ne 0 ]; then
+  echo "test:unit takes no arguments and always enforces the 20 ms budget." >&2
+  echo "To run one path without the budget while developing: mise run test:path -- <path>" >&2
+  exit 2
+fi
+
+cd "$(git rev-parse --show-toplevel)"
+
+# Bun's own test file names: foo.test.ts, foo_test.ts, foo.spec.ts and foo_spec.ts.
+test_file='[._](test|spec)\.[cm]?[jt]sx?$'
+process_roots='^(tests/blackbox|cli/botlake/test/contract)/'
+files=()
+while IFS= read -r -d '' file; do
+  if [[ $file =~ $test_file && ! $file =~ $process_roots && -f $file ]]; then
+    files+=("./$file")
+  fi
+done < <(git ls-files -z --cached --others --exclude-standard)
+
+if [ "${#files[@]}" -eq 0 ]; then
+  echo "test:unit found no unit test files." >&2
+  exit 1
+fi
+
+exec bun test --timeout 20 --preload ./scripts/unit-budget.ts "${files[@]}"

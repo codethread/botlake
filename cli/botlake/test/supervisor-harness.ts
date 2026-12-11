@@ -65,13 +65,15 @@ export const crashed: MemberExit = { ...clean, code: 1, phase: "ready" };
 /** Lets supervisor fibers and memory-listener promises run. */
 export const tick = Effect.promise(() => Bun.sleep(2));
 
-/** Waits, in real time, for a condition the supervisor reaches asynchronously. */
+/** Polls, yielding to the event loop between reads, for a condition reached asynchronously. */
 export const until = <A>(read: () => A | undefined) =>
   Effect.promise(async () => {
-    for (let attempt = 0; attempt < 500; attempt++) {
+    // A wall-clock bound, so a condition that never arrives fails instead of hanging.
+    const giveUp = performance.now() + 1_000;
+    while (performance.now() < giveUp) {
       const value = read();
       if (value !== undefined) return value;
-      await Bun.sleep(2);
+      await Bun.sleep(0);
     }
     throw new Error("condition not reached");
   });

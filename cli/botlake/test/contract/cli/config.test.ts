@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const main = fileURLToPath(new URL("../src/entrypoints/main.ts", import.meta.url));
+const main = fileURLToPath(new URL("../../../src/entrypoints/main.ts", import.meta.url));
 
 async function botlake(args: readonly string[], env: Readonly<Record<string, string>>) {
   const cwd = await mkdtemp(join(tmpdir(), "bl-config-"));

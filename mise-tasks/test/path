@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+#MISE description="While developing only: run the tests under one local path with no time limit"
+#
+# Takes exactly one path inside this checkout, a test file or a directory, and runs every test
+# below it, including blackbox and contract tests. It loads no budget, so it is the only place a
+# slow test may run: test:unit takes no path and always enforces 20 ms, and a slow test cannot be
+# merged.
+set -euo pipefail
+
+if [ "$#" -ne 1 ] || [[ $1 == -* ]]; then
+  echo "usage: mise run test:path -- <path>" >&2
+  exit 2
+fi
+
+root="$(git rev-parse --show-toplevel)"
+# mise runs file tasks from the project root; resolve the path from where the caller typed it.
+target="$(cd "${MISE_ORIGINAL_CWD:-$PWD}" && realpath -- "$1")"
+case "$target" in
+  "$root" | "$root"/*) ;;
+  *)
+    echo "test:path takes a path inside this checkout, not $1" >&2
+    exit 2
+    ;;
+esac
+
+cd "$root"
+exec bun test --timeout 0 "$target"

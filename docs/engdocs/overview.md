@@ -14,6 +14,8 @@ The Bun supervisor first ships in CLI 0.4.0. What Homebrew installs is whatever 
 
 Blackbox tests in `tests/blackbox` and the `scripts/*-smoke.ts` scripts drive real CLIs against disposable databases. The private `.botlake` workspace dogfoods the packages from this checkout.
 
+A test that starts a real process or socket lives in `tests/blackbox` or the supervisor's `cli/botlake/test/contract`. Every other `*.test.*` file is a unit test and must finish within 20 ms: `mise run test:unit` finds them across the repository and fails any slower one ([`scripts/unit-budget.ts`](../../scripts/unit-budget.ts)), and `mise run test:path -- <path>` runs one path with no limit while you develop.
+
 Botlake began as a port of [millstrand](https://github.com/codethread/millstrand). The [decision records](index.md#decisions) hold the reasons behind the larger design choices.
 
 ## Development

@@ -13,11 +13,11 @@ import { join } from "node:path";
 
 import { Effect, Layer } from "effect";
 
-import { standaloneLakeHostLayer } from "../src/adapters/standalone-lake-host.ts";
-import { supervisorEnvLayer } from "../src/adapters/supervisor-env.ts";
-import { Lease } from "../src/ports/lease.ts";
-import { hostAdapters } from "./fixtures/host-adapters.ts";
-import { makeHarness, run } from "./supervisor-harness.ts";
+import { standaloneLakeHostLayer } from "../../../src/adapters/standalone-lake-host.ts";
+import { supervisorEnvLayer } from "../../../src/adapters/supervisor-env.ts";
+import { Lease } from "../../../src/ports/lease.ts";
+import { hostAdapters } from "../../fixtures/host-adapters.ts";
+import { makeHarness, run } from "../../supervisor-harness.ts";
 
 // Exercise both sides of the port. The fake runner records its actual inherited environment,
 // independently of the caller's captured lake env, at each generation.
