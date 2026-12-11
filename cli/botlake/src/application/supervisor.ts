@@ -393,7 +393,7 @@ const makeSupervisor = Effect.gen(function* () {
     return yield* withLockedMember(request.workspace, request.cwd, (found) =>
       Effect.gen(function* () {
         const event: LifecycleRequest = restart
-          ? { type: "RESTART", env: lakeOptions.success.env ?? null }
+          ? { type: "RESTART", env: lakeOptions.success.env ?? found.env }
           : { type: "STOP", reason: "stop" };
         const settled = yield* members.request(found.path, event, request.requestId);
         if (!restart && settled?.outcome.ok === true) return Result.succeed(memberResult(found));

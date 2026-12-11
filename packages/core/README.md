@@ -92,7 +92,7 @@ Select `priming({ operation: addition })` once to append consumer guidance to CL
 
 ### Workspace configuration
 
-Read `ctx.env.lake` for the environment captured by `botlake lake start|restart`, and `ctx.env.bl` inside an operation for the invoking `bl` or lake eval caller's environment. The namespaces stay separate, including overlapping calls and streams; missing keys are `undefined`. Activation has an empty `env.bl`. Host recovery retains each lake's environment; an explicit lake restart captures it again. Embedded runtimes accept `env` in both the `Runtime` constructor and `invoke` options.
+Read `ctx.env.lake` for the environment captured by `botlake lake start` or replaced by `botlake lake restart --replace-env`, and `ctx.env.bl` inside an operation for the invoking `bl` or lake eval caller's environment. The namespaces stay separate, including overlapping calls and streams; missing keys are `undefined`. Activation has an empty `env.bl`. Crash recovery also keeps the captured environment. Embedded runtimes accept `env` in both the `Runtime` constructor and `invoke` options.
 
 Workspace configuration is an inert `LakeDefinition` exported as `lake` from `.botlake/lake.ts`; `.botlake/package.json` owns its ordinary Bun dependencies. `createLake` preserves the selected extension values and optional `name`. The name defaults to the workspace directory basename. Each standalone lake launches the runner and caller-side evaluator from its own installation, so its lockfile pins core and extension versions independently.
 

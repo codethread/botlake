@@ -12,7 +12,7 @@ const runSchema = z.compile(
 );
 const catalogSchema = z.compile(z.object({ providers: z.array(z.string()) }));
 
-test("custom harness instances retain native identity, output binding, activity and resume across restart without Flags", async () => {
+test("custom harnesses keep native identity and lake environment across restart unless the environment is replaced", async () => {
   const host = await system();
   try {
     const workspace = await host.workspace("custom-harness", [
@@ -36,14 +36,28 @@ if (input.prompt !== "output-only") {
   }), "agent"], {encoding: "utf8"});
   if (observed.status !== 0) throw new Error(observed.stderr);
 }
-console.log(JSON.stringify({session, answer: input.prompt, actor: process.env.BL_ACTOR ?? null}));
+console.log(JSON.stringify({
+  session,
+  answer: input.prompt,
+  actor: process.env.BL_ACTOR ?? null,
+  startOnly: process.env.BOTLAKE_RESTART_TEST_START_ONLY ?? null,
+  restartOnly: process.env.BOTLAKE_RESTART_TEST_RESTART_ONLY ?? null,
+}));
 `,
     );
     await Bun.write(
       join(workspace, "providers.ts"),
-      `import { agents, type Provider, type ProviderRun } from "@botlake/extension-agents";
+      `import type { Extension } from "@botlake/core";
+import { agents, type LaunchPlan, type Provider, type ProviderRun } from "@botlake/extension-agents";
 import { z } from "zod";
-const output = z.object({ session: z.string(), answer: z.string(), actor: z.string().nullable() });
+const output = z.object({
+  session: z.string(),
+  answer: z.string(),
+  actor: z.string().nullable(),
+  startOnly: z.string().nullable(),
+  restartOnly: z.string().nullable(),
+});
+let launchEnv: LaunchPlan["env"];
 class CustomHarness implements Provider {
   name = " acme-harness ";
   doc = "Custom harness with its own wire protocol.";
@@ -55,7 +69,7 @@ class CustomHarness implements Provider {
     return {
       command: [...this.#command],
       stdin: JSON.stringify({prompt: run.prompt, sessionId: run.resumes ? run.sessionId : null}),
-      env: {},
+      env: launchEnv,
     };
   }
 
@@ -72,9 +86,22 @@ class CustomHarness implements Provider {
 function myCustomHarness(): Provider {
   return new CustomHarness();
 }
-export default agents({providers: [myCustomHarness()], aliases: {worker: {provider: "acme-harness"}}});
+const extension = agents({providers: [myCustomHarness()], aliases: {worker: {provider: "acme-harness"}}});
+export default {
+  ...extension,
+  activate(ctx) {
+    launchEnv = Object.fromEntries(Object.entries(ctx.env.lake).filter(
+      ([key, value]) => key.startsWith("BOTLAKE_RESTART_TEST_") && value !== undefined,
+    ));
+    return extension.activate(ctx);
+  },
+} satisfies Extension;
 `,
     );
+    const startOnly = "captured at start";
+    const restartOnly = "from the restart caller";
+    host.env["BOTLAKE_RESTART_TEST_START_ONLY"] = startOnly;
+    host.env["BOTLAKE_RESTART_TEST_RESTART_ONLY"] = undefined;
     await host.botlake(["lake", "start", "--workspace", workspace]);
     expect(
       catalogSchema.parse(await host.bl(workspace, "agent", { command: "catalog" })).providers,
@@ -127,7 +154,10 @@ export default agents({providers: [myCustomHarness()], aliases: {worker: {provid
     });
     expect(activity.recent.some((event) => event.summary === "custom activity")).toBe(true);
 
-    await host.botlake(["lake", "restart", "--workspace", workspace]);
+    host.env["BOTLAKE_RESTART_TEST_START_ONLY"] = undefined;
+    host.env["BOTLAKE_RESTART_TEST_RESTART_ONLY"] = restartOnly;
+    const restart = ["lake", "restart", "--workspace", workspace];
+    await host.botlake(restart);
     const resumed = identifier.parse(
       await host.bl(workspace, "agent", { command: "resume", id: first.id, prompt: "continued" }),
     );
@@ -139,10 +169,17 @@ export default agents({providers: [myCustomHarness()], aliases: {worker: {provid
       first.attributes[agentAttributes.sessionId],
     );
     const answer = z
-      .object({ actor: z.string(), preparations: z.literal(1) })
+      .object({
+        actor: z.string(),
+        preparations: z.literal(1),
+        startOnly: z.string().nullable(),
+        restartOnly: z.string().nullable(),
+      })
       .parse(JSON.parse(z.string().parse(continuation.attributes[agentAttributes.result])));
     expect(answer.actor).toBe(z.string().parse(first.attributes[agentAttributes.identity]));
+    expect(answer).toMatchObject({ startOnly, restartOnly: null });
 
+    await host.botlake([...restart, "--replace-env"]);
     const outputOnly = identifier.parse(
       await host.bl(workspace, "agent", {
         command: "start",
@@ -152,6 +189,9 @@ export default agents({providers: [myCustomHarness()], aliases: {worker: {provid
       }),
     );
     const outputRun = await settled(outputOnly.id);
+    expect(
+      JSON.parse(z.string().parse(outputRun.attributes[agentAttributes.result])),
+    ).toMatchObject({ startOnly: null, restartOnly });
     expect(outputRun.attributes[agentAttributes.integration]).toBe("output");
     expect(outputRun.attributes[agentAttributes.identity]).not.toBe(
       first.attributes[agentAttributes.identity],

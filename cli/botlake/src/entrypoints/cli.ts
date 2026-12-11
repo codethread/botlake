@@ -243,15 +243,26 @@ New lakes require a path; published names select active lakes.`),
 
 ${selection}`),
     ),
-    Command.make("restart", { workspace }, (input) =>
-      attempt(() => {
-        const target = selectWorkspace(input.workspace);
-        warnAudience();
-        return relay("lake-restart", target, { env: callerEnv() });
-      }),
+    Command.make(
+      "restart",
+      {
+        workspace,
+        replaceEnv: Flag.Boolean("replace-env").pipe(
+          Flag.withDescription("Replace the lake's launch environment with the caller's"),
+          Flag.withDefault(false),
+        ),
+      },
+      (input) =>
+        attempt(() => {
+          const target = selectWorkspace(input.workspace);
+          warnAudience();
+          return relay("lake-restart", target, input.replaceEnv ? { env: callerEnv() } : {});
+        }),
     ).pipe(
       Command.withShortDescription("Reload its configuration and restart it"),
-      describe(`Reload the selected workspace configuration and restart its lake.
+      describe(`Reload the selected workspace configuration and restart its lake with the same
+launch environment. Pass --replace-env to use the caller's entire environment instead.
+Use lake start if the lake is not running.
 
 ${selection}`),
     ),

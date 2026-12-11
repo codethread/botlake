@@ -1,5 +1,25 @@
 [
   {
+    "version": "0.4.1",
+    "changes": [
+      {
+        "commit": "unreleased",
+        "category": "fixed",
+        "summary": "Keep the lake's launch environment on restart",
+        "body": "botlake lake restart reloads configuration without capturing the caller's environment. botlake lake start still captures the caller's environment when starting an inactive lake.",
+        "breaking": [
+          "Scripts that change the lake's launch environment on restart must now pass --replace-env. This replaces it with the caller's entire environment."
+        ],
+        "adoption": [
+          {
+            "requirement": "required",
+            "text": "Upgrade both the CLI and the running supervisor before relying on environment preservation. A new CLI with an old supervisor can clear the lake's launch environment on restart. An old CLI still sends its entire caller environment, even to a new supervisor. Compare cli_version from botlake --version and botlakeVersion from botlake status with the release that includes this fix."
+          }
+        ]
+      }
+    ]
+  },
+  {
     "version": "0.4.0",
     "date": "2026-12-09",
     "changes": [

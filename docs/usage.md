@@ -95,7 +95,9 @@ botlake lake start --workspace /absolute/workspace
 
 Pass `--install` to run `bun install` from `.botlake` before starting an inactive lake. If the install fails, the lake stays stopped. Named links must already be registered from their source checkouts.
 
-After editing `lake.ts`, configured modules or lake environment, use `botlake lake restart --workspace /absolute/workspace`. Calling `start` on an already-running lake does not reload it. `botlake lake info --workspace work` reports the loaded snapshot and extension README/source locations, not pending edits.
+After editing `lake.ts` or configured modules, use `botlake lake restart --workspace /absolute/workspace`. Restart keeps the lake's captured launch environment. To change it, set the desired environment in your shell and pass `--replace-env` to replace it entirely. Calling `start` on an already-running lake does not reload it. `botlake lake info --workspace work` reports the loaded snapshot and extension README/source locations, not pending edits.
+
+Before relying on this default, check that both `botlake --version` (installed CLI) and `botlake status` (running supervisor) report versions with the fix in the [CLI changelog](../cli/CHANGELOG.md). A new CLI can clear the lake’s launch environment on an old supervisor. An old CLI still sends its caller’s environment, even to a new supervisor. Upgrading the CLI does not upgrade the running supervisor.
 
 If the replacement fails to start, the lake stays stopped. Restore the definition and dependency installation, then run `botlake lake start --workspace /absolute/workspace`.
 
@@ -105,7 +107,7 @@ To diagnose a failure, run `botlake inspect` (CLI 0.4.0 or later). It shows the 
 
 - `BL_WORKSPACE` selects the default lake independently of cwd; `--workspace` overrides it. Use an absolute workspace directory when sharing the environment with native session adapters, which require a path. Managed agents receive their owning lake's absolute path automatically.
 - `BL_HOME` selects the supervisor and retained-output directory (default `~/.botlake`), not the workspace database location.
-- `ctx.env.lake` captures the environment supplied at lake start or restart. Use this for extension startup configuration.
+- `ctx.env.lake` holds the environment captured at lake start or replaced with `lake restart --replace-env`. Use this for extension startup configuration.
 - `ctx.env.bl` contains each invocation caller's environment and is empty during activation. It remains separate from the lake environment.
 - `BL_ACTOR` supplies the default caller identity; see `bl -h` for invocation overrides.
 
