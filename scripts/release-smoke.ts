@@ -4,9 +4,10 @@
 // registry that proxies the real one and accepts publications, GitHub is a gh stub and a local server, and "GitHub
 // Actions" is a clone of the pushed tag running publish-runtime.ts. Homebrew is real: the CLI cases build and remove
 // botlake-release-check. The release scripts run unmodified except for one commit on the disposable main, which
-// points them at those servers, stubs the supervisor checks and soak, and replaces `mise run verify` with a script
-// each case rewrites to fail, kill the release or move main. --full runs the real checks in the last release of each
-// target. It needs network access, and the plugin cases need scripts/plugin-smoke.ts's harnesses only with --full.
+// points them at those servers, stubs the soak, and replaces `mise run verify` with a script
+// each case rewrites to fail, kill the release or move main. --full runs the real aggregate and harness checks in the
+// last release of each target; the one-hour soak is still replaced by a duration assertion. It needs network access,
+// and the plugin cases need scripts/plugin-smoke.ts's harnesses only with --full.
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
@@ -196,7 +197,9 @@ rm -rf "$PWD.mover"`;
   assertReleasedOnce(target, first);
 
   const second = bump(first, prefix);
-  log(`${target}: ${second} in one command${values.full ? " with every real check" : ""}`);
+  log(
+    `${target}: ${second} in one command${values.full ? " with real aggregate and harness checks" : ""}`,
+  );
   if (values.full) await writeFile(checks, "mise run verify:real\n");
   if (target === "runtime") await publishRun("in_progress");
   const [output] = await Promise.all([
@@ -338,12 +341,6 @@ exec ${Bun.which("brew")} "$@"`,
     text
       .replace(`"${github}"`, `"http://localhost:${registry.port}/github"`)
       .replace('"scripts/supervisor-soak.ts"', JSON.stringify(join(dir, "soak.ts"))),
-  );
-  await edit("mise.toml", (text) =>
-    text.replace(
-      '[tasks."verify:supervisor"]',
-      '[tasks."verify:supervisor"]\nrun = "true"\n\n[tasks."verify:supervisor:real"]',
-    ),
   );
   await writeFile(
     join(dir, "soak.ts"),

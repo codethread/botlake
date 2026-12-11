@@ -1,2 +1,2 @@
 mise exec -- bun run lint-staged
-mise exec -- bun run typecheck
+mise run types

@@ -87,7 +87,6 @@ async function prepare(tree: string, version: string, origin: Origin): Promise<P
   );
   await inHomebrew(formula, async (bin) => {
     if (!changed) return;
-    await step("Run the supervisor checks", queued(["mise", "run", "verify:supervisor"]), tree);
     const report = join(scratch, "soak.json");
     await step(
       "Soak the supervisor for an hour",

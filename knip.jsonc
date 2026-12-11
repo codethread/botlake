@@ -32,6 +32,7 @@
     "cli/botlake": {
       "entry": [
         "src/entrypoints/main.ts!",
+        "**/*{.,_}{test,spec}.{js,jsx,ts,tsx}",
         "test/{install-capture-probe,native-probe,standalone-lake-host.contract}.ts",
         "test/contract/custody/{run,probe,worker}.ts",
         // Spawned by the filesystem isolation contract.

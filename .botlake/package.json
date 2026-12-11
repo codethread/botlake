@@ -3,12 +3,6 @@
   "private": true,
   "license": "MIT",
   "type": "module",
-  "scripts": {
-    "format:check": "oxfmt --check .",
-    "lint": "bun --bun effect-tsgo oxlint -c ../oxlint.config.ts --deny-warnings .",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
-    "check": "bun run format:check && bun run lint && bun run typecheck"
-  },
   "dependencies": {
     "@botlake/core": "workspace:*",
     "@botlake/extension-agents": "workspace:*",
