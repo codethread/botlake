@@ -77,6 +77,15 @@ export function mailAgents(bindings: {
           return { kind: "undeliverable", reason: "resume_rejected", detail: error.message };
         }
       });
+      agents.deliverFailureNoticesWith(({ id, starter, target, substatus }) => {
+        mail.send("agents", {
+          to: starter,
+          subject: `Agent run ${id} failed (${substatus})`,
+          body: `See bl agent show ${id} --show-error for details.`,
+          urgent: false,
+          about: target,
+        });
+      });
       // A removed run no longer names its identity, so every recipient is checked again.
       ctx.on(agentsChanged, ({ liveness }) => {
         if (liveness === null) mail.deliver();

@@ -6,6 +6,7 @@ import {
   attributesSchema,
   canonical,
   Fault,
+  isFault,
   requireValue,
   q,
   type Attributes,
@@ -14,6 +15,7 @@ import {
   type ProcessSpec,
 } from "@botlake/core";
 import { getFlag } from "@botlake/extension-flags";
+import { resolveIdentity } from "@botlake/extension-identity";
 import type { ReferenceAddress, ReferenceLibrary, References } from "@botlake/extension-references";
 import {
   providerSchema,
@@ -42,6 +44,15 @@ import { builtinProviders } from "./providers/index.ts";
 const text = z.compile(z.string().min(1));
 const policy = z.compile(z.enum(["stop-on-complete", "close-on-complete"]));
 const number = z.compile(z.number());
+const failureNoticeWake = "agents/failure-notice";
+const failureNoticePrefix = `${failureNoticeWake}/`;
+const noticeEnvelope = z.object({
+  starter: text,
+  substatus: text,
+  target: text.optional(),
+});
+const pendingNotice = z.object({ status: z.literal("pending"), envelope: noticeEnvelope });
+type FailureNotice = { id: string } & z.infer<typeof noticeEnvelope>;
 
 export const startSchema = z.compile(
   z.strictObject({
@@ -72,6 +83,7 @@ export class Agents {
   private readonly sessions: NativeSessions;
   private readonly references: References | undefined;
   private reconcileTask: Promise<void> | undefined;
+  private notifyFailure: ((notice: FailureNotice) => undefined) | undefined;
   private readonly automaticContinuationGuards = new Set<(parent: Node) => void>();
 
   constructor(
@@ -133,6 +145,10 @@ export class Agents {
       }
     });
 
+    ctx.scheduler.register(failureNoticeWake, ({ key }) => {
+      if (key.startsWith(failureNoticePrefix))
+        this.deliverFailureNotice(key.slice(failureNoticePrefix.length));
+    });
     ctx.scheduler.register("agents/reconcile", async () => {
       await this.reconcile();
       ctx.scheduler.schedule("agents/reconcile", ctx.clock.now() + 1000, "agents/reconcile");
@@ -146,8 +162,8 @@ export class Agents {
     });
   }
 
-  start(raw: StartRun): Node {
-    return this.create(raw);
+  start(raw: StartRun, starter: string | null = null): Node {
+    return this.create(raw, starter);
   }
 
   /** Observe a remote run without importing its execution state or process custody. */
@@ -246,13 +262,20 @@ export class Agents {
     }, this.authority);
   }
 
+  /** Install the selected composition's synchronous sender, used only after settlement commits. */
+  deliverFailureNoticesWith(notify: (notice: FailureNotice) => undefined): void {
+    if (this.notifyFailure !== undefined)
+      throw new Fault("agents", "Failure notices are already configured");
+    this.notifyFailure = notify;
+  }
+
   /** Domain policies run synchronously inside continuation admission, never on manual resume. */
   guardAutomaticContinuation(guard: (parent: Node) => void): void {
     this.automaticContinuationGuards.add(guard);
   }
 
-  resume(id: string, prompt: string, requestId?: string): Node {
-    return this.continueRun(id, prompt, requestId, "manual");
+  resume(id: string, prompt: string, requestId?: string, starter: string | null = null): Node {
+    return this.continueRun(id, prompt, requestId, "manual", starter);
   }
 
   resumeAutomatically(id: string, prompt: string, requestId: string): Node {
@@ -269,6 +292,7 @@ export class Agents {
     prompt: string,
     requestId: string | undefined,
     mode: "manual" | "automatic" | "recover-launch",
+    starter: string | null = null,
   ): Node {
     return this.ctx.graph.atomic(() => {
       const parent = this.run(id);
@@ -318,6 +342,7 @@ export class Agents {
           policy: policy.parse(parent.attributes[agentAttributes.policy]),
           context: attributesSchema.parse(parent.attributes[agentAttributes.context]),
         },
+        starter,
         parent,
         mode !== "recover-launch",
       );
@@ -374,7 +399,7 @@ export class Agents {
 
   // -- Private helpers --
 
-  private create(raw: StartRun, parent?: Node, resumeSession = true): Node {
+  private create(raw: StartRun, starter: string | null, parent?: Node, resumeSession = true): Node {
     const input = startSchema.parse(raw);
     const cwd = admissionDirectory(input.cwd);
     const request = Object.fromEntries(
@@ -450,6 +475,7 @@ export class Agents {
         [agentAttributes.prompt]: input.prompt,
         [agentAttributes.policy]: input.policy,
         [agentAttributes.context]: input.context,
+        ...(starter === null ? {} : { [agentAttributes.starter]: starter }),
         ...(parent === undefined || !resumeSession
           ? {}
           : {
@@ -731,9 +757,77 @@ export class Agents {
             : {}),
         },
       });
-      if (runLifecycle(run).hasTag("settled")) this.activity.settle(run);
+      if (runLifecycle(run).hasTag("settled")) {
+        this.activity.settle(run);
+        if (run.attributes[agentAttributes.state] === "failed") this.queueFailureNotice(run);
+      }
       return run;
     }, this.authority);
+  }
+
+  private queueFailureNotice(run: Node): void {
+    const starter = run.attributes[agentAttributes.starter];
+    if (
+      this.notifyFailure === undefined ||
+      run.attributes[agentAttributes.failureNotice] !== undefined ||
+      typeof starter !== "string" ||
+      resolveIdentity(this.ctx.graph, starter) === undefined
+    )
+      return;
+
+    const id = run.id;
+    const target = this.ctx.graph
+      .edges(id, agentRelations.serves)
+      .find((edge) => edge.from_id === id)?.to_id;
+    this.ctx.graph.setAttributes(id, {
+      [agentAttributes.failureNotice]: {
+        status: "pending",
+        envelope: {
+          starter,
+          substatus: text.parse(run.attributes[agentAttributes.substatus]),
+          ...(target === undefined ? {} : { target }),
+        },
+      },
+    });
+    this.ctx.scheduler.schedule(
+      `${failureNoticePrefix}${id}`,
+      this.ctx.clock.now(),
+      failureNoticeWake,
+    );
+  }
+
+  private deliverFailureNotice(id: string): void {
+    const [run] = this.ctx.graph.all({
+      where: q.and(q.eq("id", id), q.eq(q.attr(agentAttributes.run), true)),
+      includeArchived: true,
+    });
+    const pending = pendingNotice.safeParse(run?.attributes[agentAttributes.failureNotice]);
+    if (!pending.success) return;
+
+    try {
+      const notify = this.notifyFailure;
+      if (notify === undefined)
+        throw new Fault(
+          "mail-not-configured",
+          "No Mail–Agents sender composed for the queued notice",
+        );
+      // The Mail record and marker commit together, even if the scheduler replays this wake.
+      this.ctx.graph.atomic(() => {
+        notify({ id, ...pending.data.envelope });
+        this.ctx.graph.setAttributes(id, {
+          [agentAttributes.failureNotice]: { status: "recorded" },
+        });
+      }, this.authority);
+    } catch (error) {
+      if (!isFault(error)) throw error;
+      this.setAttributes(id, {
+        [agentAttributes.failureNotice]: {
+          status: "refused",
+          code: error.code,
+          message: error.message,
+        },
+      });
+    }
   }
 
   private setAttributes(id: string, attributes: Attributes): Node {

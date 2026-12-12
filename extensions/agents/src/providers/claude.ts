@@ -42,29 +42,41 @@ export function claude(options: BuiltinProviderOptions = {}): Provider {
     },
 
     finish(_run, exitCode, stdout, stderr) {
-      // Report evidence from this invocation, never the requested resume id.
-      try {
-        const envelope = envelopeSchema.parse(JSON.parse(stdout));
-        const observed = envelope.session_id !== undefined && envelope.session_id.trim().length > 0;
+      const diagnostic = stderr.trim();
+      const exit = exitCode < 0 ? "no observed exit code" : `exit ${exitCode}`;
+      const stderrDetails = diagnostic.length > 0 ? `\n${diagnostic}` : "";
+      if (stdout.trim().length === 0)
+        return result(
+          false,
+          null,
+          null,
+          `Claude returned no JSON output (${exit})${stderrDetails}`,
+        );
 
-        return {
-          ...result(
-            exitCode === 0 && envelope.is_error !== true && observed,
-            envelope.result,
-            observed ? envelope.session_id : null,
-            exitCode !== 0 || envelope.is_error === true
-              ? stderr.length > 0
-                ? stderr
-                : "Provider failed"
-              : observed
-                ? null
-                : "Provider returned no session id",
-          ),
-          usage: claudeUsage(envelope.total_cost_usd, envelope.modelUsage),
-        };
+      // Report evidence from this invocation, never the requested resume id.
+      let envelope: z.infer<typeof envelopeSchema>;
+      try {
+        envelope = envelopeSchema.parse(JSON.parse(stdout));
       } catch (error) {
-        return malformedOutput("claude", null, error);
+        return malformedOutput("claude", null, `${exit}: ${String(error)}${stderrDetails}`);
       }
+      const observed = envelope.session_id !== undefined && envelope.session_id.trim().length > 0;
+
+      return {
+        ...result(
+          exitCode === 0 && envelope.is_error !== true && observed,
+          envelope.result,
+          observed ? envelope.session_id : null,
+          exitCode !== 0 || envelope.is_error === true
+            ? stderr.length > 0
+              ? stderr
+              : "Provider failed"
+            : observed
+              ? null
+              : "Provider returned no session id",
+        ),
+        usage: claudeUsage(envelope.total_cost_usd, envelope.modelUsage),
+      };
     },
   };
 }

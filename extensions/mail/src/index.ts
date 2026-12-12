@@ -169,6 +169,37 @@ export class Mail {
     }, authority);
   }
 
+  send(
+    from: string,
+    request: {
+      to: string;
+      subject: string;
+      body: string;
+      urgent: boolean;
+      about?: string | undefined;
+    },
+    parent?: string,
+  ) {
+    return this.ctx.graph.atomic(() => {
+      if (request.about !== undefined) this.ctx.graph.show(request.about);
+      const node = this.ctx.graph.add({
+        title: request.subject,
+        attributes: {
+          [a.message]: true,
+          [a.from]: from,
+          [a.to]: request.to,
+          [a.body]: request.body,
+          [a.urgent]: request.urgent,
+          [a.delivery]: { status: "sent", deliveredAt: null, acknowledgedAt: null },
+        },
+      });
+      if (parent !== undefined) this.ctx.graph.connect(node.id, parent, r.repliesTo);
+      if (request.about !== undefined) this.ctx.graph.connect(node.id, request.about, r.about);
+      this.deliver(request.to);
+      return present(this.ctx, this.ctx.graph.show(node.id), true);
+    }, authority);
+  }
+
   private pending(recipient?: string): Node[] {
     return this.ctx.graph.all({
       where: q.and(
@@ -361,12 +392,10 @@ export function mail(options: MailOptions = {}): RuntimeExtension<Mail> {
               throw new Fault("mail", "Pass --identity before mail");
             const identity = invocation.identity;
             return match(request)
-              .with({ command: "send" }, (value) => send(ctx, service, identity, value))
+              .with({ command: "send" }, (value) => service.send(identity, value))
               .with({ command: "reply" }, (value) => {
                 const parent = received(ctx, identity, value.id);
-                return send(
-                  ctx,
-                  service,
+                return service.send(
                   identity,
                   {
                     to: mailData(parent)[a.from],
@@ -434,39 +463,6 @@ export function mail(options: MailOptions = {}): RuntimeExtension<Mail> {
       return service;
     },
   });
-}
-
-function send(
-  ctx: Context,
-  service: Mail,
-  from: string,
-  request: {
-    to: string;
-    subject: string;
-    body: string;
-    urgent: boolean;
-    about?: string | undefined;
-  },
-  parent?: string,
-) {
-  return ctx.graph.atomic(() => {
-    if (request.about !== undefined) ctx.graph.show(request.about);
-    const node = ctx.graph.add({
-      title: request.subject,
-      attributes: {
-        [a.message]: true,
-        [a.from]: from,
-        [a.to]: request.to,
-        [a.body]: request.body,
-        [a.urgent]: request.urgent,
-        [a.delivery]: { status: "sent", deliveredAt: null, acknowledgedAt: null },
-      },
-    });
-    if (parent !== undefined) ctx.graph.connect(node.id, parent, r.repliesTo);
-    if (request.about !== undefined) ctx.graph.connect(node.id, request.about, r.about);
-    service.deliver(request.to);
-    return present(ctx, ctx.graph.show(node.id), true);
-  }, authority);
 }
 
 function registerQueries(ctx: Context): void {

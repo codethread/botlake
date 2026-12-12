@@ -15,6 +15,10 @@ export default mailAgents({ agents, mail, graceSecs: 300 });
 
 Explicitly select this descriptor, those Mail/Agents descriptors, and Agents' prerequisites. Imports activate nothing. Native reporting or verified provider output must establish the recipient's session identity. Notification plugins remain responsible for announcing mail inside running sessions.
 
+## Failed runs
+
+When a managed run started with `bl agent start` or `bl agent resume` settles as failed, Mail sends the registered invoking identity the run ID and failure substatus. The message links to the served task when there is one. Successful and cancelled runs do not send a notice, and retrying a run does not send a second notice. Check `bl mail inbox` for live mail and `bl agent show RUN_ID --show-error` for the provider diagnostic, which is not copied into mail. Notices follow the same delivery policy as other mail. If a lake policy refuses the notice write or Mail–Agents is removed before delivery, the run still settles and `bl node show RUN_ID` records the refusal in `agent/failure-notice`.
+
 ## Delivery policy
 
 ```text

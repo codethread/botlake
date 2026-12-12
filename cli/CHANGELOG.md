@@ -18,6 +18,10 @@ All notable changes to Botlake CLI are documented in this file.
 
 ### Fixed
 
+- Notify the starter when a managed agent run fails (unrelea)
+
+  Lakes with Mail–Agents send failure notices to the registered starter through bl mail, with the substatus and a link to the served task when present. Provider diagnostics stay in bl agent show --show-error. When Claude exits without its JSON envelope, the diagnostic includes any observed exit code and available stderr.
+
 - Keep the lake's launch environment on restart (unrelea)
 
   botlake lake restart reloads configuration without capturing the caller's environment. botlake lake start still captures the caller's environment when starting an inactive lake.

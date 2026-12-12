@@ -450,7 +450,7 @@ export function registerAgent(ctx: Context, service: Agents): void {
         const result = await match(value)
           .with({ command: "start" }, async (commandInput) => {
             const { command: _, ...request } = commandInput;
-            const run = service.start(request);
+            const run = service.start(request, invocation.identity);
             await service.reconcile();
 
             return runStatus(ctx.graph.show(run.id));
@@ -481,7 +481,7 @@ export function registerAgent(ctx: Context, service: Agents): void {
             return runStatus(ctx.graph.show(run.id));
           })
           .with({ command: "resume" }, async ({ id, prompt, requestId }) => {
-            const run = service.resume(id, prompt, requestId);
+            const run = service.resume(id, prompt, requestId, invocation.identity);
             await service.reconcile();
 
             return runStatus(ctx.graph.show(run.id));

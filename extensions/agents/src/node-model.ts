@@ -59,6 +59,10 @@ export const agentAttributes = {
   sessionId: "agent/session-id",
   /** Native session evidence has been verified. */
   sessionConfirmed: "agent/session-confirmed",
+  /** Identity that requested admission, distinct from the worker’s session identity. */
+  starter: "agent/starter",
+  /** Once-per-run notice marker, retained across retries. */
+  failureNotice: "agent/failure-notice",
   /** Registered attribution identity, once available. */
   identity: "agent/identity",
   /** Session evidence source: unobserved, native or output. */

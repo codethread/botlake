@@ -4,6 +4,14 @@
     "changes": [
       {
         "commit": "unreleased",
+        "category": "fixed",
+        "summary": "Notify the starter when a managed agent run fails",
+        "body": "Lakes with Mail–Agents send failure notices to the registered starter through bl mail, with the substatus and a link to the served task when present. Provider diagnostics stay in bl agent show --show-error. When Claude exits without its JSON envelope, the diagnostic includes any observed exit code and available stderr.",
+        "breaking": [],
+        "adoption": []
+      },
+      {
+        "commit": "unreleased",
         "category": "added",
         "summary": "Discover native unary operations in bl",
         "body": "When a lake selects a native operation, bl uses its declared input schema for arguments, help and schema discovery. JSON-only operations remain callable with --input and are hidden from help.",

@@ -171,6 +171,7 @@ export default agents({providers:names.map(name=>builtinProviders[name]({command
         );
         if (name === "claude" && scenario === "truncated") {
           expect(run.attributes[agentAttributes.result]).toBeUndefined();
+          expect(error).toMatch(/^Malformed claude output: exit 0: SyntaxError:/u);
         } else {
           expect(run.attributes[agentAttributes.result]).toBe(
             name === "pi" ? "first\n\nsecond" : "answer",
