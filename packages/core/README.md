@@ -38,6 +38,40 @@ Legacy extensions default-export `{ name, source?, requires?, activate(ctx) }`. 
 
 `botlake lake info [--workspace PATH|NAME]` returns the running lake's loaded configuration snapshot, including the lake's loaded `coreVersion` and core-defined `lakeWireVersion`. Each extension includes its runtime `name` (not its package name), package `description` (`null` when absent), configured `specifier`, resolved `module`, defining `source`, nearest `packageJson` path and its `version`, and package-root `readme` path. Paths are absolute; absent manifests, versions or READMEs are `null`. Lakes on runtime 0.7.4 and earlier omit `version`. Configuration edits appear after restart. `loadWorkspace(path)` exposes the same metadata as `info` alongside `config` and `extensions`.
 
+### Small extensions with the Promise API
+
+Import `defineExtension` from `@botlake/core/promise` to write plain functions and use Standard Schema validators. You don't need to import or install Effect yourself. Select the result in `createLake`, alongside any native or legacy extensions.
+
+```ts
+import { defineExtension } from "@botlake/core/promise";
+import { z } from "zod";
+
+const echo = defineExtension({
+  name: "echo-example",
+  source: import.meta.url,
+  activate(lake) {
+    lake.op({
+      name: "echo",
+      description: "Echo text",
+      args: ["text"],
+      input: z.strictObject({ text: z.string().trim() }),
+      output: z.string(),
+      handler: ({ text }) => text,
+    });
+  },
+});
+```
+
+Select `echo()` to run `bl echo TEXT`. From a legacy `defineOp`, move the declaration to `lake.op` inside `activate`, and change `(input, ctx, request)` to `(input, call)`. Use `lake.commands` for subcommands and `call.identity`, `call.env` and `call.signal` for per-request facts. Throw or reject with `Fault` to send a structured refusal. The root `defineOp` is the deprecated R1 compatibility API; existing calls still work.
+
+Core awaits input validation before calling the handler. The handler receives the validator's transformed value, if any. The output validator runs in the **same** direction: the handler returns its input type, and the validator's result goes to the wire. Without `output`, return plain JSON. Schema discovery only publishes sides supplied by a Standard JSON Schema converter.
+
+Native and Promise operations derive a CLI from objects with named `properties`, optional `required`, `title`, `description`, and `additionalProperties: false` or omitted. Empty objects take no arguments. A scalar field declares exactly one of `type` (string, number, integer or boolean), a same-type scalar `enum`, or a scalar `const`. Arrays of those scalars take one JSON argument (`--tags='[]'`). Only the last positional may be optional or an array; use flags for earlier optional fields. Flag fields use letters, digits, underscores and nonleading hyphens, and their flag spellings must be distinct after kebab-case conversion or aliasing. Unsupported shapes fail registration; Promise authors can provide an explicit CLI Command, or either API can use `cli: false`.
+
+For a stream, declare `stream: true` and return an `AsyncIterable` (an async generator works). Core validates each item on demand. Core aborts `call.signal` with the cancellation reason before closing the iterator. `Runtime.stop()` and a supervisor drain delivered to the runner record lake shutdown. If the upstream connection closes before the runner receives the drain, the handler sees disconnect. Pass the signal into I/O and check it again before publishing after a wait. Core can stop waiting and report unfinished cleanup; it cannot stop arbitrary JavaScript.
+
+Use `lake.read(tx => …)` and `lake.write(tx => …)` in place of direct `ctx.graph` access. Both return the body's value synchronously; a throw rolls back a write. Don't return a Promise from a transaction body. Use `lake.onStart(start, stop?)` for resources: `start({ signal })` runs after registration, `signal` aborts when the lake starts stopping, and `stop` is attempted if startup entered `start`. Use `lake.onStopping` only for synchronous revocation.
+
 ### Runtime bindings
 
 Use `runtimeExtension({ name, source?, requires?, activate(ctx) })` when other extensions need a typed runtime implementation. The callback registers the extension and returns its public implementation (or a promise); the factory returns `RuntimeExtension<T>`, an ordinary selectable extension with `instance(ctx): T`.
@@ -84,7 +118,7 @@ const example = defineExtension({
 });
 ```
 
-Select `example()` to expose `bl length TEXT`. For subcommands, use `lake.commands({ name, description, commands: { subcommand: { input, description, handler } } })`; JSON callers send `{ "command": "subcommand", ... }`. Core derives argv and help from the encoded fields: list positional fields in `args` and use `flags: { fieldName: "other-spelling" }` to override a flag's kebab-case name. Pass required arrays as one JSON argument, such as `--labels '[]'`. `bl schema OP` shows the JSON input and output; optional `about` and `primer` text appears in `bl about OP` and `bl prime OP`. Set `cli: false` on `lake.op` for a JSON-only operation (including non-object inputs). This omits argv and discovery, not access.
+Select `example()` to expose `bl length TEXT`. For subcommands, use `lake.commands({ name, description, commands: { subcommand: { input, description, handler } } })`; JSON callers send `{ "command": "subcommand", ... }`. Core derives argv and help from the encoded fields: list positional fields in `args` and use `flags: { fieldName: "other-spelling" }` to override a flag's kebab-case name. Pass arrays as one JSON argument, such as `--labels '[]'`. `bl schema OP` shows the JSON input and output; optional `about` and `primer` text appears in `bl about OP` and `bl prime OP`. Set `cli: false` on `lake.op` for a JSON-only operation (including non-object inputs). This omits argv and discovery, not access.
 
 For a stream, set `stream: true` on the `lake.op` declaration or the individual `lake.commands` entry. Return an Effect that succeeds with a `Stream`, for example `Effect.succeed(Stream.make(1, 2))`. Core encodes each item with `output` as the caller reads; `bl schema OP` describes the item, not an array. `call.output.text(value)` is for unary results only.
 

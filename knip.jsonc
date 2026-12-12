@@ -13,6 +13,8 @@
         "cli/crates/custody/proof/{run,probe}.ts",
         // Installed as the external lake's startup entry by the cutover rehearsal.
         "tests/blackbox/fixtures/cutover/linked-consumer/lake.ts",
+        // Copied into a packed disposable lake for the public Promise author contract.
+        "tests/blackbox/fixtures/promise-extension.ts",
       ],
       // Follow the same config as the Effect launcher, not just Knip's default Oxlint filename.
       "oxlint": { "config": "oxlint.config.ts" },

@@ -18,7 +18,7 @@ import type { Context, Resource } from "./context.ts";
 import { attemptFault, failureValue } from "./effect-bridge.ts";
 import { Events, type EventData, type EventHandle, type EventInput } from "./event-delivery.ts";
 import type { Bins } from "./executables.ts";
-import type { StoreLake } from "./extension-definition.ts";
+import { storeAccess, type StoreLake } from "./extension-definition.ts";
 import { legacyObserver } from "./invocation-interop.ts";
 import { primingRegistration } from "./operation-primers.ts";
 import type { RegisteredOperation } from "./operations.ts";
@@ -180,9 +180,15 @@ export function createRegistrations(options: {
           Effect.asVoid,
         );
       }
+      const access: StoreLake[typeof storeAccess] = {
+        read: transactions.read,
+        write: (body) => transactions.write(authority, body),
+        report,
+      };
       return {
-        read: (body) => attemptFault(() => transactions.read(body)),
-        write: (body) => attemptFault(() => transactions.write(authority, body)),
+        [storeAccess]: access,
+        read: (body) => attemptFault(() => access.read(body)),
+        write: (body) => attemptFault(() => access.write(body)),
         join: (tx, body) => transactions.join(authority, tx, body),
         guard(check) {
           collecting();

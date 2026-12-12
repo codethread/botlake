@@ -16,6 +16,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./promise": "./src/promise.ts",
     "./host": "./src/runtime/host.ts",
     "./runner": "./src/runtime/runner.ts",
     "./eval": "./src/runtime/eval.ts"

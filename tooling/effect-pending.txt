@@ -107,9 +107,6 @@ extensions/workflow/src/frontier.ts
 extensions/workflow/src/index.ts
 extensions/workflow/src/node-model.ts
 
-# packages/core
-packages/core/src/runtime/context.ts
-
 # packages/native-session
 packages/native-session/src/index.ts
 packages/native-session/src/usage.ts

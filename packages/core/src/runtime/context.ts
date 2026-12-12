@@ -1,5 +1,4 @@
-import type { z } from "zod";
-
+import type { LegacyEventData, LegacyEventInput } from "../compat-r1.ts";
 import type { Json } from "../core/json.ts";
 import type { NamedQuery } from "../core/query.ts";
 import type { Graph, GraphEvent } from "../core/store.ts";
@@ -109,14 +108,16 @@ export interface Context {
   queryCatalog(): Record<string, NamedQuery>;
   resource(resource: Resource): void;
   subscribe(handler: (event: GraphEvent) => Promise<void> | void): void;
-  registerEvent<S extends z.ZodType, P extends EventPhase>(event: EventDefinition<S, P>): void;
-  on<S extends z.ZodType, P extends EventPhase>(
+  registerEvent<S extends EventDefinition["schema"], P extends EventPhase>(
     event: EventDefinition<S, P>,
-    handler: EventHandler<z.output<S>, P>,
+  ): void;
+  on<S extends EventDefinition["schema"], P extends EventPhase>(
+    event: EventDefinition<S, P>,
+    handler: EventHandler<LegacyEventData<EventDefinition<S, P>>, P>,
   ): () => void;
-  emit<S extends z.ZodType, P extends EventPhase>(
+  emit<S extends EventDefinition["schema"], P extends EventPhase>(
     event: EventDefinition<S, P>,
-    data: z.input<S>,
+    data: LegacyEventInput<EventDefinition<S, P>>,
   ): void;
   registerEvent<S extends NativeEvent["schema"], P extends EventPhase>(
     event: NativeEvent<S, P>,

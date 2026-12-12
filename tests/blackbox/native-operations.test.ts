@@ -103,17 +103,7 @@ export const lake = createLake({ name: "unary", extensions: [native, forged, leg
         ),
       );
     expect(
-      await host.cli([
-        "--workspace",
-        "unary",
-        "measure",
-        "count",
-        "2",
-        "--label",
-        "a",
-        "--label",
-        "b",
-      ]),
+      await host.cli(["--workspace", "unary", "measure", "count", "2", "--label", '["a","b"]']),
     ).toBe("4");
     expect(await host.cli(["--workspace", "unary", "argv-arrays", "[]", "--empty", "[]"])).toEqual({
       labels: [],
@@ -134,7 +124,7 @@ export const lake = createLake({ name: "unary", extensions: [native, forged, leg
           positionals: [
             { name: "count", type: "string", description: "Item count", required: true },
           ],
-          flags: { label: { key: "extraLabels", type: "string", multiple: true } },
+          flags: { label: { key: "extraLabels", type: "json" } },
         },
       },
     ]);

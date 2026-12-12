@@ -274,6 +274,31 @@ test("a revoked or closed foreign owner refuses method admission before invoking
   }
 });
 
+test("revocation reports a settled foreign rejection only if the result was not delivered", async () => {
+  const foreign = await foreignHarness(new Error("caller left after rejection settled"));
+  const owner = await foreign.scope("pending observation");
+  const undelivered = new Error("unobserved rejection");
+  const delivered = new Error("observed rejection");
+  try {
+    const pending = await owner.method(() => Promise.reject(undelivered));
+    const observed = await owner.method(() => Promise.reject(delivered));
+    expect(await pending.settled()).toMatchObject({ _tag: "Failure" });
+    expect(await rejected(observed.result())).toBe(delivered);
+    expect(foreign.reports).toEqual([]);
+
+    // Revocation owns the rejection even if nobody observes the job's result.
+    const report = { kind: "late-failed", owner: "pending observation", cause: undelivered };
+    owner.revoke();
+    expect(foreign.reports).toEqual([report]);
+    expect(await rejected(pending.result())).not.toBe(undelivered);
+    await owner.close();
+    expect(foreign.reports).toEqual([report]);
+  } finally {
+    await owner.close();
+    await foreign.dispose();
+  }
+});
+
 test("foreign terminals, close errors and actual settlement stay separate under a shared grace", async () => {
   const reason = new Error("route retired");
   const closeError = new Error("iterator close failed");

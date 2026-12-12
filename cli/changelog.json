@@ -4,6 +4,14 @@
     "changes": [
       {
         "commit": "unreleased",
+        "category": "added",
+        "summary": "Discover Promise extension operations in bl",
+        "body": "Operations declared with @botlake/core/promise can derive arguments, help and schemas from Standard JSON Schema. They support both unary results and streams, alongside native and legacy operations. Native and Promise operations derive arguments for supported scalar fields and scalar arrays with distinct flag spellings. Derived arrays take one JSON argument, preserving the difference between [] and omission. Only the final positional can be optional or an array. Unsupported shapes fail registration; Promise authors can declare the command explicitly, and either API can use cli: false for JSON-only input.",
+        "breaking": [],
+        "adoption": []
+      },
+      {
+        "commit": "unreleased",
         "category": "fixed",
         "summary": "Prevent accidental stops against the default supervisor",
         "body": "botlake rejects misnamed home variables such as BOTLAKE_HOME and tells you to use BL_HOME. Before stopping or restarting, it refuses a mismatch between the selected home and the home reported in status. An operator who has verified the target can pass --allow-default-home for a supervisor too old to report its home, or for the OS account’s default supervisor from a managed run. The flag never overrides a reported mismatch. botlake status adds the canonical serving home to its protocol-v1 result.",

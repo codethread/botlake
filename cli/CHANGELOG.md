@@ -6,6 +6,10 @@ All notable changes to Botlake CLI are documented in this file.
 
 ### Added
 
+- Discover Promise extension operations in bl (unrelea)
+
+  Operations declared with @botlake/core/promise can derive arguments, help and schemas from Standard JSON Schema. They support both unary results and streams, alongside native and legacy operations. Native and Promise operations derive arguments for supported scalar fields and scalar arrays with distinct flag spellings. Derived arrays take one JSON argument, preserving the difference between [] and omission. Only the final positional can be optional or an array. Unsupported shapes fail registration; Promise authors can declare the command explicitly, and either API can use cli: false for JSON-only input.
+
 - Stream native operation output in bl (unrelea)
 
   Native operations can declare a stream. bl prints each JSON item as it arrives; schema discovery describes individual items.

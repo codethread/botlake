@@ -132,6 +132,7 @@ export function createInvocations(
     let abortForeign: (() => void) | undefined;
     let disarm: (() => void) | undefined;
     let finished = false;
+    let answered = false;
     let handedOff = false;
     let waiting: Reply<IteratorResult<unknown>> | undefined;
     const opened = Deferred.makeUnsafe<InvocationAnswer, unknown>();
@@ -192,26 +193,45 @@ export function createInvocations(
       ).pipe(Effect.andThen(observe(opened)));
     }
 
+    function publish(exit: Exit.Exit<InvocationAnswer | void, unknown>): void {
+      if (Exit.isSuccess(exit)) {
+        if (waiting !== undefined) reply(waiting, Effect.succeed(end));
+        if (exit.value !== undefined) reply(opened, Effect.succeed(exit.value));
+      } else {
+        const error = native ? nativeFailure(exit.cause) : failureValue(exit.cause);
+        if (waiting !== undefined) reply(waiting, Effect.fail(error));
+        reply(opened, Effect.fail(error));
+      }
+    }
+
     function settle(exit: Exit.Exit<InvocationAnswer | void, unknown>) {
       return Effect.sync(() => {
-        if (Exit.isSuccess(exit)) {
-          if (waiting !== undefined) reply(waiting, Effect.succeed(end));
-          if (exit.value !== undefined) reply(opened, Effect.succeed(exit.value));
-        } else {
-          const error = native ? nativeFailure(exit.cause) : failureValue(exit.cause);
-          if (waiting !== undefined) reply(waiting, Effect.fail(error));
-          reply(opened, Effect.fail(error));
-          if (native && stopped !== undefined && !Cause.hasInterruptsOnly(exit.cause))
-            report(new Error(`Failure after revocation of ${label()}`, { cause: error }));
-        }
+        if (!native) publish(exit);
         if (!handedOff) finish();
         else if (!hosted) active.delete(lifetime);
       });
     }
 
+    function publishNative(exit: Exit.Exit<InvocationAnswer | void, unknown>): void {
+      checkTime();
+      if (stopped !== undefined) {
+        if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause))
+          report(
+            new Error(`Failure after revocation of ${label()}`, {
+              cause: nativeFailure(exit.cause),
+            }),
+          );
+        return;
+      }
+      answered = true;
+      detach();
+      publish(exit);
+    }
+
     function runNative(prepare: Effect.Effect<NativeInvocation, unknown>, call: Call) {
-      return Effect.scoped(
-        Effect.gen(function* () {
+      return Effect.suspend(() => {
+        const requestScope = Scope.makeUnsafe();
+        return Effect.gen(function* () {
           const live = Effect.suspend(() => {
             checkTime();
             return stopped === undefined ? Effect.void : Effect.interrupt;
@@ -224,13 +244,24 @@ export function createInvocations(
           // An argv read can resolve its leaf after drain began.
           if (nativeStream && closingStreams) revokeLateStream();
           yield* live;
-          const answer = yield* plan.run(call).pipe(fence);
+          const answer = yield* plan
+            .run(call, {
+              label: label(),
+              reason() {
+                checkTime();
+                return stopped?.signalReason;
+              },
+              revocation: () =>
+                stopped === undefined ? undefined : { reason: stopped.signalReason },
+              report,
+            })
+            .pipe(fence);
           yield* live;
           if (answer.kind === "unary") return answer;
           const demand = yield* Queue.unbounded<Reply<IteratorResult<unknown>>>();
           const next = Effect.suspend(() => {
             if (stopped !== undefined) return Effect.fail(stopped.error);
-            if (finished) return Effect.succeed(end);
+            if (answered) return Effect.succeed(end);
             const ticket = Deferred.makeUnsafe<IteratorResult<unknown>, unknown>();
             Queue.offerUnsafe(demand, ticket);
             return observe(ticket);
@@ -261,8 +292,25 @@ export function createInvocations(
             waiting = undefined;
             waiting = yield* Queue.take(demand);
           }
-        }),
-      );
+        }).pipe(
+          Scope.provide(requestScope),
+          Effect.onExit((exit) =>
+            // Select the reply and disarm its deadline before closing the request scope.
+            Effect.sync(() => {
+              publishNative(exit);
+            }).pipe(
+              Effect.andThen(Effect.suspend(() => Scope.close(requestScope, exit))),
+              Effect.catchCause((cause) =>
+                Effect.sync(() => {
+                  report(
+                    new Error(`Cleanup failed for ${label()}`, { cause: failureValue(cause) }),
+                  );
+                }),
+              ),
+            ),
+          ),
+        );
+      });
     }
 
     function runLegacy(
@@ -342,7 +390,7 @@ export function createInvocations(
       cancel("disconnect", disconnected(reason), reason);
     }
     function record(reason: Reason, error: Error, signalReason: unknown = error) {
-      if (finished || stopped !== undefined) return;
+      if (answered || finished || stopped !== undefined) return;
       stopped = { reason, error, signalReason };
       detach();
       return {

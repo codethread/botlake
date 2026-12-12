@@ -42,11 +42,10 @@ export async function foreignHarness(reason: Error) {
     label,
     remainingGrace,
     reason: () => reason,
-    report: (failure: unknown) =>
-      Effect.sync(() => {
-        reports.push(failure);
-        firstReport.resolve();
-      }),
+    report(failure: unknown) {
+      reports.push(failure);
+      firstReport.resolve();
+    },
   });
   return {
     reports,

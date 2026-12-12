@@ -7,7 +7,7 @@ import type { NamedQuery } from "../core/query.ts";
 import type { Mutation } from "../core/store.ts";
 import type { Extension } from "./context.ts";
 import type { EventData, EventHandle, EventInput } from "./event-delivery.ts";
-import type { OperationLake } from "./operations.ts";
+import type { OperationLake, OperationRegistrar } from "./operations.ts";
 import type { ReadTx, Settled, Tx } from "./transaction.ts";
 
 const definitionKey = Symbol.for("@botlake/core/definition/v1");
@@ -36,7 +36,19 @@ type Requirement = AnyDefinition | LegacySelection | Optional<AnyDefinition>;
 
 type Lifecycle = Effect.Effect<void, Fault, Scope.Scope>;
 
-export interface StoreLake {
+export const storeAccess = Symbol.for("@botlake/core/store-access/v1");
+
+interface StoreAccess {
+  read<A>(this: void, body: (tx: ReadTx) => A & Settled<A>): A;
+  write<A>(this: void, body: (tx: Tx) => A & Settled<A>): A;
+  report(this: void, error: unknown): void;
+}
+
+export interface StoreLake extends NativeStore {
+  readonly [storeAccess]: StoreAccess;
+}
+
+interface NativeStore {
   /** Read without taking a SQLite write lock. */
   read<A>(body: (tx: ReadTx) => A & Settled<A>): Effect.Effect<A, Fault>;
   /** Write under this extension's authority. A throw rolls back before it reaches the caller. */
@@ -59,7 +71,7 @@ export interface StoreLake {
 }
 
 /** The extension's handle during registration. Data work belongs in onStart. */
-export interface Lake<Options = undefined> extends StoreLake, OperationLake {
+export interface Lake<Options = undefined> extends NativeStore, OperationLake {
   readonly id: string;
   readonly workspace: string;
   readonly options: Options;
@@ -76,17 +88,22 @@ export type Dependency =
 export interface NativeRegistration {
   readonly definition: AnyDefinition;
   readonly dependencies: readonly Dependency[];
-  activate(lake: Omit<Lake<unknown>, "options">): Lifecycle;
+  activate(lake: RegistrationLake): Lifecycle;
 }
 
 export function optional<D extends AnyDefinition>(definition: D): Optional<D> {
   return { optional: definition };
 }
 
-interface ExtensionSpec<Options> {
+export type RegistrationLake = Omit<Lake<unknown>, "options"> & OperationRegistrar & StoreLake;
+
+export interface ExtensionSelection {
   readonly name: string;
   readonly source?: string;
   readonly requires?: Readonly<Record<string, Requirement>>;
+}
+
+interface ExtensionSpec<Options> extends ExtensionSelection {
   readonly activate: (lake: Lake<Options>) => void | Lifecycle;
 }
 
@@ -96,6 +113,17 @@ export function defineExtension<Args extends readonly unknown[], Options>(
 ): Definition<Args>;
 export function defineExtension<Args extends readonly unknown[], Options>(
   spec: ExtensionSpec<Options | undefined> & { readonly options?: (...args: Args) => Options },
+): Definition<Args> {
+  return selectExtension(spec, (...args: Args) => {
+    const options = spec.options?.(...args);
+    return (lake) => Effect.suspend(() => spec.activate({ ...lake, options }) ?? Effect.void);
+  });
+}
+
+/** Both constructors select the same copy-stable registration and R1 structural binding. */
+export function selectExtension<Args extends readonly unknown[]>(
+  spec: ExtensionSelection,
+  configure: (...args: Args) => NativeRegistration["activate"],
 ): Definition<Args> {
   const provenance = { name: spec.name, source: spec.source };
   const dependencies = Object.values(spec.requires ?? {}).map((requirement) =>
@@ -107,13 +135,10 @@ export function defineExtension<Args extends readonly unknown[], Options>(
   return definition;
 
   function select(...args: Args): Selected {
-    const options = spec.options?.(...args);
     const registration: NativeRegistration = {
       definition,
       dependencies,
-      activate(lake) {
-        return Effect.suspend(() => spec.activate({ ...lake, options }) ?? Effect.void);
-      },
+      activate: configure(...args),
     };
     const selected = {
       ...provenance,

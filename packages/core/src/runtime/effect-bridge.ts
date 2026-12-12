@@ -4,8 +4,9 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Stream from "effect/Stream";
 
-import { encode, Fault, isFault } from "../core/json.ts";
+import { encode, isFault } from "../core/json.ts";
 import type { Context, Invocation } from "./context.ts";
+import { standardSchemaFault } from "./standard-schema.ts";
 
 /** Preserve thrown values and Faults at Core's existing Promise entry points. */
 export function runLakeEffect<A, E>(work: Effect.Effect<A, E>, signal?: AbortSignal): Promise<A> {
@@ -141,22 +142,7 @@ async function validate<S extends StandardSchemaV1>(
   phase: "input" | "output" = "input",
 ): Promise<StandardSchemaV1.InferOutput<S>> {
   const result = await schema["~standard"].validate(value);
-  if (result.issues !== undefined)
-    throw new Fault(
-      "validation",
-      `${phase} schema validation failed`,
-      result.issues.map((issue) => ({
-        message: issue.message,
-        ...(issue.path === undefined
-          ? {}
-          : {
-              path: issue.path.map((segment) => {
-                const key = typeof segment === "object" ? segment.key : segment;
-                return typeof key === "symbol" ? String(key) : key;
-              }),
-            }),
-      })),
-    );
+  if (result.issues !== undefined) throw standardSchemaFault(phase, result.issues);
   return result.value;
 }
 
