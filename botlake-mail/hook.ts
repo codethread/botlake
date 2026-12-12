@@ -1,7 +1,32 @@
 // @bun
+var __defProp = Object.defineProperty;
+var __returnValue = (v) => v;
+function __exportSetter(name, newValue) {
+  this[name] = __returnValue.bind(null, newValue);
+}
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, {
+      get: all[name],
+      enumerable: true,
+      configurable: true,
+      set: __exportSetter.bind(all, name)
+    });
+};
+
+// node_modules/.bun/zod@4.6.7/node_modules/zod/v4/classic/coerce.js
+var exports_coerce = {};
+__export(exports_coerce, {
+  bigint: () => bigint2,
+  boolean: () => boolean3,
+  date: () => date2,
+  number: () => number3,
+  string: () => string3
+});
+
 // plugins/mail/hook.ts
 import { createHash as createHash2 } from "crypto";
-import { mkdir, readFile as readFile2, writeFile } from "fs/promises";
+import { mkdir, readFile as readFile2, rm, writeFile } from "fs/promises";
 import { tmpdir } from "os";
 import { join as join2 } from "path";
 
@@ -994,6 +1019,7 @@ function datetime(args) {
   return new RegExp(`^${dateSource}T(?:${timeRegex})$`);
 }
 var anyString = /^[\s\S]{0,}$/;
+var bigint = /^-?\d+n?$/;
 var integer = /^-?\d+$/;
 var number = /^-?\d+(?:\.\d+)?$/;
 var boolean = /^(?:true|false)$/i;
@@ -1933,6 +1959,25 @@ var $ZodBoolean = /* @__PURE__ */ $constructor("$ZodBoolean", (inst, def) => {
     return payload;
   };
 });
+var $ZodBigInt = /* @__PURE__ */ $constructor("$ZodBigInt", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.pattern = bigint;
+  inst._zod.parse = (payload, _ctx) => {
+    if (def.coerce)
+      try {
+        payload.value = BigInt(payload.value);
+      } catch (_) {}
+    if (typeof payload.value === "bigint")
+      return payload;
+    payload.issues.push({
+      expected: "bigint",
+      code: "invalid_type",
+      input: payload.value,
+      inst
+    });
+    return payload;
+  };
+});
 var $ZodUnknown = /* @__PURE__ */ $constructor("$ZodUnknown", (inst, def) => {
   $ZodType.init(inst, def);
   inst._zod.parse = (payload) => payload;
@@ -1944,6 +1989,29 @@ var $ZodNever = /* @__PURE__ */ $constructor("$ZodNever", (inst, def) => {
       expected: "never",
       code: "invalid_type",
       input: payload.value,
+      inst
+    });
+    return payload;
+  };
+});
+var $ZodDate = /* @__PURE__ */ $constructor("$ZodDate", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.parse = (payload, _ctx) => {
+    if (def.coerce) {
+      try {
+        payload.value = new Date(payload.value);
+      } catch (_err) {}
+    }
+    const input = payload.value;
+    const isDate = input instanceof Date;
+    const isValidDate = isDate && !Number.isNaN(input.getTime());
+    if (isValidDate)
+      return payload;
+    payload.issues.push({
+      expected: "date",
+      code: "invalid_type",
+      input,
+      ...isDate ? { received: "Invalid Date" } : {},
       inst
     });
     return payload;
@@ -5092,6 +5160,9 @@ function snapshotChecks(def) {
 function _string(Class, params) {
   return new Class(snapshotChecks({ type: "string", ...normalizeParams(params) }));
 }
+function _coercedString(Class, params) {
+  return new Class(snapshotChecks({ type: "string", coerce: true, ...normalizeParams(params) }));
+}
 function _email(Class, params) {
   return new Class({
     type: "string",
@@ -5332,6 +5403,9 @@ function _isoDuration(Class, params) {
 function _number(Class, params) {
   return new Class(snapshotChecks({ type: "number", checks: [], ...normalizeParams(params) }));
 }
+function _coercedNumber(Class, params) {
+  return new Class(snapshotChecks({ type: "number", coerce: true, checks: [], ...normalizeParams(params) }));
+}
 function _int(Class, params) {
   return new Class({
     type: "number",
@@ -5347,6 +5421,20 @@ function _boolean(Class, params) {
     ...normalizeParams(params)
   });
 }
+function _coercedBoolean(Class, params) {
+  return new Class({
+    type: "boolean",
+    coerce: true,
+    ...normalizeParams(params)
+  });
+}
+function _coercedBigint(Class, params) {
+  return new Class({
+    type: "bigint",
+    coerce: true,
+    ...normalizeParams(params)
+  });
+}
 function _unknown(Class) {
   return new Class({
     type: "unknown"
@@ -5355,6 +5443,13 @@ function _unknown(Class) {
 function _never(Class, params) {
   return new Class({
     type: "never",
+    ...normalizeParams(params)
+  });
+}
+function _coercedDate(Class, params) {
+  return new Class({
+    type: "date",
+    coerce: true,
     ...normalizeParams(params)
   });
 }
@@ -6232,10 +6327,16 @@ var numberProcessor = (schema, ctx, _json, params) => {
 var booleanProcessor = (_schema, _ctx, json, _params) => {
   json.type = "boolean";
 };
+var bigintProcessor = (schema, ctx, json, params) => {
+  handleUnrepresentable(schema, ctx, json, params, "BigInt cannot be represented in JSON Schema");
+};
 var neverProcessor = (_schema, _ctx, json, _params) => {
   json.not = {};
 };
 var unknownProcessor = (_schema, _ctx, _json, _params) => {};
+var dateProcessor = (schema, ctx, json, params) => {
+  handleUnrepresentable(schema, ctx, json, params, "Date cannot be represented in JSON Schema");
+};
 var enumProcessor = (schema, _ctx, json, _params) => {
   const def = schema._zod.def;
   const values = getEnumValues(def.entries);
@@ -7139,6 +7240,49 @@ var ZodBoolean = /* @__PURE__ */ $constructor("ZodBoolean", (inst, def) => {
 function boolean2(params) {
   return _boolean(ZodBoolean, params);
 }
+var ZodBigInt = /* @__PURE__ */ $constructor("ZodBigInt", (inst, def) => {
+  $ZodBigInt.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => bigintProcessor(inst, ctx, json, params);
+}, /* @__PURE__ */ derived({
+  minValue: (inst) => aggregateChecks(inst).minimum ?? null,
+  maxValue: (inst) => aggregateChecks(inst).maximum ?? null,
+  format: (inst) => aggregateChecks(inst).format ?? null
+}, {
+  gte(value, params) {
+    return this.check(_gte(value, params));
+  },
+  min(value, params) {
+    return this.check(_gte(value, params));
+  },
+  gt(value, params) {
+    return this.check(_gt(value, params));
+  },
+  lt(value, params) {
+    return this.check(_lt(value, params));
+  },
+  lte(value, params) {
+    return this.check(_lte(value, params));
+  },
+  max(value, params) {
+    return this.check(_lte(value, params));
+  },
+  positive(params) {
+    return this.check(_gt(BigInt(0), params));
+  },
+  negative(params) {
+    return this.check(_lt(BigInt(0), params));
+  },
+  nonpositive(params) {
+    return this.check(_lte(BigInt(0), params));
+  },
+  nonnegative(params) {
+    return this.check(_gte(BigInt(0), params));
+  },
+  multipleOf(value, params) {
+    return this.check(_multipleOf(value, params));
+  }
+}));
 var ZodUnknown = /* @__PURE__ */ $constructor("ZodUnknown", (inst, def) => {
   $ZodUnknown.init(inst, def);
   ZodType.init(inst, def);
@@ -7155,6 +7299,22 @@ var ZodNever = /* @__PURE__ */ $constructor("ZodNever", (inst, def) => {
 function never(params) {
   return _never(ZodNever, params);
 }
+var ZodDate = /* @__PURE__ */ $constructor("ZodDate", (inst, def) => {
+  $ZodDate.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => dateProcessor(inst, ctx, json, params);
+  inst.min = (value, params) => inst.check(_gte(value, params));
+  inst.max = (value, params) => inst.check(_lte(value, params));
+}, /* @__PURE__ */ derived({
+  minDate: (inst) => {
+    const { minimum } = aggregateChecks(inst);
+    return minimum ? new Date(minimum) : null;
+  },
+  maxDate: (inst) => {
+    const { maximum } = aggregateChecks(inst);
+    return maximum ? new Date(maximum) : null;
+  }
+}, {}));
 var ZodArray = /* @__PURE__ */ $constructor("ZodArray", (inst, def) => {
   _ensureDefaultMemoizer();
   $ZodArray.init(inst, def);
@@ -7546,6 +7706,22 @@ function refine(fn, _params = {}) {
 function superRefine(fn, params) {
   return _superRefine(fn, params);
 }
+// node_modules/.bun/zod@4.6.7/node_modules/zod/v4/classic/coerce.js
+function string3(params) {
+  return _coercedString(ZodString, params);
+}
+function number3(params) {
+  return _coercedNumber(ZodNumber, params);
+}
+function boolean3(params) {
+  return _coercedBoolean(ZodBoolean, params);
+}
+function bigint2(params) {
+  return _coercedBigint(ZodBigInt, params);
+}
+function date2(params) {
+  return _coercedDate(ZodDate, params);
+}
 // plugins/mail/client.ts
 import { execFile as execFile2 } from "child_process";
 import { appendFile, readFile } from "fs/promises";
@@ -7781,7 +7957,7 @@ var lakeInfoSchema = compile(object({
 }));
 var packageSchema = compile(object({ version: string2() }));
 var MIN_MAIL_VERSION = "0.7.4";
-var PROMPT_MS = 2000;
+var promptMsSchema = exports_coerce.number().int().min(1).max(2147483647);
 var WAIT_SECS = 120;
 var windowSchema = object({ seconds: number2().int().nonnegative() });
 
@@ -7792,7 +7968,7 @@ async function openMailbox(session, cwd, env) {
   return workspace === null ? null : { workspace, identity: sessionIdentity(session), env };
 }
 async function checkLake(box) {
-  const info = lakeInfoSchema.parse(JSON.parse(await execute("botlake lake info", box.env, "botlake", ["lake", "info", "--workspace", box.workspace], PROMPT_MS)));
+  const info = lakeInfoSchema.parse(JSON.parse(await execute("botlake lake info", box.env, "botlake", ["lake", "info", "--workspace", box.workspace], promptMs(box))));
   const mail = info.extensions.find((extension) => extension.name === "mail");
   if (mail === undefined)
     return { active: false, notice: "" };
@@ -7813,10 +7989,10 @@ function mailInstruction(box) {
 ${callerCommand(box)} prime mail`;
 }
 async function pollMail(box) {
-  return summarize(box, await invokeMail(box, { command: "list", to: box.identity, status: ["sent"], limit: 100 }, PROMPT_MS));
+  return summarize(box, await invokeMail(box, { command: "list", to: box.identity, status: ["sent"], limit: 100 }, promptMs(box)));
 }
 async function idleWakeDeadline(box, provider, turnEndedAt) {
-  const result = await invokeMail(box, { command: "idle-window", provider }, PROMPT_MS);
+  const result = await invokeMail(box, { command: "idle-window", provider }, promptMs(box));
   return result === null ? null : turnEndedAt + windowSchema.parse(result).seconds * 1000;
 }
 async function waitMail(box, signal, expiresAt) {
@@ -7827,8 +8003,8 @@ async function waitMail(box, signal, expiresAt) {
   const response = await invokeMail(box, { command: "wait", timeoutSecs }, (timeoutSecs + 15) * 1000, ["--timeout", `${timeoutSecs + 10}s`], signal);
   return summarize(box, response);
 }
-async function reportDelivery(box, ids) {
-  receiptSchema.parse(await invokeMail(box, { command: "delivered", ids }, PROMPT_MS));
+async function reportDelivery(box, ids, timeoutMs = promptMs(box)) {
+  receiptSchema.parse(await invokeMail(box, { command: "delivered", ids }, timeoutMs));
 }
 async function traceMail(box, observation) {
   const trace = box.env["BL_MAIL_TRACE"];
@@ -7841,6 +8017,10 @@ async function traceMail(box, observation) {
     process.stderr.write(`Botlake mail trace unavailable: ${String(error)}
 `);
   }
+}
+function promptMs(box) {
+  const configured = box.env["BL_MAIL_PROMPT_MS"];
+  return configured === undefined ? 2000 : promptMsSchema.parse(configured);
 }
 function summarize(box, response) {
   if (response === null)
@@ -7935,6 +8115,7 @@ var hookInput = discriminatedUnion("hook_event_name", [
     ids: array(string2())
   })
 ]);
+var RECEIPT_DEADLINE_MS = 4000;
 var supportSchema = object({ active: boolean2(), notice: string2() });
 var written = false;
 var event;
@@ -7961,11 +8142,15 @@ try {
     await output({});
   } else {
     const started = performance.now();
-    const poll = box === null ? null : await pollMail(box);
+    const startup = input.hook_event_name === "SessionStart";
+    const poll = box === null ? null : await pollMail(box).catch((error) => {
+      if (startup && error instanceof MailTimeout)
+        return { ids: [], notice: "" };
+      throw error;
+    });
     if (box === null || poll === null)
       await output({});
     else {
-      const startup = input.hook_event_name === "SessionStart";
       const context = [startup ? mailInstruction(box) : "", poll.notice].filter((part) => part.length > 0).join(`
 
 `);
@@ -7984,8 +8169,9 @@ try {
         }
       });
       written = true;
-      if (poll.ids.length > 0)
-        await reportDelivery(box, poll.ids);
+      const remainingMs = Math.floor(RECEIPT_DEADLINE_MS - performance.now());
+      if (poll.ids.length > 0 && remainingMs > 0)
+        await reportDelivery(box, poll.ids, Math.min(promptMs(box), remainingMs));
     }
   }
 } catch (error) {
@@ -8004,7 +8190,9 @@ async function sessionSupport(box, sessionId, fresh) {
   const key = createHash2("sha256").update(`${provider}\x00${sessionId}\x00${box.workspace}`);
   const directory = join2(tmpdir(), "botlake-mail");
   const file = join2(directory, `${key.digest("hex").slice(0, 32)}.json`);
-  if (!fresh) {
+  if (fresh)
+    await rm(file, { force: true });
+  else {
     const saved = await readFile2(file, "utf8").catch(() => null);
     if (saved !== null)
       return { ...supportSchema.parse(JSON.parse(saved)), checked: false };

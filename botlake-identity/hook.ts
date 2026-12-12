@@ -7719,8 +7719,11 @@ var runActivityDetailSchema = compile(discriminatedUnion("kind", [
   }),
   strictObject({ kind: literal("usage"), ...turn, usage: runUsageSchema })
 ]));
-function activityExcerpt(value) {
-  return { summary: value.slice(0, 2048), truncated: value.length > 2048 };
+function activityExcerpt(value, keep = "head") {
+  return {
+    summary: keep === "head" ? value.slice(0, 2048) : value.slice(-2048),
+    truncated: value.length > 2048
+  };
 }
 var observationSchema = compile(sessionSchema.extend({
   cwd: text,
@@ -7888,6 +7891,26 @@ async function withSessionUsage(adapter, event, env) {
     return event;
   }
 }
+async function withToolResult(adapter, event) {
+  const path = event.observation.sessionPath;
+  const ended = event.observation.activity?.find((detail) => detail.kind === "tool-ended" && detail.outcome === "completed");
+  if (adapter.toolResult === undefined || event.nativeEvent !== "PostToolUse" || typeof path !== "string" || ended?.kind !== "tool-ended")
+    return event;
+  try {
+    const result = await adapter.toolResult(path, ended.callId);
+    if (result === null || !result.failed)
+      return event;
+    const failed = {
+      ...ended,
+      ...activityExcerpt(result.output, "tail"),
+      outcome: "failed"
+    };
+    const activity = (event.observation.activity ?? []).map((detail) => detail === ended ? failed : detail);
+    return { ...event, observation: { ...event.observation, activity } };
+  } catch {
+    return event;
+  }
+}
 
 // plugins/identity/adapters/events.ts
 var stringify = JSON.stringify;
@@ -7914,6 +7937,7 @@ var hookEventSchema = compile(object({
   tool_use_id: string2().optional(),
   tool_input: unknown().optional(),
   is_interrupt: boolean2().optional(),
+  error: string2().optional(),
   prompt: string2().optional(),
   last_assistant_message: string2().nullable().optional()
 }));
@@ -7948,16 +7972,21 @@ function hookActivity(event, turnId) {
       const common = {
         turnId,
         callId: text2.parse(event.tool_use_id),
-        tool: text2.parse(event.tool_name),
-        ...toolExcerpt(event.tool_input)
+        tool: text2.parse(event.tool_name)
       };
-      return event.hook_event_name === "PreToolUse" ? [{ kind: "tool-started", ...common }] : [
-        {
-          kind: "tool-ended",
-          ...common,
-          outcome: event.hook_event_name === "PostToolUseFailure" ? event.is_interrupt === true ? "cancelled" : "failed" : "completed"
-        }
-      ];
+      const input = toolExcerpt(event.tool_input);
+      if (event.hook_event_name === "PreToolUse")
+        return [{ kind: "tool-started", ...common, ...input }];
+      if (event.hook_event_name === "PostToolUseFailure")
+        return [
+          {
+            kind: "tool-ended",
+            ...common,
+            ...event.error === undefined || event.error.length === 0 ? input : activityExcerpt(event.error, "tail"),
+            outcome: event.is_interrupt === true ? "cancelled" : "failed"
+          }
+        ];
+      return [{ kind: "tool-ended", ...common, ...input, outcome: "completed" }];
     }
     case "UserPromptSubmit":
       return event.prompt === undefined ? [] : [{ kind: "message", role: "user", turnId, ...activityExcerpt(event.prompt) }];
@@ -7986,6 +8015,18 @@ var claudeCostState = compile(object({ totalCostUSD: unknown().optional(), model
 var codexTokenCount = compile(object({
   payload: object({ info: object({ total_token_usage: unknown() }) })
 }));
+var codexCommand = compile(object({
+  payload: object({
+    type: literal("item_completed"),
+    item: object({
+      type: literal("CommandExecution"),
+      id: string2(),
+      status: string2(),
+      exit_code: number2().nullable().optional(),
+      aggregated_output: string2().optional()
+    })
+  })
+}));
 async function claudeSessionUsage(path) {
   const line = await lastLine(path, '"type":"cost-state"');
   const state = claudeCostState.safeParse(line === undefined ? undefined : JSON.parse(line));
@@ -7996,14 +8037,25 @@ async function codexSessionUsage(path) {
   const count = codexTokenCount.safeParse(line === undefined ? undefined : JSON.parse(line));
   return count.success ? codexUsage(count.data.payload.info.total_token_usage) : null;
 }
-async function lastLine(path, marker) {
+async function codexToolResult(path, callId) {
+  const line = await lastLine(path, '"type":"item_completed"', `"id":"${callId}"`);
+  const command = codexCommand.safeParse(line === undefined ? undefined : JSON.parse(line));
+  if (!command.success || command.data.payload.item.id !== callId)
+    return null;
+  const { status, exit_code, aggregated_output } = command.data.payload.item;
+  return {
+    failed: status === "failed" || (exit_code ?? 0) !== 0,
+    output: aggregated_output ?? ""
+  };
+}
+async function lastLine(path, ...markers) {
   const file = Bun.file(path);
   const start = Math.max(0, file.size - TAIL_BYTES);
   const lines = (await file.slice(start).text()).split(`
 `);
   if (start > 0)
     lines.shift();
-  return lines.findLast((line) => line.includes(marker));
+  return lines.findLast((line) => markers.every((marker) => line.includes(marker)));
 }
 
 // plugins/identity/adapters/claude.ts
@@ -8061,6 +8113,7 @@ var codex = {
     };
   },
   sessionUsage: codexSessionUsage,
+  toolResult: codexToolResult,
   async deliver(event, report) {
     return contextOutput(event, report);
   }
@@ -8077,7 +8130,7 @@ try {
     process.stdout.write(`{}
 `);
   else {
-    const event = await withSessionUsage(adapter, adapter.decode(input), process.env);
+    const event = await withToolResult(adapter, await withSessionUsage(adapter, adapter.decode(input), process.env));
     const report = await reportNative(event.observation, process.env, {
       unmanaged: event.unmanaged,
       newSession: input.hook_event_name === "SessionStart" && input.source !== "resume" && input.source !== "compact"

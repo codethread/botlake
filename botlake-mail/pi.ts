@@ -1,4 +1,29 @@
 // @bun
+var __defProp = Object.defineProperty;
+var __returnValue = (v) => v;
+function __exportSetter(name, newValue) {
+  this[name] = __returnValue.bind(null, newValue);
+}
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, {
+      get: all[name],
+      enumerable: true,
+      configurable: true,
+      set: __exportSetter.bind(all, name)
+    });
+};
+
+// node_modules/.bun/zod@4.6.7/node_modules/zod/v4/classic/coerce.js
+var exports_coerce = {};
+__export(exports_coerce, {
+  bigint: () => bigint2,
+  boolean: () => boolean3,
+  date: () => date2,
+  number: () => number3,
+  string: () => string3
+});
+
 // plugins/mail/pi.ts
 import { setTimeout as delay } from "timers/promises";
 
@@ -1054,6 +1079,7 @@ function datetime(args) {
   return new RegExp(`^${dateSource}T(?:${timeRegex})$`);
 }
 var anyString = /^[\s\S]{0,}$/;
+var bigint = /^-?\d+n?$/;
 var integer = /^-?\d+$/;
 var number = /^-?\d+(?:\.\d+)?$/;
 var boolean = /^(?:true|false)$/i;
@@ -1993,6 +2019,25 @@ var $ZodBoolean = /* @__PURE__ */ $constructor("$ZodBoolean", (inst, def) => {
     return payload;
   };
 });
+var $ZodBigInt = /* @__PURE__ */ $constructor("$ZodBigInt", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.pattern = bigint;
+  inst._zod.parse = (payload, _ctx) => {
+    if (def.coerce)
+      try {
+        payload.value = BigInt(payload.value);
+      } catch (_) {}
+    if (typeof payload.value === "bigint")
+      return payload;
+    payload.issues.push({
+      expected: "bigint",
+      code: "invalid_type",
+      input: payload.value,
+      inst
+    });
+    return payload;
+  };
+});
 var $ZodUnknown = /* @__PURE__ */ $constructor("$ZodUnknown", (inst, def) => {
   $ZodType.init(inst, def);
   inst._zod.parse = (payload) => payload;
@@ -2004,6 +2049,29 @@ var $ZodNever = /* @__PURE__ */ $constructor("$ZodNever", (inst, def) => {
       expected: "never",
       code: "invalid_type",
       input: payload.value,
+      inst
+    });
+    return payload;
+  };
+});
+var $ZodDate = /* @__PURE__ */ $constructor("$ZodDate", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.parse = (payload, _ctx) => {
+    if (def.coerce) {
+      try {
+        payload.value = new Date(payload.value);
+      } catch (_err) {}
+    }
+    const input = payload.value;
+    const isDate = input instanceof Date;
+    const isValidDate = isDate && !Number.isNaN(input.getTime());
+    if (isValidDate)
+      return payload;
+    payload.issues.push({
+      expected: "date",
+      code: "invalid_type",
+      input,
+      ...isDate ? { received: "Invalid Date" } : {},
       inst
     });
     return payload;
@@ -5152,6 +5220,9 @@ function snapshotChecks(def) {
 function _string(Class, params) {
   return new Class(snapshotChecks({ type: "string", ...normalizeParams(params) }));
 }
+function _coercedString(Class, params) {
+  return new Class(snapshotChecks({ type: "string", coerce: true, ...normalizeParams(params) }));
+}
 function _email(Class, params) {
   return new Class({
     type: "string",
@@ -5392,6 +5463,9 @@ function _isoDuration(Class, params) {
 function _number(Class, params) {
   return new Class(snapshotChecks({ type: "number", checks: [], ...normalizeParams(params) }));
 }
+function _coercedNumber(Class, params) {
+  return new Class(snapshotChecks({ type: "number", coerce: true, checks: [], ...normalizeParams(params) }));
+}
 function _int(Class, params) {
   return new Class({
     type: "number",
@@ -5407,6 +5481,20 @@ function _boolean(Class, params) {
     ...normalizeParams(params)
   });
 }
+function _coercedBoolean(Class, params) {
+  return new Class({
+    type: "boolean",
+    coerce: true,
+    ...normalizeParams(params)
+  });
+}
+function _coercedBigint(Class, params) {
+  return new Class({
+    type: "bigint",
+    coerce: true,
+    ...normalizeParams(params)
+  });
+}
 function _unknown(Class) {
   return new Class({
     type: "unknown"
@@ -5415,6 +5503,13 @@ function _unknown(Class) {
 function _never(Class, params) {
   return new Class({
     type: "never",
+    ...normalizeParams(params)
+  });
+}
+function _coercedDate(Class, params) {
+  return new Class({
+    type: "date",
+    coerce: true,
     ...normalizeParams(params)
   });
 }
@@ -6292,10 +6387,16 @@ var numberProcessor = (schema, ctx, _json, params) => {
 var booleanProcessor = (_schema, _ctx, json, _params) => {
   json.type = "boolean";
 };
+var bigintProcessor = (schema, ctx, json, params) => {
+  handleUnrepresentable(schema, ctx, json, params, "BigInt cannot be represented in JSON Schema");
+};
 var neverProcessor = (_schema, _ctx, json, _params) => {
   json.not = {};
 };
 var unknownProcessor = (_schema, _ctx, _json, _params) => {};
+var dateProcessor = (schema, ctx, json, params) => {
+  handleUnrepresentable(schema, ctx, json, params, "Date cannot be represented in JSON Schema");
+};
 var enumProcessor = (schema, _ctx, json, _params) => {
   const def = schema._zod.def;
   const values = getEnumValues(def.entries);
@@ -7199,6 +7300,49 @@ var ZodBoolean = /* @__PURE__ */ $constructor("ZodBoolean", (inst, def) => {
 function boolean2(params) {
   return _boolean(ZodBoolean, params);
 }
+var ZodBigInt = /* @__PURE__ */ $constructor("ZodBigInt", (inst, def) => {
+  $ZodBigInt.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => bigintProcessor(inst, ctx, json, params);
+}, /* @__PURE__ */ derived({
+  minValue: (inst) => aggregateChecks(inst).minimum ?? null,
+  maxValue: (inst) => aggregateChecks(inst).maximum ?? null,
+  format: (inst) => aggregateChecks(inst).format ?? null
+}, {
+  gte(value, params) {
+    return this.check(_gte(value, params));
+  },
+  min(value, params) {
+    return this.check(_gte(value, params));
+  },
+  gt(value, params) {
+    return this.check(_gt(value, params));
+  },
+  lt(value, params) {
+    return this.check(_lt(value, params));
+  },
+  lte(value, params) {
+    return this.check(_lte(value, params));
+  },
+  max(value, params) {
+    return this.check(_lte(value, params));
+  },
+  positive(params) {
+    return this.check(_gt(BigInt(0), params));
+  },
+  negative(params) {
+    return this.check(_lt(BigInt(0), params));
+  },
+  nonpositive(params) {
+    return this.check(_lte(BigInt(0), params));
+  },
+  nonnegative(params) {
+    return this.check(_gte(BigInt(0), params));
+  },
+  multipleOf(value, params) {
+    return this.check(_multipleOf(value, params));
+  }
+}));
 var ZodUnknown = /* @__PURE__ */ $constructor("ZodUnknown", (inst, def) => {
   $ZodUnknown.init(inst, def);
   ZodType.init(inst, def);
@@ -7215,6 +7359,22 @@ var ZodNever = /* @__PURE__ */ $constructor("ZodNever", (inst, def) => {
 function never(params) {
   return _never(ZodNever, params);
 }
+var ZodDate = /* @__PURE__ */ $constructor("ZodDate", (inst, def) => {
+  $ZodDate.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => dateProcessor(inst, ctx, json, params);
+  inst.min = (value, params) => inst.check(_gte(value, params));
+  inst.max = (value, params) => inst.check(_lte(value, params));
+}, /* @__PURE__ */ derived({
+  minDate: (inst) => {
+    const { minimum } = aggregateChecks(inst);
+    return minimum ? new Date(minimum) : null;
+  },
+  maxDate: (inst) => {
+    const { maximum } = aggregateChecks(inst);
+    return maximum ? new Date(maximum) : null;
+  }
+}, {}));
 var ZodArray = /* @__PURE__ */ $constructor("ZodArray", (inst, def) => {
   _ensureDefaultMemoizer();
   $ZodArray.init(inst, def);
@@ -7606,6 +7766,22 @@ function refine(fn, _params = {}) {
 function superRefine(fn, params) {
   return _superRefine(fn, params);
 }
+// node_modules/.bun/zod@4.6.7/node_modules/zod/v4/classic/coerce.js
+function string3(params) {
+  return _coercedString(ZodString, params);
+}
+function number3(params) {
+  return _coercedNumber(ZodNumber, params);
+}
+function boolean3(params) {
+  return _coercedBoolean(ZodBoolean, params);
+}
+function bigint2(params) {
+  return _coercedBigint(ZodBigInt, params);
+}
+function date2(params) {
+  return _coercedDate(ZodDate, params);
+}
 // packages/native-session/src/usage.ts
 var count = number2().int().nonnegative();
 var claudeCost = compile(number2().nonnegative());
@@ -7778,7 +7954,7 @@ var lakeInfoSchema = compile(object({
 }));
 var packageSchema = compile(object({ version: string2() }));
 var MIN_MAIL_VERSION = "0.7.4";
-var PROMPT_MS = 2000;
+var promptMsSchema = exports_coerce.number().int().min(1).max(2147483647);
 var WAIT_SECS = 120;
 var windowSchema = object({ seconds: number2().int().nonnegative() });
 
@@ -7789,7 +7965,7 @@ async function openMailbox(session, cwd, env) {
   return workspace === null ? null : { workspace, identity: sessionIdentity(session), env };
 }
 async function checkLake(box) {
-  const info = lakeInfoSchema.parse(JSON.parse(await execute("botlake lake info", box.env, "botlake", ["lake", "info", "--workspace", box.workspace], PROMPT_MS)));
+  const info = lakeInfoSchema.parse(JSON.parse(await execute("botlake lake info", box.env, "botlake", ["lake", "info", "--workspace", box.workspace], promptMs(box))));
   const mail = info.extensions.find((extension) => extension.name === "mail");
   if (mail === undefined)
     return { active: false, notice: "" };
@@ -7810,10 +7986,10 @@ function mailInstruction(box) {
 ${callerCommand(box)} prime mail`;
 }
 async function pollMail(box) {
-  return summarize(box, await invokeMail(box, { command: "list", to: box.identity, status: ["sent"], limit: 100 }, PROMPT_MS));
+  return summarize(box, await invokeMail(box, { command: "list", to: box.identity, status: ["sent"], limit: 100 }, promptMs(box)));
 }
 async function idleWakeDeadline(box, provider, turnEndedAt) {
-  const result = await invokeMail(box, { command: "idle-window", provider }, PROMPT_MS);
+  const result = await invokeMail(box, { command: "idle-window", provider }, promptMs(box));
   return result === null ? null : turnEndedAt + windowSchema.parse(result).seconds * 1000;
 }
 async function waitMail(box, signal, expiresAt) {
@@ -7824,8 +8000,8 @@ async function waitMail(box, signal, expiresAt) {
   const response = await invokeMail(box, { command: "wait", timeoutSecs }, (timeoutSecs + 15) * 1000, ["--timeout", `${timeoutSecs + 10}s`], signal);
   return summarize(box, response);
 }
-async function reportDelivery(box, ids) {
-  receiptSchema.parse(await invokeMail(box, { command: "delivered", ids }, PROMPT_MS));
+async function reportDelivery(box, ids, timeoutMs = promptMs(box)) {
+  receiptSchema.parse(await invokeMail(box, { command: "delivered", ids }, timeoutMs));
 }
 async function traceMail(box, observation) {
   const trace = box.env["BL_MAIL_TRACE"];
@@ -7838,6 +8014,10 @@ async function traceMail(box, observation) {
     process.stderr.write(`Botlake mail trace unavailable: ${String(error)}
 `);
   }
+}
+function promptMs(box) {
+  const configured = box.env["BL_MAIL_PROMPT_MS"];
+  return configured === undefined ? 2000 : promptMsSchema.parse(configured);
 }
 function summarize(box, response) {
   if (response === null)
@@ -7921,6 +8101,48 @@ function mailExtension(pi) {
     session?.idle?.abort();
     session = undefined;
   };
+  const isCurrent = (candidate, ctx) => candidate !== undefined && session === candidate && candidate.sessionId === ctx.sessionManager.getSessionId();
+  const checkSupport = (current, ctx) => {
+    if (current.checked)
+      return Promise.resolve(true);
+    return current.checking ??= checkLake(current.box).then(({ active, notice }) => {
+      if (!isCurrent(current, ctx))
+        return false;
+      if (active)
+        current.checked = true;
+      else
+        session = undefined;
+      if (notice !== "")
+        ctx.ui.notify(notice, "warning");
+      return active;
+    }).catch((error) => {
+      current.failedChecks += 1;
+      if (current.failedChecks > 1)
+        current.nextCheckAt = Date.now() + retryPause(current.failedChecks);
+      if (current.failedChecks === 2)
+        current.outage = errorMessage(error);
+      throw error;
+    }).finally(() => {
+      current.checking = undefined;
+    });
+  };
+  const activeSession = async (ctx) => {
+    const current = session;
+    if (!isCurrent(current, ctx))
+      return;
+    if (!current.checked && Date.now() < current.nextCheckAt)
+      return;
+    if (!await checkSupport(current, ctx).catch(() => false))
+      return;
+    return isCurrent(current, ctx) ? current : undefined;
+  };
+  const reportOutage = (ctx) => {
+    if (!isCurrent(session, ctx) || session.outage === undefined)
+      return;
+    const content = `Mail unavailable: ${session.outage}. If the lake recovers, new mail appears after a later tool call.`;
+    session.outage = undefined;
+    return { message: { customType: "botlake-mail", content, display: true } };
+  };
   pi.on("session_shutdown", stop);
   pi.on("session_start", async (_, ctx) => {
     stop();
@@ -7928,24 +8150,31 @@ function mailExtension(pi) {
     const { signal } = lifetime;
     const sessionId = ctx.sessionManager.getSessionId();
     const box = await openMailbox({ provider: "pi", nativeSessionId: sessionId }, ctx.cwd, process.env);
-    if (box === null)
+    if (box === null || signal.aborted)
       return;
-    const supported = await admit(box, ctx);
-    if (supported === false || signal.aborted)
-      return;
-    session = {
+    const current = {
       sessionId,
       box,
       queue: Promise.resolve(),
       handedOff: [],
-      checked: supported === true
+      checked: false,
+      checking: undefined,
+      failedChecks: 0,
+      nextCheckAt: 0,
+      outage: undefined
     };
-    await traceMail(box, { event: "session-start", provider: "pi", sessionId });
+    session = current;
+    await checkSupport(current, ctx).catch(() => false);
+    if (isCurrent(current, ctx))
+      await traceMail(box, { event: "session-start", provider: "pi", sessionId });
   });
-  pi.on("agent_start", (_, ctx) => currentSession(session, ctx)?.idle?.abort());
+  pi.on("agent_start", (_, ctx) => {
+    if (isCurrent(session, ctx))
+      session.idle?.abort();
+  });
   pi.on("agent_end", (event, ctx) => {
-    const current = currentSession(session, ctx);
-    if (current === undefined || ctx.mode !== "tui")
+    const current = session;
+    if (!isCurrent(current, ctx) || ctx.mode !== "tui")
       return;
     const response = event.messages.findLast((message) => message.role === "assistant");
     if (response?.stopReason !== "stop" && response?.stopReason !== "length")
@@ -7954,22 +8183,15 @@ function mailExtension(pi) {
     const idle = new AbortController;
     current.idle = idle;
     const turnEndedAt = Date.now();
-    (async () => {
-      if (!current.checked) {
-        const supported = await admit(current.box, ctx);
-        if (supported === false && session === current)
-          session = undefined;
-        if (supported !== true)
-          return;
-        current.checked = true;
-      }
-      await watchIdleMail(pi, ctx, current, idle.signal, turnEndedAt);
-    })();
+    watchIdleMail(pi, ctx, current, idle.signal, turnEndedAt, {
+      stillCurrent: () => isCurrent(current, ctx),
+      checkSupport: () => checkSupport(current, ctx)
+    });
   });
-  pi.on("before_agent_start", (event, ctx) => {
-    const current = currentSession(session, ctx);
-    if (current === undefined)
-      return;
+  pi.on("before_agent_start", async (event, ctx) => {
+    const current = await activeSession(ctx);
+    if (!isCurrent(current, ctx))
+      return reportOutage(ctx);
     const instruction = mailInstruction(current.box);
     if (event.systemPromptOptions !== undefined) {
       event.systemPromptOptions.sections["botlake-mail"] = instruction;
@@ -7979,21 +8201,23 @@ function mailExtension(pi) {
 
 ${instruction}` };
   });
-  pi.on("tool_result", (event, ctx) => {
-    const current = currentSession(session, ctx);
-    if (current === undefined)
+  pi.on("tool_result", async (event, ctx) => {
+    const current = await activeSession(ctx);
+    if (!isCurrent(current, ctx))
       return;
-    return serialize(current, () => appendMailNotice(current.box, event.content));
+    return serialize(current, async () => isCurrent(current, ctx) ? appendMailNotice(current.box, event.content) : undefined);
   });
 }
-async function watchIdleMail(pi, ctx, current, signal, turnEndedAt) {
+async function watchIdleMail(pi, ctx, current, signal, turnEndedAt, admission) {
   let misses = 0;
   let expiresAt;
-  const isCurrent = () => !signal.aborted && current.sessionId === ctx.sessionManager.getSessionId();
+  const isCurrent = () => !signal.aborted && admission.stillCurrent();
   const canWake = (deadline) => isCurrent() && ctx.isIdle() && Date.now() < deadline;
   while (isCurrent()) {
     try {
       if (expiresAt === undefined) {
+        if (!await admission.checkSupport() || !isCurrent())
+          return;
         const deadline = await idleWakeDeadline(current.box, "pi", turnEndedAt);
         if (deadline === null || !isCurrent())
           return;
@@ -8030,7 +8254,7 @@ async function watchIdleMail(pi, ctx, current, signal, turnEndedAt) {
       if (misses === WARN_AFTER)
         ctx.ui.notify(`Mail unavailable: ${errorMessage(error)}`, "warning");
     }
-    const pause = Math.min(RETRY_MS * 2 ** misses, MAX_RETRY_MS, (expiresAt ?? Infinity) - Date.now());
+    const pause = Math.min(retryPause(misses), (expiresAt ?? Infinity) - Date.now());
     if (!isCurrent() || pause <= 0)
       return;
     try {
@@ -8041,23 +8265,13 @@ async function watchIdleMail(pi, ctx, current, signal, turnEndedAt) {
     }
   }
 }
+function retryPause(misses) {
+  return Math.min(RETRY_MS * 2 ** misses, MAX_RETRY_MS);
+}
 function serialize(session, operation) {
   const result = session.queue.then(operation);
   session.queue = result.catch(() => null);
   return result;
-}
-async function admit(box, ctx) {
-  try {
-    const { active, notice } = await checkLake(box);
-    if (notice !== "")
-      ctx.ui.notify(notice, "warning");
-    return active;
-  } catch {
-    return;
-  }
-}
-function currentSession(session, ctx) {
-  return session?.sessionId === ctx.sessionManager.getSessionId() ? session : undefined;
 }
 async function appendMailNotice(box, content) {
   const startedAt = performance.now();

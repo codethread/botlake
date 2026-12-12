@@ -7716,8 +7716,11 @@ var runActivityDetailSchema = compile(discriminatedUnion("kind", [
   }),
   strictObject({ kind: literal("usage"), ...turn, usage: runUsageSchema })
 ]));
-function activityExcerpt(value) {
-  return { summary: value.slice(0, 2048), truncated: value.length > 2048 };
+function activityExcerpt(value, keep = "head") {
+  return {
+    summary: keep === "head" ? value.slice(0, 2048) : value.slice(-2048),
+    truncated: value.length > 2048
+  };
 }
 var observationSchema = compile(sessionSchema.extend({
   cwd: text,
@@ -7817,6 +7820,7 @@ var hookEventSchema = compile(object({
   tool_use_id: string2().optional(),
   tool_input: unknown().optional(),
   is_interrupt: boolean2().optional(),
+  error: string2().optional(),
   prompt: string2().optional(),
   last_assistant_message: string2().nullable().optional()
 }));
@@ -7851,16 +7855,21 @@ function hookActivity(event, turnId) {
       const common = {
         turnId,
         callId: text2.parse(event.tool_use_id),
-        tool: text2.parse(event.tool_name),
-        ...toolExcerpt(event.tool_input)
+        tool: text2.parse(event.tool_name)
       };
-      return event.hook_event_name === "PreToolUse" ? [{ kind: "tool-started", ...common }] : [
-        {
-          kind: "tool-ended",
-          ...common,
-          outcome: event.hook_event_name === "PostToolUseFailure" ? event.is_interrupt === true ? "cancelled" : "failed" : "completed"
-        }
-      ];
+      const input = toolExcerpt(event.tool_input);
+      if (event.hook_event_name === "PreToolUse")
+        return [{ kind: "tool-started", ...common, ...input }];
+      if (event.hook_event_name === "PostToolUseFailure")
+        return [
+          {
+            kind: "tool-ended",
+            ...common,
+            ...event.error === undefined || event.error.length === 0 ? input : activityExcerpt(event.error, "tail"),
+            outcome: event.is_interrupt === true ? "cancelled" : "failed"
+          }
+        ];
+      return [{ kind: "tool-ended", ...common, ...input, outcome: "completed" }];
     }
     case "UserPromptSubmit":
       return event.prompt === undefined ? [] : [{ kind: "message", role: "user", turnId, ...activityExcerpt(event.prompt) }];
@@ -7957,6 +7966,7 @@ var messageSchema = compile(object({
   ]),
   usage: unknown().optional()
 }));
+var resultSchema = compile(object({ content: array(object({ type: string2(), text: string2().optional() })) }));
 var tokens = number2().int().nonnegative().optional();
 var usageSchema = compile(object({
   input: tokens,
@@ -7966,6 +7976,12 @@ var usageSchema = compile(object({
   totalTokens: tokens,
   cost: object({ total: number2().nonnegative() }).optional()
 }));
+function resultText(result) {
+  const parsed = resultSchema.safeParse(result);
+  const texts = parsed.success ? parsed.data.content.flatMap((part) => part.type === "text" ? [part.text ?? ""] : []) : [];
+  return texts.length > 0 ? texts.join(`
+`) : stringify(result) ?? "";
+}
 function emptyUsage() {
   return {
     input: 0,
@@ -8056,8 +8072,7 @@ function identityExtension(pi) {
         turnId: turnId ?? null,
         callId: event.toolCallId,
         tool: event.toolName,
-        summary: "",
-        truncated: false,
+        ...event.isError ? activityExcerpt(resultText(event.result), "tail") : { summary: "", truncated: false },
         outcome: event.isError ? "failed" : "completed"
       }
     ]);
