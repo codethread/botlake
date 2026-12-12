@@ -445,12 +445,13 @@ export default { name: "legacy-return", activate(ctx) {
     const watcher = watch(witness);
     // Observe errors for the watcher's whole life: an unhandled one would skip the teardown below.
     const marker = Promise.withResolvers<void>();
-    let failure: Error | undefined;
+    const failures: Error[] = [];
+    const observed = () => failures[0];
     watcher.once("change", () => {
       marker.resolve();
     });
     watcher.on("error", (error) => {
-      failure ??= error;
+      failures.push(error);
       marker.resolve();
     });
     if (injection?.at === "registration") watcher.emit("error", injection.error);
@@ -495,6 +496,10 @@ export default { name: "legacy-return", activate(ctx) {
       await within(marker.promise, 30_000).catch(() => {
         throw new Error("The legacy return was never entered after its release");
       });
+      // The marker also resolves on a watcher error, so an observed failure wins: the entered
+      // assertion below is only meaningful when the marker came from the real change.
+      const early = observed();
+      if (early !== undefined) throw early;
       expect(await Bun.file(entered).exists()).toBe(true);
     } finally {
       // Release first so a failed run does not leave the runner held while the fixture closes.
@@ -502,7 +507,8 @@ export default { name: "legacy-return", activate(ctx) {
       watcher.close();
     }
     // Last, so the outcome covers every error the observer saw while the watcher was open.
-    if (failure !== undefined) throw failure;
+    const late = observed();
+    if (late !== undefined) throw late;
   } finally {
     await host.close();
   }
