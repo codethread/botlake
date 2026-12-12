@@ -90,8 +90,49 @@ test("standalone lake publishes only after readiness and reports packed provenan
   }
 }, 60000);
 
+const inspected = z.object({
+  members: z.array(z.object({ path: z.string(), state: z.string() }).loose()),
+});
+
+/** Runs every step, in order, whether or not an earlier one threw; returns the failures. */
+async function attempt(steps: (() => Promise<unknown>)[]): Promise<{ error: unknown }[]> {
+  const failures: { error: unknown }[] = [];
+  for (const step of steps) {
+    try {
+      await step();
+    } catch (error) {
+      failures.push({ error });
+    }
+  }
+  return failures;
+}
+
 test("standalone unary calls survive silence and preserve typed restart outcomes", async () => {
   const host = await system();
+  // The supervisor reports the member as draining once it admits the restart. A cancelled handler
+  // then holds the drain open until the test writes `release`, so Core versions that cancel at
+  // once stay draining while the test probes it, as ones that wait out a grace period do.
+  const release = join(host.dir, "slow-release");
+  // Every client and restart launched below. Teardown settles them whatever fails first, and a
+  // failure of one ends the marker waits with its own error rather than an unhandled rejection.
+  const launched: Promise<unknown>[] = [];
+  let launchFailure: { error: unknown } | undefined;
+  const launch = <T>(call: Promise<T>): Promise<T> => {
+    launched.push(call);
+    call.catch((error: unknown) => {
+      launchFailure ??= { error };
+    });
+    return call;
+  };
+  // Polls until `reached` holds; a launched call or restart that fails ends the wait with its error.
+  const until = async (reached: () => Promise<boolean>) => {
+    while (!(await reached())) {
+      if (launchFailure !== undefined) throw launchFailure.error;
+      await Bun.sleep(10);
+    }
+  };
+  const appears = (path: string) => until(() => Bun.file(path).exists());
+  let failure: { error: unknown } | undefined;
   try {
     const workspace = await host.workspace("restart-unary", ["./slow.ts"]);
     const marker = join(host.dir, "slow-started");
@@ -100,7 +141,7 @@ test("standalone unary calls survive silence and preserve typed restart outcomes
       `import {defineOp} from "@botlake/core";
 import {setTimeout as delay} from "node:timers/promises";
 import {z} from "zod";
-export default {name:"slow",activate(ctx){ctx.register(defineOp({name:"slow",input:z.compile(z.object({ms:z.number(),value:z.string()})),output:z.compile(z.string()),cli:{description:"slow unary"},async handler(input,_ctx,call){await Bun.write(${JSON.stringify(marker)},input.value);await delay(input.ms,undefined,{signal:call.signal});return input.value;}}));}};`,
+export default {name:"slow",activate(ctx){ctx.register(defineOp({name:"slow",input:z.compile(z.object({ms:z.number(),value:z.string()})),output:z.compile(z.string()),cli:{description:"slow unary"},async handler(input,_ctx,call){await Bun.write(${JSON.stringify(marker)},input.value);try{await delay(input.ms,undefined,{signal:call.signal});}catch(error){if(!call.signal.aborted)throw error;while(!(await Bun.file(${JSON.stringify(release)}).exists()))await delay(10);throw error;}return input.value;}}));}};`,
     );
     const sibling = await host.workspace("restart-sibling", ["@botlake/extension-batteries"]);
     await host.botlake(["lake", "start", "--workspace", workspace]);
@@ -109,27 +150,34 @@ export default {name:"slow",activate(ctx){ctx.register(defineOp({name:"slow",inp
       .object({ pid: z.number() })
       .parse(await host.botlake(["lake", "status", "--workspace", workspace]));
 
-    const completed = host.bl("restart-unary", "slow", { ms: 100, value: "completed" });
-    while (!(await Bun.file(marker).exists())) await Bun.sleep(10);
-    const firstRestart = host.botlake(["lake", "restart", "--workspace", workspace]);
+    const completed = launch(host.bl("restart-unary", "slow", { ms: 100, value: "completed" }));
+    await appears(marker);
+    const firstRestart = launch(host.botlake(["lake", "restart", "--workspace", workspace]));
     expect(await completed).toBe("completed");
     await firstRestart;
 
     await rm(marker, { force: true });
-    const interrupted = host.cli(
-      [
-        "--json",
-        "--workspace",
-        "restart-unary",
-        "--input",
-        JSON.stringify({ ms: 10_000, value: "interrupted" }),
-        "slow",
-      ],
-      false,
+    const interrupted = launch(
+      host.cli(
+        [
+          "--json",
+          "--workspace",
+          "restart-unary",
+          "--input",
+          JSON.stringify({ ms: 10_000, value: "interrupted" }),
+          "slow",
+        ],
+        false,
+      ),
     );
-    while (!(await Bun.file(marker).exists())) await Bun.sleep(10);
-    const restart = host.botlake(["lake", "restart", "--workspace", workspace]);
-    await Bun.sleep(50);
+    await appears(marker);
+    const restart = launch(host.botlake(["lake", "restart", "--workspace", workspace]));
+    const lake = await realpath(workspace);
+    await until(async () =>
+      inspected
+        .parse(await host.botlake(["inspect"]))
+        .members.some((member) => member.path === lake && member.state === "draining"),
+    );
     expect(await host.bl("restart-sibling", "node", { command: "list" })).toMatchObject({
       total: 0,
     });
@@ -150,6 +198,7 @@ export default {name:"slow",activate(ctx){ctx.register(defineOp({name:"slow",inp
       code: "lake-restarting",
       details: { delivery: "not-admitted", workspace: await realpath(workspace) },
     });
+    await Bun.write(release, "");
     expect(JSON.parse(String(await interrupted))).toMatchObject({
       code: "lake-restarting",
       details: { delivery: "uncertain", workspace: await realpath(workspace) },
@@ -166,9 +215,19 @@ export default {name:"slow",activate(ctx){ctx.register(defineOp({name:"slow",inp
     expect(await host.bl("restart-unary", "slow", { ms: 15_000, value: "quiet result" })).toBe(
       "quiet result",
     );
-  } finally {
-    await host.close();
+  } catch (error) {
+    failure = { error };
   }
+  // Release the held drain, settle every launched call and restart, then stop the fixture, so a
+  // failed probe cannot send stop into a pending restart. Each step runs even if another throws;
+  // a teardown failure surfaces only when the body passed, never in place of its error.
+  const teardown = await attempt([
+    () => Bun.write(release, ""),
+    () => Promise.allSettled(launched),
+    () => host.close(),
+  ]);
+  const reported = failure ?? teardown[0];
+  if (reported !== undefined) throw reported.error;
 }, 60000);
 
 test("restart abandons a cancellation-deaf unary without starting a replacement", async () => {
