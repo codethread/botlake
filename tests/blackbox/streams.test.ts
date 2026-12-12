@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
-import { once } from "node:events";
 import { watch } from "node:fs";
-import { mkdir } from "node:fs/promises";
+import { mkdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 import { defineOp, Fault, isStream, ManualClock, Runtime } from "@botlake/core";
@@ -362,7 +361,40 @@ export default defineExtension({ name: "fast", activate(lake) {
 }, 60_000);
 
 test("wire sends a deadline terminal before entering a synchronous legacy return", async () => {
+  await returnOrder();
+}, 60_000);
+
+test.each(["registration", "change"] as const)(
+  "a marker watcher error at %s fails the return-order test and leaves no processes",
+  async (at) => {
+    const injection = {
+      at,
+      error: new Error("injected watcher error"),
+      dir: "",
+      pids: [] as number[],
+    };
+    expect(await rejected(returnOrder(injection))).toBe(injection.error);
+    expect(injection.pids).toHaveLength(2);
+    // host.close() has awaited the supervisor, which owns the runner.
+    expect(injection.pids.filter(alive)).toEqual([]);
+    expect(await rejected(stat(injection.dir))).toMatchObject({ code: "ENOENT" });
+  },
+  60_000,
+);
+
+/**
+ * The return-order scenario. With `injection`, the marker watcher fails right after it is
+ * opened or right after its first change, and the fixture's directory and process ids are recorded for the caller to check
+ * once the scenario has failed.
+ */
+async function returnOrder(injection?: {
+  at: "registration" | "change";
+  error: Error;
+  dir: string;
+  pids: number[];
+}) {
   const host = await system();
+  if (injection !== undefined) injection.dir = host.dir;
   try {
     const workspace = await host.workspace("return-order", ["./ops.js"]);
     const witness = join(workspace, "return-witness");
@@ -397,8 +429,29 @@ export default { name: "legacy-return", activate(ctx) {
     await host.botlake(["lake", "start", "--workspace", workspace]);
     // Creation is the signal; checking content after exists() races the writer's write.
     const watcher = watch(witness);
-    const created = once(watcher, "change");
+    // Observe errors for the watcher's whole life: an unhandled one would skip the teardown below.
+    const marker = Promise.withResolvers<void>();
+    let failure: Error | undefined;
+    watcher.once("change", () => {
+      marker.resolve();
+    });
+    watcher.on("error", (error) => {
+      failure ??= error;
+      marker.resolve();
+    });
+    if (injection?.at === "registration") watcher.emit("error", injection.error);
+    if (injection?.at === "change")
+      watcher.once("change", () => {
+        watcher.emit("error", injection.error);
+      });
     try {
+      if (injection !== undefined) {
+        const pid = z.object({ pid: z.number() });
+        injection.pids.push(
+          pid.parse(await host.botlake(["status"])).pid,
+          pid.parse(await host.botlake(["lake", "status", "--workspace", workspace])).pid,
+        );
+      }
       const began = performance.now();
       const frames = parseFrames(
         await host.wire(
@@ -421,15 +474,28 @@ export default { name: "legacy-return", activate(ctx) {
         success: false,
         error: deadlineFault,
       });
-      await within(created, 3000);
+      await within(marker.promise, 3000);
       expect(await Bun.file(entered).exists()).toBe(true);
     } finally {
       watcher.close();
     }
+    // Last, so the outcome covers every error the observer saw while the watcher was open.
+    if (failure !== undefined) throw failure;
   } finally {
     await host.close();
   }
-}, 60_000);
+}
+
+/** Signal 0 probes without delivering; only ESRCH means the process is gone. */
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ESRCH") return false;
+    throw error;
+  }
+}
 
 function iterator(value: unknown): AsyncIterator<unknown> {
   if (!isStream(value)) throw new Error("Expected a streaming invocation");
