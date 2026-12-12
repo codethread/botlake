@@ -7,7 +7,7 @@ import { z } from "zod";
 
 import { source, system } from "./fixtures/system.ts";
 
-for (const script of ["smoke", "lifecycle-smoke"])
+for (const script of ["smoke", "lifecycle-smoke", "startup"])
   test(`Mail ${script} passes disposable SQLite verification`, async () => {
     const child = Bun.spawn(["bun", `scripts/mail-graph/${script}.ts`], {
       cwd: source,
