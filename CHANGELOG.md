@@ -2,6 +2,8 @@
 
 This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.md) is separate.
 
+## Unreleased
+
 ## 0.11.0
 
 The Astra seat in `@botlake/extension-ct-config` now selects `openai-codex/gpt-6.3-astra`.
