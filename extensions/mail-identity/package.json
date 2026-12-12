@@ -1,6 +1,6 @@
 {
   "name": "@botlake/extension-mail-identity",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "Explicit graph links between mail and registered identities.",
   "license": "MIT",
   "repository": {

@@ -2,6 +2,8 @@
 
 This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.md) is separate.
 
+## Unreleased
+
 ## 0.10.0
 
 Both Core author APIs add durable wakes, lake-owned background work and callbacks, and peer and process access on `lake`. Wakes schedule inside the same transaction as domain changes and survive restart. Both APIs reject invalid payloads at schedule time, and a persisted payload that no longer parses, or whose parser throws any value, is a terminal failure that is never retried. At shutdown, background Effects are interrupted. Callbacks are told to stop through `host.signal` and are waited for within the shutdown budget; an outcome that arrives after the stop is refused and reported. A `Runtime` given both `botlakeSocket` and a `peers` or `processes` client uses the client for that capability in every API.
