@@ -10,6 +10,7 @@
 - [1. Work is tasks, context groups and dependencies](adr/0001-work-coordination.md)
 - [2. Mail stores messages as graph nodes](adr/0002-graph-mail-storage.md)
 - [3. One process per lake; pools are opt-in](adr/0003-standalone-lakes-opt-in-pools.md)
+- [4. Work has exploration, implementation and review purposes](adr/0004-typed-work.md)
 - [5. The supervisor is a compiled Bun executable with native custody](adr/0005-bun-supervisor.md)
 - [6. Run cost is one session usage event per activity stream](adr/0006-session-usage.md)
 - [7. An npm-v tag publishes the runtime from GitHub Actions](adr/0007-tag-publishes-npm.md)

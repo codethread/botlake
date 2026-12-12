@@ -93,7 +93,7 @@ export const roster = {
     astra: {
       doc: `GPT Astra. Extreme diagnosis, top-level coordination, architecture and high-stakes user-facing prose.`,
       parent: "pi",
-      model: "openai-codex/gpt-6.2-astra",
+      model: "openai-codex/gpt-6.3-astra",
       effort: "high",
       systemPrompt: [communicationPrompts.agent, botlakePrompt, agentBrief].join("\n"),
     },

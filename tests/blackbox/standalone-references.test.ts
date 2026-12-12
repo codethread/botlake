@@ -61,17 +61,22 @@ test("standalone lakes keep reference ownership and refresh across planned sourc
     );
     expect(sourceProcess.pid).not.toBe(consumerProcess.pid);
 
-    const task = identifier.parse(
-      await host.bl(source, "work", { command: "create", title: "Publish process contract" }),
+    // These peer contracts also run against the released Work schema. Both publish groups.
+    const group = identifier.parse(
+      await host.bl(source, "work", {
+        command: "create",
+        kind: "group",
+        title: "Publish process contract",
+      }),
     );
     const imported = importedReference.parse(
       await host.bl(consumer, "reference-fixture", {
         command: "add",
         workspace: source,
-        node: task.id,
+        node: group.id,
       }),
     );
-    await host.bl(source, "work", { command: "close", id: task.id });
+    await host.bl(source, "work", { command: "close", id: group.id });
     const closed = await eventually(
       readReference,
       (value) => value?.state === "closed" && value.reference.status === "current",
@@ -142,12 +147,12 @@ test("standalone lakes keep reference ownership and refresh across planned sourc
     });
     await host.bl(source, "work", {
       command: "reopen",
-      id: task.id,
+      id: group.id,
       reason: "Continue source publication",
     });
     await host.bl(source, "work", {
       command: "update",
-      id: task.id,
+      id: group.id,
       title: "Published process contract",
     });
     const refreshed = await eventually(
@@ -169,14 +174,18 @@ test("a replacement database at the same route cannot retarget a retained refere
     const consumer = await referenceBoard(host, "replacement-consumer");
     for (const workspace of [source, consumer])
       await host.botlake(["lake", "start", "--workspace", workspace]);
-    const task = identifier.parse(
-      await host.bl(source, "work", { command: "create", title: "Original owner" }),
+    const group = identifier.parse(
+      await host.bl(source, "work", {
+        command: "create",
+        kind: "group",
+        title: "Original owner",
+      }),
     );
     const imported = importedReference.parse(
       await host.bl(consumer, "reference-fixture", {
         command: "add",
         workspace: source,
-        node: task.id,
+        node: group.id,
       }),
     );
 
@@ -200,7 +209,7 @@ test("a replacement database at the same route cannot retarget a retained refere
       state: "active",
       reference: {
         lakeId: imported.reference.lakeId,
-        nodeId: task.id,
+        nodeId: group.id,
         status: "stale",
       },
     });

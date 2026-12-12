@@ -21,11 +21,14 @@ Imports are inert; registration and extension selection are explicit.
 
 Give each state one action or decision, a clear title and an observable completion outcome.
 Use meta.commands for authored choices and XState on transitions for their consequences.
+Each command state needs purpose exploration, implementation or review. Only implementations author criteria.
+A review needs its subject task ID. A command event supplies the completed visit ID in event.task.
+Record a review verdict with work assess before completing its visit.
 Split decisions from execution instead of burying conditional paths in task prose.
 Use distinct outcomes such as approved and not-approved rather than done for every decision.
 For example, an approval state's choice and transition metadata is:
 
-    meta: { commands: { approved: "APPROVED", "not-approved": "NOT_APPROVED" } },
+    meta: { purpose: "implementation", commands: { approved: "APPROVED", "not-approved": "NOT_APPROVED" } },
     on: { APPROVED: "merge", NOT_APPROVED: "review" },
 
 The resulting flow is visible without reading the task instructions:

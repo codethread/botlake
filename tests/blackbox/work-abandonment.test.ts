@@ -115,7 +115,7 @@ const machine = setup({}).createMachine({
   initial: "waiting",
   states: {
     waiting: {
-      meta: { title: "Pending release", commands: { finish: "FINISH" }, task: () => ({ instructions: "Publish only after release" }) },
+      meta: { title: "Pending release", purpose: "implementation", commands: { finish: "FINISH" }, task: () => ({ instructions: "Publish only after release" }) },
       on: { FINISH: "done" },
     },
     done: { type: "final" },
@@ -138,11 +138,11 @@ const machine = setup({}).createMachine({
   type: "parallel",
   states: {
     alpha: { initial: "working", states: {
-      working: { meta: { title: "Alpha sibling", commands: { finish: "ALPHA_FINISH" }, task: () => ({ instructions: "Complete alpha" }) }, on: { ALPHA_FINISH: "done" } },
+      working: { meta: { title: "Alpha sibling", purpose: "implementation", commands: { finish: "ALPHA_FINISH" }, task: () => ({ instructions: "Complete alpha" }) }, on: { ALPHA_FINISH: "done" } },
       done: { type: "final" },
     } },
     beta: { initial: "working", states: {
-      working: { meta: { title: "Beta sibling", commands: { finish: "BETA_FINISH" }, task: () => ({ instructions: "Complete beta" }) }, on: { BETA_FINISH: "done" } },
+      working: { meta: { title: "Beta sibling", purpose: "implementation", commands: { finish: "BETA_FINISH" }, task: () => ({ instructions: "Complete beta" }) }, on: { BETA_FINISH: "done" } },
       done: { type: "final" },
     } },
   },
@@ -163,8 +163,8 @@ import { defineWorkflow } from "@botlake/extension-workflow";
 const machine = setup({}).createMachine({
   initial: "first",
   states: {
-    first: { meta: { title: "Checkpoint before publication", commands: { continue: "CONTINUE" }, task: () => ({ instructions: "Advance to the unavailable probe" }) }, on: { CONTINUE: "second" } },
-    second: { meta: { title: "Frozen unpublished task", commands: { finish: "FINISH" }, task: () => ({ instructions: "This task must never publish" }), gates: () => [{ title: "Unavailable probe gate", probe: "missing-probe", params: {} }] }, on: { FINISH: "done" } },
+    first: { meta: { title: "Checkpoint before publication", purpose: "implementation", commands: { continue: "CONTINUE" }, task: () => ({ instructions: "Advance to the unavailable probe" }) }, on: { CONTINUE: "second" } },
+    second: { meta: { title: "Frozen unpublished task", purpose: "implementation", commands: { finish: "FINISH" }, task: () => ({ instructions: "This task must never publish" }), gates: () => [{ title: "Unavailable probe gate", probe: "missing-probe", params: {} }] }, on: { FINISH: "done" } },
     done: { type: "final" },
   },
 });
@@ -255,6 +255,7 @@ export const workflow = defineWorkflow({
     const directTask = idResult.parse(
       await create({
         kind: "task",
+        purpose: "implementation",
         title: "Direct unfinished task",
         acceptanceCriteria: ["Still open"],
       }),
@@ -285,11 +286,12 @@ export const workflow = defineWorkflow({
       await create({ kind: "group", title: "Nested scope", parent: outerGroup.id }),
     );
     const externalDependency = idResult.parse(
-      await create({ kind: "task", title: "Unrelated prerequisite" }),
+      await create({ kind: "task", purpose: "implementation", title: "Unrelated prerequisite" }),
     );
     const unfinished = idResult.parse(
       await create({
         kind: "task",
+        purpose: "implementation",
         title: "Blocked task with unresolved criterion",
         parent: innerGroup.id,
         prerequisites: [externalDependency.id],
@@ -301,7 +303,12 @@ export const workflow = defineWorkflow({
     expect(criterionId).toBeString();
     expect(unresolved.item.acceptanceCriteria?.[0]?.state).toBe("open");
     const assigned = idResult.parse(
-      await create({ kind: "task", title: "Assigned task", parent: innerGroup.id }),
+      await create({
+        kind: "task",
+        purpose: "implementation",
+        title: "Assigned task",
+        parent: innerGroup.id,
+      }),
     );
     const assignment = z
       .object({ assignment: z.object({ id: z.string(), assignee: z.string() }) })
@@ -311,6 +318,7 @@ export const workflow = defineWorkflow({
     const completed = idResult.parse(
       await create({
         kind: "task",
+        purpose: "implementation",
         title: "Completed descendant",
         parent: innerGroup.id,
       }),
@@ -465,7 +473,12 @@ export const workflow = defineWorkflow({
     // A task target from a parallel run expands to its run context, not the outer group.
     const enclosing = idResult.parse(await create({ kind: "group", title: "Business context" }));
     const unrelatedSibling = idResult.parse(
-      await create({ kind: "task", title: "Unrelated business task", parent: enclosing.id }),
+      await create({
+        kind: "task",
+        purpose: "implementation",
+        title: "Unrelated business task",
+        parent: enclosing.id,
+      }),
     );
     const parallel = startedResult.parse(await start("parallel-abandonment", {}, enclosing.id));
     expect(parallel.tasks).toHaveLength(2);
@@ -534,7 +547,12 @@ export const workflow = defineWorkflow({
     // A nested prior abandonment with a conflicting reason aborts the outer tree atomically.
     const nestedRoot = idResult.parse(await create({ kind: "group", title: "Nested runs" }));
     const outerTask = idResult.parse(
-      await create({ kind: "task", title: "Outer unfinished work", parent: nestedRoot.id }),
+      await create({
+        kind: "task",
+        purpose: "implementation",
+        title: "Outer unfinished work",
+        parent: nestedRoot.id,
+      }),
     );
     const nested = startedResult.parse(await start("abandonment", {}, nestedRoot.id));
     await bl("workflow", {

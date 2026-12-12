@@ -20,6 +20,7 @@ const resolvedGateInputSchema = z.strictObject({
 });
 const resolvedTaskGateSchema = resolvedGateInputSchema.extend({ title: text });
 
+export const taskPurposeSchema = z.enum(["exploration", "implementation", "review"]);
 export const resolvedTaskSchema = z.compile(
   z
     .object({
@@ -32,6 +33,9 @@ export const resolvedTaskSchema = z.compile(
       instructions: z.string(),
       origin: z.enum(["planned", "unplanned"]).optional(),
       priority: z.enum(["P0", "P1", "P2", "P3", "P4"]).optional(),
+      // Old published visits and pending checkpoints can lack a purpose.
+      purpose: taskPurposeSchema.optional(),
+      subject: text.optional(),
       title: text,
       gates: z.array(resolvedTaskGateSchema).optional(),
     })
@@ -73,7 +77,9 @@ export type Metadata = TaskMetadata | GateMetadata;
 export interface TaskMetadata {
   /** Titled task and group states project into graph work nodes. */
   title: string;
-  /** Named choices mapped to XState events. */
+  /** Intended result of a worker task; task rendering can supply it instead. */
+  purpose?: "exploration" | "implementation" | "review" | undefined;
+  /** Named choices mapped to XState events. Each event carries the completed visit's task ID. */
   commands?: Record<string, string> | undefined;
   /** Render instructions and JSON metadata once per published visit. */
   task: (input: TaskContext) => unknown;
@@ -197,8 +203,16 @@ export function initialActor(definition: Definition, input: unknown): WorkflowAc
   return actor;
 }
 
+/** Restore the frontier without starting children or delivering scheduled events. */
+export function checkpointActor(
+  definition: Definition,
+  snapshot: Snapshot<unknown>,
+): WorkflowActor {
+  return actorFor(definition, { snapshot });
+}
+
 export function restoredActor(definition: Definition, snapshot: Snapshot<unknown>): WorkflowActor {
-  const actor = actorFor(definition, { snapshot });
+  const actor = checkpointActor(definition, snapshot);
   actor.start();
   return actor;
 }

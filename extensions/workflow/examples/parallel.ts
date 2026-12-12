@@ -20,6 +20,7 @@ const machine = setup({}).createMachine({
     handoff: {
       meta: {
         title: "Hand off change",
+        purpose: "implementation",
         commands: { next: "REPORTED" },
         task: () => ({ instructions: "Summarize both completed branches." }),
       },
@@ -43,6 +44,7 @@ const machine = setup({}).createMachine({
             implement: {
               meta: {
                 title: "Implement API",
+                purpose: "implementation",
                 commands: { next: "API.IMPLEMENTED" },
                 task: () => ({ instructions: "Make the API change." }),
               },
@@ -51,6 +53,7 @@ const machine = setup({}).createMachine({
             verify: {
               meta: {
                 title: "Verify API",
+                purpose: "exploration",
                 commands: { next: "API.VERIFIED" },
                 task: () => ({ instructions: "Exercise the API contract." }),
               },
@@ -68,6 +71,7 @@ const machine = setup({}).createMachine({
             check: {
               meta: {
                 title: "Check docs",
+                purpose: "exploration",
                 commands: { approved: "DOCS.APPROVED", revise: "DOCS.REVISE" },
                 task: () => ({
                   instructions: "Try the documented command; choose revise if it fails.",
@@ -79,6 +83,7 @@ const machine = setup({}).createMachine({
             write: {
               meta: {
                 title: "Write docs",
+                purpose: "implementation",
                 commands: { next: "DOCS.WRITTEN" },
                 task: () => ({ instructions: "Update the usage guide." }),
               },
@@ -92,6 +97,7 @@ const machine = setup({}).createMachine({
     prepare: {
       meta: {
         title: "Prepare change",
+        purpose: "exploration",
         commands: { next: "PREPARED" },
         task: () => ({ instructions: "Identify the change to implement." }),
       },

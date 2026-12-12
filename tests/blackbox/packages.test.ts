@@ -233,7 +233,11 @@ test("packed core runs alone; installed extensions require explicit selection an
         .toSorted(),
     ).toEqual(["bins", "events", "gate", "identity", "work"]);
     const task = workItem.parse(
-      await host.bl("board", "work", { command: "create", title: "No Batteries" }),
+      await host.bl("board", "work", {
+        command: "create",
+        purpose: "implementation",
+        title: "No Batteries",
+      }),
     );
     expect(
       workDetail.parse(await host.bl("board", "work", { command: "show", id: task.id })).item.title,

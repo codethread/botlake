@@ -25,7 +25,7 @@ classDiagram
 
 Use `bl about workflow` for authoring conventions and configuration; `bl prime workflow` is the execution runbook.
 
-Keep definitions in `.botlake/workflows/NAME.ts` and register them explicitly in a configured local extension module. For example, `.botlake/workflows/review.ts`:
+Keep definitions in `.botlake/workflows/NAME.ts` and register them explicitly in a configured local extension module. This example takes an existing local Work task ID as `change` in `.botlake/workflows/review.ts`.
 
 ```ts
 import { defineWorkflow } from "@botlake/extension-workflow";
@@ -39,14 +39,20 @@ export default defineWorkflow({
   inputSchema: z.object({ change: z.string() }),
   commandSchemas: { done: z.object({}) },
   runBrief: ({ change }) => ({ title: `Review ${change}`, description: "Record findings." }),
-  machine: setup({}).createMachine({
+  machine: setup<{ change: string }, { type: "DONE" }>({}).createMachine({
+    context: ({ input }) => z.object({ change: z.string() }).parse(input),
     initial: "review",
     states: {
       review: {
         meta: {
           title: "Review change",
+          purpose: "review",
           commands: { done: "DONE" },
-          task: () => ({ instructions: "Review the change and record findings." }),
+          task: ({ context }: { context: { change: string } }) => ({
+            subject: context.change,
+            instructions:
+              "Review the task, record findings in notes and a verdict with work assess.",
+          }),
         },
         on: { DONE: "done" },
       },
@@ -68,7 +74,11 @@ export default workflows({ definitions: [review] });
 
 Select `./.botlake/workflow.ts` and its Identity/Work prerequisites in `.botlake/package.json`. Importing a definition does not register it; `workflows()` registers an empty catalogue. Definition names must be unique lowercase kebab-case identifiers; versions must be full semantic versions.
 
-Each definition requires `name`, `version`, `description`, `machine`, `inputSchema`, `commandSchemas` and `runBrief`; optionally `probes`, `describe`, `validateCommand` and `inputConstraints`. `runBrief` receives parsed input and returns a title and description for the run's context group. A titled XState state publishes Work: `meta.task` renders its instructions and optional task fields; `meta.commands` maps explicit choices to events. Commandless titled states publish groups. Task fields include `acceptanceCriteria: string[]`, notes, assignee, audience, origin and priority; Work applies its normal defaults.
+Each definition requires `name`, `version`, `description`, `machine`, `inputSchema`, `commandSchemas` and `runBrief`; optionally `probes`, `describe`, `validateCommand` and `inputConstraints`. `runBrief` receives parsed input and returns a title and description for the run's context group. A titled XState state publishes Work: `meta.task` renders its instructions and optional task fields; `meta.commands` maps explicit choices to events. Commandless titled states publish groups.
+
+Every state with commands publishes a task, so it must supply a Work `purpose` in `meta` or from `task`: `exploration`, `implementation` (which can add `acceptanceCriteria: string[]`) or `review` (which needs a `subject` task ID). Notes, assignee, audience, origin and priority are optional and take Work's defaults. A task that lacks its purpose's fields is refused before the run is checkpointed.
+
+Command events are `{ type, data, task }`, where `task` is the completed visit's task ID. Assign it to context to make that visit the subject of a later review, as [nested-machines](examples/nested-machines.ts) does.
 
 `task.attributes` is an explicit JSON map copied verbatim onto the worker task node, after its prerequisite gates are attached, in the same publication transaction. Nested objects, arrays and nulls are retained. Work/Workflow namespaces (`work/*`, `workflow/*`) and declared immutable attribute keys are rejected. Commandless context groups cannot declare task attributes. Other arbitrary metadata remains inert in `workflow/meta`; it is not copied onto the node.
 
@@ -128,7 +138,7 @@ Catalog lists only explicitly registered definitions; start requires a configure
 
 Run inspection returns pending authored actions and decision summaries, including closed-but-unconsumed tasks. `actionPending` describes execution, not task lifecycle. Tasks and decision history default to 20 entries, maximum 100. Continue using `taskPage.nextOffset` with `--offset`, or `historyPage.nextOffset` with `--history-offset`. Pages are not snapshots. Task inspection expands frozen instructions, choice schemas, original result and the shared Work detail/history.
 
-`complete` explicitly submits an authored outcome. It validates the action schema and direct prerequisites, closes the task subject to its criteria, advances execution and renders the next frontier. Closure, assignment release, result, snapshot and a frozen publication intent commit together; rendering/validation failure rolls all of them back. A separate atomic transaction publishes the frontier with all prerequisites and task attributes. Probe-resolution or publication failure identifies the committed run in a `workflow-publication` error and leaves its checkpoint and pending intent available for reconciliation. Repeating the original choice and raw payload reconciles pending publication and is idempotent; a conflicting retry fails. Attribution uses the normalized invocation caller.
+`complete` explicitly submits an authored outcome. It validates the action schema and direct prerequisites, closes the task once its criteria are resolved and any review has a verdict from `work assess`, advances execution and renders the next frontier. Closure, assignment release, result, snapshot and a frozen publication intent commit together; rendering/validation failure rolls all of them back. A separate atomic transaction publishes the frontier with all prerequisites and task attributes. Probe-resolution or publication failure identifies the committed run in a `workflow-publication` error and leaves its checkpoint and pending intent available for reconciliation. Repeating the original choice and raw payload reconciles pending publication and is idempotent; a conflicting retry fails. Attribution uses the normalized invocation caller.
 
 Ordinary `work close` **never advances execution**; an explicit action may be submitted afterward. Closing an agent run likewise neither completes Work nor submits an action. Reviews can close with unfavourable findings: branching uses the explicit authored choice, not the generic closed state. Revision loops publish fresh tasks and retain earlier findings; consumed visits cannot reopen.
 
@@ -137,6 +147,8 @@ Ordinary `work close` **never advances execution**; an explicit action may be su
 Parallel branches advance independently. Departed generated groups close only when all contained tasks are closed. Execution can finish while ordinary follow-up tasks keep its context group open; an enclosing business group never closes automatically. Impediments are ordinary Work prerequisites, not a separate Workflow blockage or ownership ledger.
 
 ## Persistence
+
+When upgrading an unfinished run to typed Work, add the purpose to the command state's static `meta` in its existing definition version. A task awaiting publication also needs a static `meta.subject` if it is a review. Recovery fills only the missing classification from that state, leaving the previously rendered instructions, gates and other data intact. Already published tasks keep their recorded history.
 
 Runs save the definition's name and version and restore only when that exact version is configured. Authors must bump the version whenever changing a definition used by persisted runs, including its machine, renderers, schemas, probes or imported helpers. Source contents are not fingerprinted; changing code without changing its version is not detected. Restart the lake to load configuration changes. Missing definitions and version mismatches fail loudly. Full XState snapshots persist as JSON strings. Each checkpoint freezes the rendered frontier and durable logical visit identities before publication. Activation reconciles pending publication before replaying gate statuses; `workflow show` and `workflow complete` also reconcile it. Reconciliation neither reruns renderers nor duplicates published visits. Parallel retained visits keep their `workflow/identity`; loop re-entry gets a new identity, including when a gate reuses its Work node. Advancement and reconciliation serialize per run. Definition locators, published context/metadata and original results use native JSON attributes, including authored nulls. There is no migration, replanning command, durable external-effect execution or implicit approval/merge policy.
 

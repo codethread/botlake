@@ -190,6 +190,7 @@ test("real lake copies survive a refused source replacement and offline target-o
       const later = id.parse(
         await call(consumer, "work", {
           command: "create",
+          purpose: "implementation",
           title: "Committed after backup",
           audience: "HITL",
         }),
@@ -253,7 +254,12 @@ test("real lake copies survive a refused source replacement and offline target-o
       await proveSentinels(repo, "botlake");
       await proveSentinels(consumer, "linked-consumer");
       expect(await call(consumer, "work", { command: "show", id: later })).toMatchObject({
-        item: { id: later, title: "Committed after backup" },
+        item: {
+          id: later,
+          title: "Committed after backup",
+          purpose: "implementation",
+          created: { status: "recorded", by: "fixture" },
+        },
       });
       expect(await call(consumer, "lease", { command: "list" })).toEqual({
         holders: [claim],

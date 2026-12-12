@@ -75,7 +75,11 @@ try {
   await host.botlake(["lake", "start", "--workspace", seed]);
   await call("cli-seed", "node", { command: "add", title: "Sample project" });
   const task = identifier.parse(
-    await call("cli-seed", "work", { command: "create", title: "Seed finished work" }),
+    await call("cli-seed", "work", {
+      command: "create",
+      title: "Seed finished work",
+      purpose: "exploration",
+    }),
   );
   await call("cli-seed", "work", { command: "close", id: task.id });
   const message = identifier.parse(
@@ -433,6 +437,7 @@ async function exercise(workspace: string, cwd: string): Promise<void> {
   const task = identifier.parse(
     await call(workspace, "work", {
       command: "create",
+      purpose: "implementation",
       title: marker,
       description: long,
       assignee: native.identity,

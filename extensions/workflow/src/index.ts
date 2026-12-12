@@ -90,6 +90,7 @@ export function workflows(configuration: WorkflowOptions = {}): Extension {
           primer: [
             "Start an authored definition to create a context Work group and its ready visits.",
             "Claim tasks with work claim, and inspect each task before completion for instructions and outcome schemas.",
+            "For review visits, record a verdict with work assess before completion.",
             "Submit an outcome with workflow complete; generic work close records closure only.",
             "Use work abandon ID --reason TEXT (or workflow abandon) to withdraw without submitting an outcome.",
           ].join(" "),

@@ -106,8 +106,9 @@ export default {
     const assignee = await register("assignee-session");
     const inactive = await register("inactive-session", "session-end");
     const makeTask = async (title: string) =>
-      idSchema.parse(await host.bl(workspace, "work", { command: "create", kind: "task", title }))
-        .id;
+      idSchema.parse(
+        await host.bl(workspace, "work", { command: "create", purpose: "implementation", title }),
+      ).id;
     const target = await makeTask("Work");
     expect(
       await host.cli([...prefix, "--identity", assignee, "work", "claim", target]),

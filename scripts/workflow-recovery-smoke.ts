@@ -31,12 +31,16 @@ const viewSchema = z.object({
   gates: z.array(idSchema),
   history: z.array(idSchema),
 });
+const captureEntrySchema = z.object({
+  identity: z.string(),
+  key: z.string(),
+  meta: z.object({ purpose: z.string() }),
+});
 const captureSchema = z.object({
   id: z.string(),
-  publication: z.object({
-    entries: z.array(z.object({ identity: z.string() })),
-    done: z.boolean(),
-  }),
+  snapshot: z.string(),
+  by: z.string(),
+  publication: z.object({ entries: z.array(captureEntrySchema), done: z.boolean() }),
 });
 const host = await system();
 try {
@@ -63,7 +67,8 @@ export default work({ probes: [defineProbe({
   await Bun.write(
     join(workspace, "crash.ts"),
     `
-import { existsSync, unlinkSync, writeFileSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { workflowAttributes as attrs } from "@botlake/extension-workflow";
 export default {
@@ -75,7 +80,22 @@ export default {
       for (const change of changes) {
         const node = change.kind === "node" ? change.after : null;
         if (!node || node.attributes[attrs.root] !== true || !node.attributes[attrs.publication] || !existsSync(arm)) continue;
-        writeFileSync(join(ctx.workspace, "captured.json"), JSON.stringify({ id: node.id, publication: node.attributes[attrs.publication] }));
+        if (readFileSync(arm, "utf8") === "pre-upgrade") {
+          // Age the committed checkpoint before exit so automatic recovery cannot race the fixture edit.
+          using db = new Database(join(ctx.workspace, ".botlake/world.db"));
+          const aged = db.run(
+            \`UPDATE attributes
+             SET value = json_remove(value, '$.entries[0].meta.purpose')
+             WHERE node_id = ? AND key = ?
+               AND json_extract(value, '$.entries[0].meta.purpose') = 'implementation'\`,
+            [node.id, attrs.publication],
+          );
+          if (aged.changes !== 1) throw new Error("Expected a committed implementation checkpoint to age");
+        }
+        writeFileSync(join(ctx.workspace, "captured.json"), JSON.stringify({
+          id: node.id, publication: node.attributes[attrs.publication],
+          snapshot: node.attributes[attrs.snapshot], by: node.attributes[attrs.checkpointBy],
+        }));
         unlinkSync(arm);
         process.exit(73);
       }
@@ -87,7 +107,7 @@ export default {
   await Bun.write(
     join(workspace, "recovery.ts"),
     `
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { defineWorkflow } from "@botlake/extension-workflow";
 import { setup } from "xstate";
 import { z } from "zod";
@@ -100,9 +120,19 @@ const machine = setup({}).createMachine({
   states: {
     work: {
       meta: {
-        title: "Recoverable worker", commands: { again: "AGAIN", finish: "FINISH" },
-        task: ({ context }) => ({ instructions: "Check the frozen marker", inert: true, attributes: { "consumer/opt-in": true, "consumer/frozen": readFileSync(context.marker, "utf8"), "consumer/nulls": { nested: null, items: [null] } } }),
-        gates: () => [{ title: "Recoverable prerequisite", probe: "quiet", params: {} }],
+        title: "Recoverable worker", purpose: "implementation", commands: { again: "AGAIN", finish: "FINISH" },
+        task: ({ context }) => {
+          appendFileSync(context.marker + ".renders", "task\\n");
+          return {
+            instructions: "Check the frozen marker", assignee: "fixture-assignee",
+            acceptanceCriteria: ["Observe the frozen marker"], inert: true,
+            attributes: { "consumer/opt-in": true, "consumer/frozen": readFileSync(context.marker, "utf8"), "consumer/nulls": { nested: null, items: [null] } },
+          };
+        },
+        gates: ({ context }) => {
+          appendFileSync(context.marker + ".renders", "gates\\n");
+          return [{ title: "Recoverable prerequisite", probe: "quiet", params: {} }];
+        },
       },
       on: { AGAIN: { target: "work", reenter: true }, FINISH: "done" },
     },
@@ -126,7 +156,7 @@ const machine = setup({}).createMachine({
   initial: "choose",
   states: {
     choose: { always: [{ guard: ({ context }) => context.group, target: "group" }, { target: "work" }] },
-    work: { meta: { title: "Protected worker", commands: { done: "DONE" }, task: ({ context }) => ({ instructions: "No overwrites", attributes: context.attributes }) }, on: { DONE: "done" } },
+    work: { meta: { title: "Protected worker", purpose: "implementation", commands: { done: "DONE" }, task: ({ context }) => ({ instructions: "No overwrites", attributes: context.attributes }) }, on: { DONE: "done" } },
     group: { meta: { title: "Protected group", task: ({ context }) => ({ instructions: "No task fields", attributes: context.attributes }) } },
     done: { type: "final" },
   },
@@ -156,7 +186,7 @@ export const workflow = defineWorkflow({ name: "reserved", version: "1.0.0", des
   const restart = () => host.botlake(["lake", "restart", "--workspace", workspace]);
   const show = async (id: string) => viewSchema.parse(await cli(["workflow", "show", id]));
   const firstTask = (view: z.infer<typeof viewSchema>) => z.string().parse(view.tasks[0]?.id);
-  const arm = () => Bun.write(join(workspace, "crash.arm"), "armed");
+  const arm = (fixture = "armed") => Bun.write(join(workspace, "crash.arm"), fixture);
   const marker = join(workspace, "marker.txt");
   const startArgs = ["workflow", "start", "recovery", "--input", JSON.stringify({ marker })];
 
@@ -204,21 +234,67 @@ export const workflow = defineWorkflow({ name: "reserved", version: "1.0.0", des
   );
 
   await Bun.write(marker, "before-start");
-  await arm();
+  await arm("pre-upgrade");
   await cli(startArgs, false);
   const initial = await captured();
+  const [initialEntry] = z.tuple([captureEntrySchema]).parse(initial.publication.entries);
+  assert.equal(initialEntry.meta.purpose, "implementation");
   await Bun.write(marker, "after-start");
-  await restart();
+  const renders = Bun.file(`${marker}.renders`);
+  assert.equal(await renders.text(), "task\ngates\n");
+  await host.botlake(["lake", "start", "--workspace", workspace]);
+  assert.equal(await renders.text(), "task\ngates\n", "Startup must not call either renderer");
+  const recoveredRun = await node(initial.id);
+  assert.equal(recoveredRun[attrs.publication], null, "Startup must publish before inspection");
+  assert.equal(recoveredRun[attrs.snapshot], initial.snapshot);
+  assert.equal(recoveredRun[attrs.checkpointBy], initial.by);
   const first = await show(initial.id);
+  assert.equal(first.tasks.length, 1);
   const firstId = firstTask(first);
-  assert.equal((await node(firstId))[attrs.identity], initial.publication.entries[0]?.identity);
-  assert.equal((await node(firstId))["consumer/frozen"], "before-start");
-  assert.deepEqual((await node(firstId))["consumer/nulls"], { nested: null, items: [null] });
-  assert.equal((await node(firstId))["inert"], undefined);
+  const firstNode = await node(firstId);
+  assert.equal(firstNode[attrs.identity], initialEntry.identity);
+  assert.equal(firstNode[attrs.key], initialEntry.key);
+  assert.equal(firstNode["consumer/frozen"], "before-start");
+  assert.deepEqual(firstNode["consumer/nulls"], { nested: null, items: [null] });
+  assert.equal(firstNode["inert"], undefined);
   const detailSchema = z.object({ ready: z.boolean(), prerequisites: z.array(idSchema) });
-  const firstWork = detailSchema.parse(await cli(["work", "show", firstId]));
+  const readTask = (id: string) =>
+    cli(["work", "show", id, "--show-description", "--show-criteria"]);
+  const recoveredWork = await readTask(firstId);
+  const firstWork = detailSchema.parse(recoveredWork);
+  const taskDetail = z.object({
+    item: z.object({
+      purpose: z.string(),
+      description: z.string(),
+      created: z.object({ by: z.string() }),
+      assignment: z.object({ assignee: z.string(), by: z.string() }),
+      acceptanceCriteria: z.tuple([idSchema.extend({ condition: z.string() })]),
+    }),
+  });
+  const {
+    acceptanceCriteria: [firstCriterion],
+    ...frozenTask
+  } = taskDetail.parse(recoveredWork).item;
+  assert.equal(firstCriterion.condition, "Observe the frozen marker");
+  assert.deepEqual(frozenTask, {
+    purpose: "implementation",
+    description: "Check the frozen marker",
+    created: { by: initial.by },
+    assignment: { assignee: "fixture-assignee", by: initial.by },
+  });
   assert.equal(firstWork.ready, false);
   assert.equal(firstWork.prerequisites.length, 1);
+  const firstVisit = z.object({
+    tasks: z.tuple([z.object({ choices: z.record(z.string(), z.unknown()) })]),
+  });
+  assert.deepEqual(
+    Object.keys(firstVisit.parse(await cli(["workflow", "show", firstId])).tasks[0].choices),
+    ["again", "finish"],
+  );
+  await restart();
+  assert.deepEqual(await show(initial.id), first);
+  assert.deepEqual(detailSchema.parse(await cli(["work", "show", firstId])), firstWork);
+  assert.equal(await renders.text(), "task\ngates\n");
   await cli([
     "gate",
     "clear",
@@ -228,18 +304,28 @@ export const workflow = defineWorkflow({ name: "reserved", version: "1.0.0", des
     "smoke",
   ]);
 
+  await cli([
+    "work",
+    "criterion",
+    "resolve",
+    firstId,
+    firstCriterion.id,
+    "Checked recovered visit",
+  ]);
+
   await Bun.write(marker, "before-loop");
   await arm();
   await cli(["workflow", "complete", firstId, "again"], false);
   const loop = await captured();
-  assert.notEqual(loop.publication.entries[0]?.identity, initial.publication.entries[0]?.identity);
+  const [loopEntry] = z.tuple([captureEntrySchema]).parse(loop.publication.entries);
+  assert.notEqual(loopEntry.identity, initialEntry.identity);
   await Bun.write(marker, "after-loop");
   await restart();
   const second = await show(initial.id);
   const secondId = firstTask(second);
   assert.notEqual(secondId, firstId);
   assert.equal((await node(secondId))[attrs.number], 2);
-  assert.equal((await node(secondId))[attrs.identity], loop.publication.entries[0]?.identity);
+  assert.equal((await node(secondId))[attrs.identity], loopEntry.identity);
   assert.equal((await node(secondId))["consumer/frozen"], "before-loop");
   assert.equal(second.history.length, 1);
   assert.deepEqual(
@@ -261,7 +347,10 @@ export const workflow = defineWorkflow({ name: "reserved", version: "1.0.0", des
     }),
   );
   assert.equal(gates.nodes.length, 2, "No orphan or duplicate prerequisite gates");
-  const secondWork = detailSchema.parse(await cli(["work", "show", secondId]));
+  const loopWork = await readTask(secondId);
+  const secondWork = detailSchema.parse(loopWork);
+  const [secondCriterion] = taskDetail.parse(loopWork).item.acceptanceCriteria;
+  assert.notEqual(secondCriterion.id, firstCriterion.id);
   assert.equal(secondWork.ready, false);
   assert.equal(secondWork.prerequisites.length, 1);
   await cli([
@@ -272,6 +361,7 @@ export const workflow = defineWorkflow({ name: "reserved", version: "1.0.0", des
     "--reason",
     "smoke",
   ]);
+  await cli(["work", "criterion", "resolve", secondId, secondCriterion.id, "Checked loop visit"]);
   await arm();
   await cli(["workflow", "complete", secondId, "finish"], false);
   assert.equal((await captured()).publication.done, true);
@@ -290,6 +380,7 @@ export const workflow = defineWorkflow({ name: "reserved", version: "1.0.0", des
         "reserved namespaces and immutable facts rejected",
         "attributes visible with prerequisites, nulls preserved, arbitrary metadata inert",
         "real worker exits after start, self-loop completion and final checkpoint",
+        "pre-upgrade pending task restored from exact authored purpose, with frozen fields, actor, assignee, gates and visit identity",
         "frozen rendering, durable visit identity and duplicate-free restart/retry",
         "exhausted gate reuse gets a fresh logical identity and retry round",
         "failed publication identifies its committed run and resumes on inspection",
@@ -327,7 +418,7 @@ const machine = setup({}).createMachine({
     exhausted: { meta: { title: "Exhausted", gate: () => ({ probe: "quiet", params: {} }), on: { exhausted: "OBSERVED" } }, on: { OBSERVED: { target: "record", actions: remember } } },
     cleared: { meta: { title: "Cleared", gate: () => ({ probe: "quiet", params: {} }), on: { cleared: "OBSERVED" } }, on: { OBSERVED: { target: "record", actions: remember } } },
     dismissed: { meta: { title: "Dismissed", gate: () => ({ probe: "quiet", params: {} }), on: { dismissed: "OBSERVED" } }, on: { OBSERVED: { target: "record", actions: remember } } },
-    record: { meta: { title: "Recorded evidence", commands: { done: "DONE" }, task: ({ context }) => ({ instructions: "Inspect the whole status", attributes: { "consumer/evidence": context.received } }) }, on: { DONE: "done" } },
+    record: { meta: { title: "Recorded evidence", purpose: "implementation", commands: { done: "DONE" }, task: ({ context }) => ({ instructions: "Inspect the whole status", attributes: { "consumer/evidence": context.received } }) }, on: { DONE: "done" } },
     done: { type: "final" },
   },
 });
@@ -762,11 +853,11 @@ const machine = setup({}).createMachine({
       { guard: ({ context }) => context.via === "event", target: "waiting" },
       { target: "first" },
     ] },
-    worker: { meta: { title: "Enter gates", commands: { next: "NEXT" }, task: () => ({ instructions: "Publish the mapped gates" }) }, on: { NEXT: "first" } },
+    worker: { meta: { title: "Enter gates", purpose: "implementation", commands: { next: "NEXT" }, task: () => ({ instructions: "Publish the mapped gates" }) }, on: { NEXT: "first" } },
     waiting: { meta: { title: "Trigger chain", gate: () => ({ probe: "quiet", params: {} }), on: { cleared: "CLEARED" } }, on: { CLEARED: "first" } },
     first: { meta: { title: "First pending", gate: () => ({ probe: "quiet", params: {} }), on: { pending: "FIRST" } }, on: { FIRST: { target: "second", actions: remember } } },
     second: { meta: { title: "Second pending", gate: () => ({ probe: "quiet", params: {} }), on: { pending: "SECOND" } }, on: { SECOND: { target: "record", actions: remember } } },
-    record: { meta: { title: "Chain recorded", commands: { next: "DONE" }, task: ({ context }) => {
+    record: { meta: { title: "Chain recorded", purpose: "implementation", commands: { next: "DONE" }, task: ({ context }) => {
       if (context.marker !== null && !existsSync(context.marker)) throw new Error("gate render rejected");
       return { instructions: "Inspect both committed gates", attributes: { "consumer/chain": context.received } };
     } }, on: { DONE: "done" } },
@@ -790,8 +881,8 @@ const commandSchemas = { next: z.object({}) };
 function runBrief() { return { title: "Concurrent gate", description: "Do not lose a gate event during publication" }; }
 const machine = setup({}).createMachine({ type: "parallel", states: {
   worker: { initial: "first", states: {
-    first: { meta: { title: "First", commands: { next: "NEXT" }, task: () => ({ instructions: "Advance" }) }, on: { NEXT: "second" } },
-    second: { meta: { title: "Second", commands: { next: "END" }, task: () => ({ instructions: "Wait for prerequisite" }), gates: () => [{ title: "Slow preparation", probe: "slow", params: {} }] }, on: { END: "done" } },
+    first: { meta: { title: "First", purpose: "implementation", commands: { next: "NEXT" }, task: () => ({ instructions: "Advance" }) }, on: { NEXT: "second" } },
+    second: { meta: { title: "Second", purpose: "implementation", commands: { next: "END" }, task: () => ({ instructions: "Wait for prerequisite" }), gates: () => [{ title: "Slow preparation", probe: "slow", params: {} }] }, on: { END: "done" } },
     done: { type: "final" },
   } },
   gate: { initial: "wait", states: {

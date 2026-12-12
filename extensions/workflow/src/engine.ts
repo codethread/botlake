@@ -10,6 +10,7 @@ import {
   type Node,
 } from "@botlake/core";
 import {
+  createTaskInput,
   workStore,
   workNamespace,
   workRelations,
@@ -27,6 +28,7 @@ import { z } from "zod";
 
 import type { Catalogue } from "./catalogue.ts";
 import {
+  checkpointActor,
   currentStatus,
   initialActor,
   renderVisit,
@@ -35,8 +37,10 @@ import {
   restoredActor,
   snapshotFor,
   targetActor,
+  taskPurposeSchema,
   type Definition,
   type GateEventData,
+  type Metadata,
   type ResolvedVisit,
   type WorkflowActor,
 } from "./definition.ts";
@@ -492,6 +496,8 @@ export function workflowService(ctx: Context, catalogue: Catalogue) {
           task.data.commands === undefined &&
           [
             task.data.acceptanceCriteria,
+            task.data.purpose,
+            task.data.subject,
             task.data.assignee,
             task.data.audience,
             task.data.origin,
@@ -501,6 +507,17 @@ export function workflowService(ctx: Context, catalogue: Catalogue) {
           ].some((value) => value !== undefined)
         )
           throw new Fault("workflow", "Commandless context groups cannot declare task fields");
+        // Reject an unpublishable task before its checkpoint is saved.
+        if (task.data.commands !== undefined && retained === undefined) {
+          const draft = workerTask(task.data);
+          if (draft.purpose === "review") {
+            const subject = work.get(draft.subject);
+            if (subject.kind !== "task" || subject.purpose === "review")
+              throw new Fault("workflow", "A review task's subject must be another kind of task", {
+                subject: subject.id,
+              });
+          }
+        }
       }
       return {
         ...entry,
@@ -546,11 +563,17 @@ export function workflowService(ctx: Context, catalogue: Catalogue) {
       const publication = publicationSchema.parse(pending);
       const loaded = loadRun(run);
       const by = text.parse(run.attributes[workflowAttributes.checkpointBy]);
-      const previous = active(id);
+      const previous = new Map(active(id).map((visit) => [visit.key, visit]));
+      const entries = recoverPublicationEntries(
+        run,
+        loaded.definition,
+        publication.entries,
+        previous,
+      );
       const prepared = new Map<string, PreparedGate[]>();
       // Resolve trusted probes before opening a synchronous graph transaction.
-      for (const entry of publication.entries) {
-        if (previous.some((visit) => visit.identity === entry.identity)) continue;
+      for (const entry of entries) {
+        if (previous.get(entry.key)?.identity === entry.identity) continue;
         const gateVisit = resolvedGateSchema.safeParse(entry.meta);
         const gates = gateVisit.success
           ? [{ title: gateVisit.data.title, ...gateVisit.data.gate }]
@@ -573,7 +596,7 @@ export function workflowService(ctx: Context, catalogue: Catalogue) {
         // awaits. Never publish captured work after that terminal transaction.
         if (workflowRun(graph, id).attributes[workflowAttributes.abandonment] !== undefined) return;
         const retained = new Map(active(id).map((visit) => [visit.key, visit]));
-        const keys = new Set(publication.entries.map((entry) => entry.key));
+        const keys = new Set(entries.map((entry) => entry.key));
         for (const old of [...retained.values()].toReversed()) {
           if (keys.has(old.key)) continue;
           graph.disconnect(id, old.node.id, workflowRelations.active);
@@ -581,13 +604,13 @@ export function workflowService(ctx: Context, catalogue: Catalogue) {
         }
         const published = new Map<string, Node>();
         const history = memberNodes(id);
-        for (const entry of publication.entries) {
+        for (const entry of entries) {
           const existing = retained.get(entry.key);
           if (existing?.identity === entry.identity) {
             published.set(entry.key, existing.node);
             continue;
           }
-          const parent = nearestGroup(run, entry, publication.entries, published, retained);
+          const parent = nearestGroup(run, entry, entries, published, retained);
           const node = enter(
             run,
             parent,
@@ -699,11 +722,8 @@ export function workflowService(ctx: Context, catalogue: Catalogue) {
       ? requireValue(gates[0], "Missing prepared gate")({ parent })
       : worker
         ? work.create({
-            kind: "task",
-            title: requireValue(taskMeta, "Missing task metadata").title,
-            description: requireValue(taskMeta, "Missing task metadata").instructions,
+            ...workerTask(requireValue(taskMeta, "Missing task metadata")),
             parent,
-            ...taskAuthorship(requireValue(taskMeta, "Missing task metadata")),
             by,
           })
         : work.create({
@@ -878,13 +898,7 @@ export function workflowService(ctx: Context, catalogue: Catalogue) {
   }
 
   function restore(id: string, definition: Definition): WorkflowActor {
-    const run = workflowRun(graph, id);
-    return restoredActor(
-      definition,
-      workflowSnapshotSchema.parse(
-        JSON.parse(text.parse(run.attributes[workflowAttributes.snapshot])),
-      ),
-    );
+    return restoredActor(definition, checkpointSnapshot(workflowRun(graph, id)));
   }
 
   function containingRun(id: string): Node {
@@ -896,6 +910,65 @@ export function workflowService(ctx: Context, catalogue: Catalogue) {
     if (roots.length !== 1) throw new Fault("workflow", `Expected one workflow run for ${id}`);
     return requireValue(roots[0], "Missing workflow run");
   }
+}
+
+function recoverPublicationEntries(
+  run: Node,
+  definition: Definition,
+  entries: PublicationEntry[],
+  previous: Map<string, Visit>,
+): PublicationEntry[] {
+  let metadata: Map<string, Metadata> | undefined;
+  return entries.map((entry) => {
+    const { meta } = entry;
+    if (
+      previous.get(entry.key)?.identity === entry.identity ||
+      meta.commands === undefined ||
+      meta.purpose !== undefined ||
+      resolvedGateSchema.safeParse(meta).success
+    )
+      return entry;
+
+    // Only recover missing classification. Everything rendered before the crash stays frozen.
+    metadata ??= checkpointMetadata(run, definition);
+    const authored = metadata.get(entry.key);
+    const location = `${definition.name} ${definition.version}, visit ${entry.key}`;
+    if (authored === undefined || authored.gate !== undefined)
+      throw new Fault("workflow", `No matching authored task for pending publication: ${location}`);
+    const purpose = taskPurposeSchema.safeParse(authored.purpose);
+    if (!purpose.success)
+      throw new Fault(
+        "workflow",
+        `Set a valid static meta.purpose to recover pending publication: ${location}`,
+      );
+    if (purpose.data !== "review" || meta.subject !== undefined)
+      return { ...entry, meta: resolvedTaskSchema.parse({ ...meta, purpose: purpose.data }) };
+    const subject = text.safeParse(authored["subject"]);
+    if (!subject.success)
+      throw new Fault(
+        "workflow",
+        `Set a static meta.subject to recover pending review publication: ${location}`,
+      );
+    return {
+      ...entry,
+      meta: resolvedTaskSchema.parse({ ...meta, purpose: purpose.data, subject: subject.data }),
+    };
+  });
+}
+
+function checkpointMetadata(run: Node, definition: Definition): Map<string, Metadata> {
+  const actor = checkpointActor(definition, checkpointSnapshot(run));
+  try {
+    return new Map(frontier(actor).map(({ key, meta }) => [key, meta]));
+  } finally {
+    actor.stop();
+  }
+}
+
+function checkpointSnapshot(run: Node) {
+  return workflowSnapshotSchema.parse(
+    JSON.parse(text.parse(run.attributes[workflowAttributes.snapshot])),
+  );
 }
 
 function isGateVisit(visit: Visit): visit is Visit & { meta: z.infer<typeof resolvedGateSchema> } {
@@ -932,15 +1005,26 @@ function resolveGateProbe(run: Node, probes: ProbeDefinition[], key: string): st
   return key;
 }
 
-function taskAuthorship(meta: z.infer<typeof resolvedTaskSchema>) {
-  return {
-    acceptanceCriteria: meta.acceptanceCriteria,
-    notes: meta.notes,
-    assignee: meta.assignee,
-    audience: meta.audience,
-    origin: meta.origin,
-    priority: meta.priority,
-  };
+function workerTask(meta: z.infer<typeof resolvedTaskSchema>): z.output<typeof createTaskInput> {
+  const { title, instructions, notes, assignee, audience, origin, priority } = meta;
+  const { purpose, subject, acceptanceCriteria } = meta;
+  return parseInput(
+    createTaskInput,
+    {
+      kind: "task",
+      title,
+      description: instructions,
+      notes,
+      assignee,
+      audience,
+      origin,
+      priority,
+      purpose,
+      ...(subject === undefined ? {} : { subject }),
+      ...(acceptanceCriteria === undefined ? {} : { acceptanceCriteria }),
+    },
+    `Task "${title}" needs the fields of its Work purpose; see bl help work create`,
+  );
 }
 
 function hasOpenDescendantTask(work: WorkStore, root: string): boolean {
@@ -1063,7 +1147,7 @@ function validateResult(
 
 function advance(root: WorkflowActor, submission: Submission): void {
   const { actor, type } = submissionTarget(root, submission);
-  actor.send({ type, data: submission.data });
+  actor.send({ type, data: submission.data, task: submission.visit.node.id });
   if (root.getSnapshot().status === "error")
     throw new Fault("workflow", `XState transition failed: ${String(root.getSnapshot().error)}`);
 }
@@ -1076,7 +1160,7 @@ function submissionTarget(root: WorkflowActor, submission: Submission) {
     meta.commands?.[choice],
     `Choice ${choice} is unavailable for ${visit.node.id}`,
   );
-  if (!actor.getSnapshot().can({ type, data }))
+  if (!actor.getSnapshot().can({ type, data, task: visit.node.id }))
     throw new Fault("workflow", `Choice ${choice} is unavailable for ${visit.node.id}`, {
       choices: Object.keys(meta.commands ?? {}),
     });

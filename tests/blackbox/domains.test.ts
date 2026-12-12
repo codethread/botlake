@@ -64,15 +64,18 @@ test("domain defaults use normalized caller identity without changing subjects",
       .parse(await runtime.invoke("diary", { command: "add", text: "evidence" }, options));
     expect(entry.identity).toBe(registered.identity);
 
-    const created = z
-      .object({ id: z.string() })
-      .parse(
-        await runtime.invoke(
-          "work",
-          { command: "create", title: "Distinct assignment", assignee: "subject" },
-          options,
-        ),
-      );
+    const created = z.object({ id: z.string() }).parse(
+      await runtime.invoke(
+        "work",
+        {
+          command: "create",
+          purpose: "implementation",
+          title: "Distinct assignment",
+          assignee: "subject",
+        },
+        options,
+      ),
+    );
     const detail = z
       .object({
         item: z.object({ assignment: z.object({ assignee: z.string(), by: z.string() }) }),

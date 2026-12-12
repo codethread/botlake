@@ -74,7 +74,12 @@ test("native and R1 clients see the same published route, custody and ready-befo
       expect(await compat.next()).toEqual(ready);
       const snapshot = await run(peers.call("target", "work", { command: "list" }));
       expect(await legacy.peers.call("target", "work", { command: "list" })).toEqual(snapshot);
-      await host.bl("target", "work", { command: "create", title: "observed", by: "fixture" });
+      await host.bl("target", "work", {
+        command: "create",
+        purpose: "implementation",
+        title: "observed",
+        by: "fixture",
+      });
       const event = await native.next();
       if (event.done === true) throw new Error("Native watch closed before the committed event");
       expect(event.value).toMatchObject({ type: "event", event: "nodes.changed" });

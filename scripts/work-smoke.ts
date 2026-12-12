@@ -17,12 +17,14 @@ const criterion = z.object({
 const task = z.object({
   id: z.string(),
   kind: z.literal("task"),
+  purpose: z.enum(["exploration", "implementation", "review"]),
   title: z.string(),
   description: z.string(),
   state: z.enum(["open", "closed"]),
   revision: z.number(),
   notes: z.string().nullable(),
-  acceptanceCriteria: z.array(criterion),
+  created: z.object({ status: z.literal("recorded"), by: z.string() }),
+  acceptanceCriteria: z.array(criterion).default([]),
   assignee: z.string().nullable(),
   assignment: z.object({ id: z.string(), assignee: z.string() }).nullable(),
   audience: z.enum(["AFK", "HITL"]),
@@ -43,6 +45,7 @@ const group = z.object({
 const summary = z.strictObject({
   id: z.string(),
   kind: z.enum(["task", "group"]),
+  purpose: z.enum(["exploration", "implementation", "review"]).nullable(),
   title: z.string(),
   state: z.enum(["open", "closed"]),
   ready: z.boolean(),
@@ -101,7 +104,15 @@ try {
   const cli = (args: string[], ok = true) => host.cli(["--workspace", workspace, ...args], ok);
   const call = (input: unknown, ok = true) => host.bl(workspace, "work", input, ok);
   const create = async (title: string, fields: Record<string, unknown> = {}) =>
-    identifier.parse(await call({ command: "create", title, by: "smoke", ...fields })).id;
+    identifier.parse(
+      await call({
+        command: "create",
+        ...(fields["kind"] === "group" ? {} : { purpose: "implementation" }),
+        title,
+        by: "smoke",
+        ...fields,
+      }),
+    ).id;
   const show = async (id: string, history = false) =>
     detail.parse(
       await cli([
@@ -124,7 +135,10 @@ try {
   const ids = (result: z.infer<typeof page>) => result.items.map(({ id }) => id);
 
   // Zero-criterion investigation, retained findings and retrospective contextual placement.
-  const investigation = await create("Compare engines", { description: "Research-first scope" });
+  const investigation = await create("Compare engines", {
+    purpose: "exploration",
+    description: "Research-first scope",
+  });
   await call({
     command: "update",
     id: investigation,
@@ -177,12 +191,20 @@ try {
   // Groups are non-actionable, nested, closable prerequisites. Closing a leaf ignores siblings.
   await failure({ command: "claim", id: trials, assignee: "agent", by: "agent" }, /Only tasks/iu);
   await failure(
-    { command: "create", kind: "task", title: "Invalid child", parent: delivery },
+    {
+      command: "create",
+      purpose: "implementation",
+      kind: "task",
+      title: "Invalid child",
+      parent: delivery,
+    },
     /Only groups/iu,
   );
   await failure({ command: "close", id: scope, by: "smoke" }, /contained tasks/iu);
   await close(trials);
   const review = await create("Review both deliveries", {
+    purpose: "review",
+    subject: delivery,
     parent: scope,
     prerequisites: [trials, delivery],
     audience: "HITL",
@@ -193,6 +215,7 @@ try {
   assert.equal((await show(nextGroup)).ready, true);
   await close(delivery);
   assert.ok(ids(await list({ view: "human", assignee: "human" })).includes(review));
+  await cli(["work", "assess", review, "approve", "--by", "human"]);
   await close(review);
   await close(scope);
   evidence.push(
@@ -401,6 +424,8 @@ try {
       "work",
       "create",
       "Assessed by argv",
+      "--purpose",
+      "exploration",
       "--complexity",
       "medium",
       "--scale",
@@ -412,15 +437,35 @@ try {
     ]),
   ).id;
   const noneId = identifier.parse(
-    await cli(["work", "create", "Looked, none", "--no-precedent"]),
+    await cli(["work", "create", "Looked, none", "--purpose", "exploration", "--no-precedent"]),
   ).id;
-  assert.deepEqual(await precedentOf(jsonId), [
-    "extensions/work/src/store.ts:90",
-    "/vendor/lib/queue.ts",
-  ]);
+  const jsonAssessment = task.parse((await show(jsonId)).item);
   assert.deepEqual(
-    [task.parse((await show(argvId)).item).complexity, await precedentOf(argvId)],
-    ["medium", ["a.ts:1", "b.ts"]],
+    [
+      jsonAssessment.purpose,
+      jsonAssessment.created.by,
+      jsonAssessment.complexity,
+      jsonAssessment.scale,
+      jsonAssessment.precedent,
+    ],
+    [
+      "implementation",
+      "smoke",
+      "high",
+      "small",
+      ["extensions/work/src/store.ts:90", "/vendor/lib/queue.ts"],
+    ],
+  );
+  const argvAssessment = task.parse((await show(argvId)).item);
+  assert.deepEqual(
+    [
+      argvAssessment.purpose,
+      argvAssessment.created.by,
+      argvAssessment.complexity,
+      argvAssessment.scale,
+      argvAssessment.precedent,
+    ],
+    ["exploration", "fixture", "medium", "large", ["a.ts:1", "b.ts"]],
   );
   assert.deepEqual(await precedentOf(noneId), []);
 

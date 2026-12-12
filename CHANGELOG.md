@@ -4,6 +4,24 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+The Astra seat in `@botlake/extension-ct-config` now selects `openai-codex/gpt-6.3-astra`.
+
+### Work tasks have a purpose
+
+**Breaking for anything that creates tasks or reads task fields.** Every new task is an `exploration`, `implementation` or `review`. Implementations record their delivery and acceptance, reviews record a subject and verdict, and tasks and groups carry named resources such as a worktree or PR. See [Purposes](extensions/work/README.md#purposes).
+
+**Upgrade:** existing records migrate in place when the updated lake first starts, in one transaction that only adds missing facts. Old tasks become purpose `not-recorded` and keep their criteria, notes, assignments and history. Nothing is guessed from closure, prose or the first assignee. Move all `@botlake/*` runtime pins together, and update Work clients such as Botlake UI before relying on them.
+
+- **Creating tasks:** pass `--purpose` (JSON `purpose`); reviews also need `--subject`. `--criterion` is accepted only for implementations. Groups are unchanged.
+- **Attribution:** creating a task or group now requires `--by` or a caller identity, as closing already did.
+- **Reading tasks:** `acceptanceCriteria` is present only on implementations and unclassified tasks. Explorations and reviews show criteria kept from an earlier purpose as `historicalCriteria`.
+- **`work show`:** adds `created`, `resources`, `reviews`, `participants` and, for a review, `subject`. Follow the top-level `nextOffset` for paged collections. List rows add `purpose`.
+- **Closing reviews:** record a verdict with `work assess` before `work close` or `workflow complete`. All three verdicts permit closure. Implementation acceptance stays separate.
+- **Workflow authors:** add `purpose` to the `meta` of every state with `commands`, and `subject` to reviews. For unfinished runs, keep the existing version and set these fields in static state metadata so pending publications can recover without rerunning renderers. Command events now include `task`, the completed visit's task ID.
+- **TypeScript:** `Task` is a union on `purpose`, and `workStore(ctx).create` requires `purpose` and `by`.
+
+New commands: `work resource`, `work deliver`, `work decide` and `work assess`. `work create --dependent ID` makes existing work wait for the new item.
+
 ## 0.10.0
 
 Both Core author APIs add durable wakes, lake-owned background work and callbacks, and peer and process access on `lake`. Wakes schedule inside the same transaction as domain changes and survive restart. Both APIs reject invalid payloads at schedule time, and a persisted payload that no longer parses, or whose parser throws any value, is a terminal failure that is never retried. At shutdown, background Effects are interrupted. Callbacks are told to stop through `host.signal` and are waited for within the shutdown budget; an outcome that arrives after the stop is refused and reported. A `Runtime` given both `botlakeSocket` and a `peers` or `processes` client uses the client for that capability in every API.

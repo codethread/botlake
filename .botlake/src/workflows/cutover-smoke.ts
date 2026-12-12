@@ -1,5 +1,5 @@
 import { defineWorkflow } from "@botlake/extension-workflow";
-import { setup } from "xstate";
+import { assign, setup } from "xstate";
 import { z } from "zod";
 
 /** A tiny authored workflow for live coordination checks; it performs no external effects. */
@@ -13,13 +13,17 @@ function runBrief() {
   };
 }
 
-const machine = setup({}).createMachine({
+const machine = setup<{ result: string | null }, { type: "NEXT" | "APPROVED"; task: string }>(
+  {},
+).createMachine({
   id: "cutover-smoke",
+  context: { result: null },
   initial: "produce",
   states: {
     produce: {
       meta: {
         title: "Cutover workflow: record result",
+        purpose: "implementation",
         commands: { next: "NEXT" },
         task: () => ({
           instructions:
@@ -27,15 +31,19 @@ const machine = setup({}).createMachine({
           acceptanceCriteria: ["Record the dummy workflow result and execution identity."],
         }),
       },
-      on: { NEXT: "review" },
+      on: {
+        NEXT: { target: "review", actions: assign({ result: ({ event }) => event.task }) },
+      },
     },
     review: {
       meta: {
         title: "Cutover workflow: parent checkpoint",
+        purpose: "review",
         commands: { approved: "APPROVED" },
-        task: () => ({
+        task: ({ context }: { context: { result: string | null } }) => ({
+          subject: context.result,
           instructions:
-            "Dummy checkpoint: inspect the recorded result, then explicitly submit approved. This is a smoke exercise, not a real human approval.",
+            "Dummy checkpoint: inspect the recorded result, record a verdict with work assess, then explicitly submit approved. This is a smoke exercise, not a real human approval.",
           audience: "HITL",
           assignee: "remaining-quixotic-quelea",
         }),
@@ -48,7 +56,7 @@ const machine = setup({}).createMachine({
 
 export const cutoverSmoke = defineWorkflow({
   name: "cutover-smoke",
-  version: "1.0.0",
+  version: "1.1.0",
   description: "Dummy result and explicit parent checkpoint for real-lake smoke tests",
   inputSchema,
   commandSchemas,

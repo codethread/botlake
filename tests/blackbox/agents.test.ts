@@ -63,7 +63,12 @@ if(prompt==="cancel"){setInterval(()=>{},1000);}else{console.log(JSON.stringify(
     );
     await host.botlake(["lake", "start", "--workspace", workspace]);
     const target = workItem.parse(
-      await host.bl("agents", "work", { command: "create", kind: "task", title: "Work" }),
+      await host.bl("agents", "work", {
+        command: "create",
+        purpose: "implementation",
+        kind: "task",
+        title: "Work",
+      }),
     );
     const first = status.parse(
       await host.bl("agents", "agent", {
@@ -312,11 +317,17 @@ if(prompt==="cancel"){setInterval(()=>{},1000);}else{console.log(JSON.stringify(
 
     // A queued run restores without launching, and can be abandoned without process custody.
     const prerequisite = workItem.parse(
-      await host.bl("agents", "work", { command: "create", kind: "task", title: "Prerequisite" }),
+      await host.bl("agents", "work", {
+        command: "create",
+        purpose: "implementation",
+        kind: "task",
+        title: "Prerequisite",
+      }),
     );
     const waiting = workItem.parse(
       await host.bl("agents", "work", {
         command: "create",
+        purpose: "implementation",
         kind: "task",
         title: "Waiting work",
         prerequisites: [prerequisite.id],
