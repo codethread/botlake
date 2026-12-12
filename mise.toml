@@ -52,10 +52,10 @@ run = "bun run build:cli"
 
 # A host bootstrap outside this repository runs this task; keep its behaviour stable.
 [tasks.install]
-description = "Build the Botlake CLIs and install them into GOBIN or ~/.local/bin"
+description = "Build the Botlake CLIs and install them into ~/.local/bin"
 depends = ["build:cli"]
 run = '''
-bin="${GOBIN:-$HOME/.local/bin}"
+bin="$HOME/.local/bin"
 install -d "$bin"
 install -m 755 out/botlake out/bl "$bin"
 '''
