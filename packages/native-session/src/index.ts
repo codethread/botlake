@@ -90,8 +90,14 @@ export type RunUsage = z.infer<typeof runUsageSchema>;
 export type RunActivityDetail = z.infer<typeof runActivityDetailSchema>;
 
 /** Excerpts are deliberately bounded; the native session file remains the full record. */
-export function activityExcerpt(value: string): { summary: string; truncated: boolean } {
-  return { summary: value.slice(0, 2048), truncated: value.length > 2048 };
+export function activityExcerpt(
+  value: string,
+  keep: "head" | "tail" = "head",
+): { summary: string; truncated: boolean } {
+  return {
+    summary: keep === "head" ? value.slice(0, 2048) : value.slice(-2048),
+    truncated: value.length > 2048,
+  };
 }
 
 export const observationSchema = z.compile(

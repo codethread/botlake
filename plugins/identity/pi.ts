@@ -8,7 +8,7 @@ import {
 } from "@botlake/native-session";
 import { z } from "zod";
 
-import { toolExcerpt } from "./adapters/events.ts";
+import { stringify, toolExcerpt } from "./adapters/events.ts";
 import { reportNative, sessionEnvironment, type SessionReport } from "./session.ts";
 
 const messageSchema = z.compile(
@@ -21,6 +21,9 @@ const messageSchema = z.compile(
     usage: z.unknown().optional(),
   }),
 );
+const resultSchema = z.compile(
+  z.object({ content: z.array(z.object({ type: z.string(), text: z.string().optional() })) }),
+);
 const tokens = z.number().int().nonnegative().optional();
 const usageSchema = z.compile(
   z.object({
@@ -32,6 +35,15 @@ const usageSchema = z.compile(
     cost: z.object({ total: z.number().nonnegative() }).optional(),
   }),
 );
+
+/** Text parts of a tool result, else its JSON. */
+function resultText(result: unknown): string {
+  const parsed = resultSchema.safeParse(result);
+  const texts = parsed.success
+    ? parsed.data.content.flatMap((part) => (part.type === "text" ? [part.text ?? ""] : []))
+    : [];
+  return texts.length > 0 ? texts.join("\n") : (stringify(result) ?? "");
+}
 
 interface PiContext {
   cwd: string;
@@ -55,7 +67,7 @@ interface PiEvents {
     systemPromptOptions?: { sections: Record<string, string> };
   };
   tool_execution_start: { toolCallId: string; toolName: string; args: unknown };
-  tool_execution_end: { toolCallId: string; toolName: string; isError: boolean };
+  tool_execution_end: { toolCallId: string; toolName: string; isError: boolean; result?: unknown };
   message_end: { message: unknown };
 }
 interface PiApi {
@@ -174,8 +186,9 @@ export default function identityExtension(pi: PiApi): void {
         turnId: turnId ?? null,
         callId: event.toolCallId,
         tool: event.toolName,
-        summary: "",
-        truncated: false,
+        ...(event.isError
+          ? activityExcerpt(resultText(event.result), "tail")
+          : { summary: "", truncated: false }),
         outcome: event.isError ? "failed" : "completed",
       },
     ]);

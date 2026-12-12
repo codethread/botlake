@@ -375,6 +375,8 @@ test("packed native plugins report tools, visible message excerpts and harness-r
       codex: [
         `{"type":"event_msg","payload":{"type":"token_count","info":null}}`,
         `{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1000,"cached_input_tokens":800,"cache_write_input_tokens":0,"output_tokens":50,"reasoning_output_tokens":20,"total_tokens":1050}}}}`,
+        `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"a","status":"failed","exit_code":1,"aggregated_output":"${"x".repeat(3000)}1 fail\\n"}}}`,
+        `{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"ok","status":"completed","exit_code":0,"aggregated_output":"fine\\n"}}}`,
         `{"type":"event_msg","payload":{"type":"task_complete"}}`,
       ],
     };
@@ -471,6 +473,12 @@ test("packed native plugins report tools, visible message excerpts and harness-r
         tool_use_id: "a",
         tool_name: "Bash",
         tool_input: { command: "bun test" },
+        ...(provider === "claude" ? { error: `Exit code 1\n${"x".repeat(3000)}1 fail` } : {}),
+      });
+      await send("PostToolUse", {
+        tool_use_id: "ok",
+        tool_name: "Bash",
+        tool_input: { command: "echo fine" },
       });
       if (provider === "claude") {
         await send("PreToolUse", {
@@ -511,7 +519,17 @@ test("packed native plugins report tools, visible message excerpts and harness-r
       expect(
         recorded.events.find((event) => event.kind === "tool-ended" && event.callId === "a")
           ?.outcome,
-      ).toBe(provider === "claude" ? "failed" : "completed");
+      ).toBe("failed");
+      // A failure keeps the tail of what the call returned; a success keeps its command.
+      const failed = recorded.events.find(
+        (event) => event.kind === "tool-ended" && event.callId === "a",
+      );
+      expect(failed?.summary).toHaveLength(2048);
+      expect(failed?.summary.endsWith("1 fail" + (provider === "codex" ? "\n" : ""))).toBe(true);
+      expect(failed?.truncated).toBe(true);
+      expect(
+        recorded.events.find((event) => event.kind === "tool-ended" && event.callId === "ok"),
+      ).toMatchObject({ outcome: "completed", summary: "echo fine" });
       if (provider === "claude")
         expect(
           recorded.events.find(
@@ -556,6 +574,8 @@ await emit("tool_execution_start",{toolCallId:"pi-call",toolName:"bash",args:{co
 await emit("tool_execution_end",{toolCallId:"pi-call",toolName:"bash",isError:false});
 await emit("message_end",{message:{role:"assistant",content:[],usage:{input:0,output:0,totalTokens:0}}});
 await emit("message_end",{message:{role:"assistant",content:[{type:"thinking",thinking:"private reasoning"},{type:"text",text:"VPN findings"}],usage:{input:10,output:5,cacheRead:2,cacheWrite:0,totalTokens:17,cost:{total:0.001}}}});
+await emit("tool_execution_start",{toolCallId:"pi-fail",toolName:"bash",args:{command:"bun test"}});
+await emit("tool_execution_end",{toolCallId:"pi-fail",toolName:"bash",isError:true,result:{content:[{type:"text",text:"x".repeat(3000)+"1 fail"},{type:"image"}]}});
 await emit("agent_end");await emit("session_shutdown");`,
     );
     const piOutput = z
@@ -590,6 +610,12 @@ await emit("agent_end");await emit("session_shutdown");`,
       totalTokens: 17,
       cost: { amount: 0.001, currency: "USD" },
     });
+    const piFailed = page
+      .parse(await host.cli(["--workspace", "activity", "agent", "activity", "list", id]))
+      .events.find((event) => event.kind === "tool-ended" && event.callId === "pi-fail");
+    expect(piFailed).toMatchObject({ outcome: "failed", truncated: true });
+    expect(piFailed?.summary).toHaveLength(2048);
+    expect(piFailed?.summary.endsWith("1 fail")).toBe(true);
     expect(pi.stream.sessionPath).toBe("/native/pi.jsonl");
     expect(JSON.stringify(pi)).not.toContain("private reasoning");
     const usageRows = z

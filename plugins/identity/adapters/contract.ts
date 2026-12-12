@@ -1,8 +1,9 @@
-import type {
-  NativeObservation,
-  ProviderName,
-  RunActivityDetail,
-  RunUsage,
+import {
+  activityExcerpt,
+  type NativeObservation,
+  type ProviderName,
+  type RunActivityDetail,
+  type RunUsage,
 } from "@botlake/native-session";
 
 import type { SessionReport } from "../session.ts";
@@ -26,6 +27,11 @@ export interface HookAdapter {
   decode(input: NativeHookInput): HookEvent;
   /** Cumulative session usage recorded in the host transcript; null when it holds none; rejects on unreadable or garbled lines. */
   sessionUsage(transcriptPath: string): Promise<RunUsage | null>;
+  /** Outcome of a finished tool call when the host's hook payload omits it; null when not found. */
+  toolResult?(
+    transcriptPath: string,
+    callId: string,
+  ): Promise<{ failed: boolean; output: string } | null>;
   /** Deliver context through the host-specific transport. */
   deliver(event: HookEvent, report: SessionReport, env: NodeJS.ProcessEnv): Promise<unknown>;
 }
@@ -63,6 +69,40 @@ export async function withSessionUsage(
     if (usage === null) return event;
     const detail: RunActivityDetail = { kind: "usage", turnId: null, usage };
     const activity = [...(event.observation.activity ?? []), detail];
+    return { ...event, observation: { ...event.observation, activity } };
+  } catch {
+    return event;
+  }
+}
+
+/**
+ * A PostToolUse the host reports as completed is checked against its transcript when the adapter
+ * can: a failed call becomes outcome failed with the tail of its output. A missing or unreadable
+ * result leaves the event as reported.
+ */
+export async function withToolResult(adapter: HookAdapter, event: HookEvent): Promise<HookEvent> {
+  const path = event.observation.sessionPath;
+  const ended = event.observation.activity?.find(
+    (detail) => detail.kind === "tool-ended" && detail.outcome === "completed",
+  );
+  if (
+    adapter.toolResult === undefined ||
+    event.nativeEvent !== "PostToolUse" ||
+    typeof path !== "string" ||
+    ended?.kind !== "tool-ended"
+  )
+    return event;
+  try {
+    const result = await adapter.toolResult(path, ended.callId);
+    if (result === null || !result.failed) return event;
+    const failed: RunActivityDetail = {
+      ...ended,
+      ...activityExcerpt(result.output, "tail"),
+      outcome: "failed",
+    };
+    const activity = (event.observation.activity ?? []).map((detail) =>
+      detail === ended ? failed : detail,
+    );
     return { ...event, observation: { ...event.observation, activity } };
   } catch {
     return event;

@@ -14,6 +14,21 @@ const codexTokenCount = z.compile(
   }),
 );
 
+const codexCommand = z.compile(
+  z.object({
+    payload: z.object({
+      type: z.literal("item_completed"),
+      item: z.object({
+        type: z.literal("CommandExecution"),
+        id: z.string(),
+        status: z.string(),
+        exit_code: z.number().nullable().optional(),
+        aggregated_output: z.string().optional(),
+      }),
+    }),
+  }),
+);
+
 /** Last `cost-state` of a Claude transcript: cumulative for the native session. */
 export async function claudeSessionUsage(path: string): Promise<RunUsage | null> {
   const line = await lastLine(path, '"type":"cost-state"');
@@ -28,11 +43,30 @@ export async function codexSessionUsage(path: string): Promise<RunUsage | null> 
   return count.success ? codexUsage(count.data.payload.info.total_token_usage) : null;
 }
 
-async function lastLine(path: string, marker: string): Promise<string | undefined> {
+/**
+ * Outcome of a Codex command, which its PostToolUse hook omits: the rollout already holds the
+ * completed item. A line over the tail window is not found, so that call stays completed.
+ */
+export async function codexToolResult(
+  path: string,
+  callId: string,
+): Promise<{ failed: boolean; output: string } | null> {
+  const line = await lastLine(path, '"type":"item_completed"', `"id":"${callId}"`);
+  const command = codexCommand.safeParse(line === undefined ? undefined : JSON.parse(line));
+  // The markers only prove the id appears somewhere on the line.
+  if (!command.success || command.data.payload.item.id !== callId) return null;
+  const { status, exit_code, aggregated_output } = command.data.payload.item;
+  return {
+    failed: status === "failed" || (exit_code ?? 0) !== 0,
+    output: aggregated_output ?? "",
+  };
+}
+
+async function lastLine(path: string, ...markers: string[]): Promise<string | undefined> {
   const file = Bun.file(path);
   const start = Math.max(0, file.size - TAIL_BYTES);
   const lines = (await file.slice(start).text()).split("\n");
   // A tail that begins mid-file starts inside a line.
   if (start > 0) lines.shift();
-  return lines.findLast((line) => line.includes(marker));
+  return lines.findLast((line) => markers.every((marker) => line.includes(marker)));
 }

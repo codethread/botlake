@@ -7,7 +7,7 @@ import {
 import { z } from "zod";
 
 // Top-level values without a JSON representation produce undefined.
-const stringify: (value: unknown) => string | undefined = JSON.stringify;
+export const stringify: (value: unknown) => string | undefined = JSON.stringify;
 
 const text = z.compile(z.string().min(1));
 
@@ -34,6 +34,7 @@ export const hookEventSchema = z.compile(
     tool_use_id: z.string().optional(),
     tool_input: z.unknown().optional(),
     is_interrupt: z.boolean().optional(),
+    error: z.string().optional(),
     prompt: z.string().optional(),
     last_assistant_message: z.string().nullable().optional(),
   }),
@@ -81,22 +82,23 @@ function hookActivity(
         turnId,
         callId: text.parse(event.tool_use_id),
         tool: text.parse(event.tool_name),
-        ...toolExcerpt(event.tool_input),
       };
-      return event.hook_event_name === "PreToolUse"
-        ? [{ kind: "tool-started", ...common }]
-        : [
-            {
-              kind: "tool-ended",
-              ...common,
-              outcome:
-                event.hook_event_name === "PostToolUseFailure"
-                  ? event.is_interrupt === true
-                    ? "cancelled"
-                    : "failed"
-                  : "completed",
-            },
-          ];
+      const input = toolExcerpt(event.tool_input);
+      if (event.hook_event_name === "PreToolUse")
+        return [{ kind: "tool-started", ...common, ...input }];
+      // Claude reports the failure text; Codex reports failures through its adapter's toolResult.
+      if (event.hook_event_name === "PostToolUseFailure")
+        return [
+          {
+            kind: "tool-ended",
+            ...common,
+            ...(event.error === undefined || event.error.length === 0
+              ? input
+              : activityExcerpt(event.error, "tail")),
+            outcome: event.is_interrupt === true ? "cancelled" : "failed",
+          },
+        ];
+      return [{ kind: "tool-ended", ...common, ...input, outcome: "completed" }];
     }
     case "UserPromptSubmit":
       return event.prompt === undefined
