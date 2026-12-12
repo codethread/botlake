@@ -4,6 +4,12 @@ All notable changes to Botlake CLI are documented in this file.
 
 ## 0.4.1
 
+### Added
+
+- Discover native unary operations in bl (unrelea)
+
+  When a lake selects a native operation, bl uses its declared input schema for arguments, help and schema discovery. JSON-only operations remain callable with --input and are hidden from help.
+
 ### Changed
 
 - Graph validation diagnostics use Effect Schema (unrelea)

@@ -47,19 +47,19 @@ export type {
   Peers,
   PeerCallOptions,
 } from "./runtime/context.ts";
-export { runtimeExtension } from "./compat-r1.ts";
-export { defineOp } from "./runtime/ops.ts";
-export { brief, priming } from "./runtime/priming.ts";
-export type { PrimerCallback } from "./runtime/priming.ts";
+export { defineOp, runtimeExtension } from "./compat-r1.ts";
+export type { Call } from "./runtime/operations.ts";
+export { brief, priming } from "./runtime/operation-primers.ts";
+export type { PrimerCallback } from "./runtime/operation-primers.ts";
 export { defineEvent } from "./runtime/events.ts";
 export type { EventDefinition, EventHandler, EventPhase } from "./runtime/events.ts";
 export type { EventFrame } from "./runtime/events.ts";
 
 export type { Op, Invocation } from "./runtime/context.ts";
 
-export type { Command } from "./runtime/cli.ts";
+export type { Command } from "./runtime/command-line.ts";
 
-export type { Bin } from "./runtime/bins.ts";
+export type { Bin } from "./runtime/executables.ts";
 export { ManualClock, systemClock } from "./runtime/clock.ts";
 
 export type { Clock } from "./runtime/clock.ts";

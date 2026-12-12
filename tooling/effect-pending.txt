@@ -109,13 +109,9 @@ extensions/workflow/src/node-model.ts
 
 # packages/core
 packages/core/src/index.ts
-packages/core/src/runtime/bins.ts
-packages/core/src/runtime/cli.ts
 packages/core/src/runtime/context.ts
 packages/core/src/runtime/eval.ts
 packages/core/src/runtime/host.ts
-packages/core/src/runtime/ops.ts
-packages/core/src/runtime/priming.ts
 packages/core/src/runtime/protocol.ts
 packages/core/src/runtime/runner.ts
 packages/core/src/runtime/runtime.ts

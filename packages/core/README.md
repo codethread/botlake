@@ -1,6 +1,6 @@
 # @botlake/core
 
-Bun-native lake engine: graph/attributes, atomic mutations and guards, typed Standard Schema operations, activation, events, durable wakes and pooled workspace workers. No extension dependencies or default domain commands.
+Bun-native lake engine: graph/attributes, atomic mutations and guards, typed unary operations, activation, events, durable wakes and pooled workspace workers. No extension dependencies or default domain commands.
 
 Node IDs are opaque, immutable and lake-local. New nodes use three digits and two words, such as `042-apple-cloud`; allocation retries collisions and never reuses burned IDs. `Graph.lakeId` is a persisted database UUID, independent of workspace names and routes. `Runtime` supplies secure randomness; standalone `Graph` instances take a `nextId` function, such as `() => nodeId(randomInt)` with Node's `crypto.randomInt`. The fixed word list is attributed in [NOTICE](NOTICE).
 
@@ -62,34 +62,33 @@ The implementation is available after awaited activation, before resource startu
 
 Use `isFault(error)` to recognize core faults across separately installed package copies.
 
-`defineOp` accepts Standard Schema v1 input/output validators. Omit `cli` for a JSON-only peer operation: input/output validation and deadlines still apply, while argv invocation and CLI discovery are unavailable. This controls presentation, not access. CLI metadata and optional JSON Schema export remain independent: `help` discloses syntax one level at a time, while `schema OP` exports only the declared schemas. `about OP` and `prime OP` carry concepts and runbooks. Operations default to a 30s deadline. `deadline: "unbounded"` lets a long-running operation own its wait budget; an explicit caller timeout still overrides it. Handlers must observe `request.signal` and clean up pending I/O or timers on abort. `request.deadline` is an absolute clock time, or `null` without a request deadline. `Context` provides graph, clock, scheduler, processes and peers; Botlake supplies custody/routing when running workers. `peers.resolve(pathOrName)` returns the published canonical path/name; `peers.call` invokes a single-result operation without transport replay and rejects streams.
-
-For example, a module can register a CLI-visible operation:
+Register a unary operation with `lake.op` in `activate`. Core decodes the input with the schema's JSON codec before running the handler and encodes the returned value with the output schema. Omit `output` to return plain JSON. Fail with `Effect.fail(new Fault(code, message, details))`; a throw is a defect, not a refusal.
 
 ```ts
-import { defineOp, type Extension } from "@botlake/core";
-import { z } from "zod";
+import { defineExtension } from "@botlake/core";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
-const length = defineOp({
-  name: "length",
-  input: z.compile(z.object({ text: z.string() })),
-  output: z.compile(z.number()),
-  cli: {
-    description: "Count characters",
-    positionals: [{ name: "text", type: "string", required: true }],
-  },
-  handler: ({ text }) => text.length,
-});
-export default {
+const example = defineExtension({
   name: "example",
-  source: import.meta.url,
-  activate(ctx) {
-    ctx.register(length);
+  activate(lake) {
+    lake.op({
+      name: "length",
+      description: "Count characters",
+      input: Schema.Struct({ text: Schema.Trim }),
+      args: ["text"],
+      output: Schema.Finite,
+      handler: ({ text }) => Effect.succeed(text.length),
+    });
   },
-} satisfies Extension;
+});
 ```
 
-[Compile final Zod schemas](https://zod.dev/compile) after refinements or extensions; derived schemas need compiling again. Unsupported features such as recursion retain Zod's runtime parser. Select the module through [workspace configuration](../../docs/usage.md#packages-and-extension-selection).
+Select `example()` to expose `bl length TEXT`. For subcommands, use `lake.commands({ name, description, commands: { subcommand: { input, description, handler } } })`; JSON callers send `{ "command": "subcommand", ... }`. Core derives argv and help from the encoded fields: list positional fields in `args` and use `flags: { fieldName: "other-spelling" }` to override a flag's kebab-case name. Pass required arrays as one JSON argument, such as `--labels '[]'`. `bl schema OP` shows the JSON input and output; optional `about` and `primer` text appears in `bl about OP` and `bl prime OP`. Set `cli: false` on `lake.op` for a JSON-only operation (including non-object inputs). This omits argv and discovery, not access.
+
+The handler's second parameter, `call`, carries the caller's identity, environment, deadline and request coordinates. `call.output.text(value)` marks a string for unquoted text output. The runtime interrupts the handler Effect on caller cancellation or deadline. Native operations return a single result.
+
+Legacy `defineOp` still accepts Standard Schema v1 input/output validators, including async validators. Its `cli` metadata and `jsonSchema` export are independent; omit `cli` for JSON-only use. Legacy handlers receive `Context` and `Invocation`, including `request.signal`. Existing legacy streams and `deadline: "unbounded"` remain supported. See [workspace configuration](../../docs/usage.md#packages-and-extension-selection) to select an extension.
 
 `peers.resolve` and `peers.call` accept `{ signal, timeoutMs }`, defaulting to a 30-second deadline. Calls retain structured owner faults and close the request on cancellation. `peers.watch(workspace, events, signal)` streams committed notifications; wait for ready before a snapshot and refetch after reconnect. It owns no replay or reconnect policy.
 

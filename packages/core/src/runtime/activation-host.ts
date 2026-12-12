@@ -7,6 +7,7 @@ import { orderExtensions } from "./activation-registry.ts";
 import type { Context, Extension, Resource } from "./context.ts";
 import { failureValue, failureValues } from "./effect-bridge.ts";
 import type { StoreLake } from "./extension-definition.ts";
+import { operationRegistrars } from "./operations.ts";
 
 interface LakeLifecycle {
   readonly context: Context;
@@ -132,6 +133,9 @@ export function createActivationHost(lake: LakeLifecycle) {
           Scope.provide(extensionScope)(
             native.activate({
               ...store,
+              ...operationRegistrars((op) => {
+                lake.context.register(op);
+              }),
               id: lake.context.graph.lakeId,
               workspace: lake.context.workspace,
               onStart(work) {

@@ -12,14 +12,14 @@ import { Fault } from "../core/json.ts";
 import { nodeId } from "../core/node-id.ts";
 import { decodeNamedQuery, type NamedQuery } from "../core/query.ts";
 import { Graph, type GraphEvent } from "../core/store.ts";
-import type { Bins } from "./bins.ts";
-import { validateCommand } from "./cli.ts";
 import type { Clock } from "./clock.ts";
+import { validateCommand } from "./command-line.ts";
 import type { Context, Op, Resource } from "./context.ts";
 import { attemptFault, failureValue, legacyObserver } from "./effect-bridge.ts";
 import { Events, type EventData, type EventHandle, type EventInput } from "./event-delivery.ts";
+import type { Bins } from "./executables.ts";
 import type { StoreLake } from "./extension-definition.ts";
-import { primingRegistration } from "./priming.ts";
+import { primingRegistration } from "./operation-primers.ts";
 import { createTransactions } from "./transaction.ts";
 
 export const metaOps = new Set(["help", "about", "prime", "schema"]);

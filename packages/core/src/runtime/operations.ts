@@ -1,0 +1,481 @@
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import type * as JsonSchema from "effect/JsonSchema";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
+import * as SchemaAST from "effect/SchemaAST";
+import * as Stream from "effect/Stream";
+import type * as Types from "effect/Types";
+
+import { Fault, isFault } from "../core/json.ts";
+import type { Command } from "./command-line.ts";
+import type { Context, Invocation, Op } from "./context.ts";
+import { failureValue, runSignalledLakeEffect } from "./effect-bridge.ts";
+
+/** Request facts belong to the current handler, not to the extension's lake handle. */
+export interface Call extends Readonly<Omit<Invocation, "signal">> {
+  readonly env: Context["env"]["bl"];
+}
+
+type Codec = Schema.ConstraintCodec<unknown, unknown>;
+type Output = Codec | undefined;
+type Field<I extends Codec> = keyof I["Encoded"] & string;
+
+interface Help {
+  readonly description: string;
+  readonly examples?: readonly string[];
+}
+
+interface OpHelp extends Help {
+  readonly name: string;
+  readonly about?: string;
+  readonly primer?: string;
+}
+
+interface Spelling<F extends string> {
+  /** Fields supplied by position. Other fields become kebab-case flags. */
+  readonly args?: readonly F[];
+  /** Override the flag name for an input field. */
+  readonly flags?: Readonly<Partial<Record<F, string>>>;
+}
+
+type Leaf<I extends Codec> = Help &
+  Spelling<Field<NoInfer<I>>> & {
+    readonly input: I;
+    readonly output?: Output;
+    readonly handler: (input: I["Type"], call: Call) => Effect.Effect<unknown, Fault>;
+  };
+
+type Work =
+  | Effect.Effect<unknown, unknown, unknown>
+  | PromiseLike<unknown>
+  | AsyncIterable<unknown>
+  | Stream.Stream<unknown, unknown, unknown>;
+
+// Do not confuse a recursive data type with an unknown value or with extra work-bearing fields.
+type Seen<A, Ancestors extends readonly unknown[]> = Ancestors extends readonly [
+  infer Head,
+  ...infer Tail,
+]
+  ? Types.Equals<A, Head> extends true
+    ? true
+    : Seen<A, Tail>
+  : false;
+
+type OwnData<A extends object> = A extends readonly (infer Item)[]
+  ? Item | A[Exclude<keyof A, keyof unknown[]>]
+  : A extends ReadonlyMap<infer K, infer V>
+    ? K | V | A[Exclude<keyof A, keyof Map<unknown, unknown>>]
+    : A extends ReadonlySet<infer V>
+      ? V | A[Exclude<keyof A, keyof Set<unknown>>]
+      : A[keyof A];
+
+type LostWork<A, Ancestors extends readonly unknown[] = []> = unknown extends A
+  ? true
+  : A extends Work
+    ? true
+    : A extends object
+      ? Seen<A, Ancestors> extends true
+        ? never
+        : LostWork<OwnData<A>, [A, ...Ancestors]>
+      : never;
+
+type Valid<A, O> = [A] extends [O extends Codec ? O["Type"] : Schema.Json]
+  ? [LostWork<A>] extends [never]
+    ? true
+    : false
+  : false;
+// Inference of D captures the actual return before we test it against the declared codec.
+// The contextual Leaf supplies the parameter types without widening that return to the codec's Type.
+type Validate<D> = D extends { readonly handler: (...args: never) => Effect.Effect<infer A, Fault> }
+  ? Valid<A, D extends { readonly output: infer O } ? O : undefined> extends true
+    ? unknown
+    : { readonly handler: never }
+  : unknown;
+
+export interface OperationLake {
+  op<I extends Codec, D>(
+    operation: D &
+      OpHelp &
+      Leaf<I> &
+      (
+        | { readonly cli?: never }
+        /** Suppress argv invocation and CLI discovery for a JSON-only operation. */
+        | { readonly cli: false; readonly args?: never; readonly flags?: never }
+      ) &
+      NoInfer<Validate<D>>,
+  ): void;
+  commands<I extends Record<string, Codec>, D>(
+    operation: OpHelp & {
+      readonly commands: D & { readonly [K in keyof I]: Leaf<I[K]> } & NoInfer<{
+          readonly [K in keyof D]: Validate<D[K]>;
+        }>;
+    },
+  ): void;
+}
+
+// Input erasure is local to normalization: handler is called only after decoding with its input.
+interface RegisteredLeaf extends Help, Spelling<string> {
+  readonly input: Codec;
+  readonly output?: Output;
+  handler(input: unknown, call: Call): Effect.Effect<unknown, Fault>;
+}
+
+type Document = JsonSchema.Document<"draft-2020-12">;
+const jsonOptions = { onExcessProperty: "error" } as const;
+const wireJson = Schema.decodeUnknownEffect(Schema.Json);
+const wireObject = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Json));
+const objectInput = Schema.decodeUnknownEffect(
+  Schema.StructWithRest(Schema.Struct({ command: Schema.String }), [
+    Schema.Record(Schema.String, Schema.Unknown),
+  ]),
+);
+
+/** Normalize both declaration shapes into the existing Runtime registry, never a second registry. */
+export function operationRegistrars(register: (op: Op) => void): OperationLake {
+  return {
+    op(operation) {
+      const input = operation.cli === false ? undefined : cliInput(operation.name, operation.input);
+      register(
+        normalized(
+          operation,
+          input === undefined ? undefined : deriveCommand(operation.name, operation, input),
+          executor(operation),
+          input === undefined
+            ? undefined
+            : () => ({
+                input: documentSchema(input),
+                output: documentSchema(outputDocument(operation)),
+              }),
+        ),
+      );
+    },
+    commands(operation) {
+      const entries = Object.entries<RegisteredLeaf>(operation.commands).map(([key, leaf]) => {
+        const label = `${operation.name} ${key}`;
+        const input = cliInput(label, leaf.input);
+        const command = deriveCommand(label, leaf, input);
+        return [key, { input, command, leaf, run: executor(leaf) }] as const;
+      });
+      const byName = new Map(entries);
+      register(
+        normalized(
+          operation,
+          {
+            ...helpOf(operation),
+            commands: Object.fromEntries(entries.map(([key, entry]) => [key, entry.command])),
+          },
+          (input, call) =>
+            objectInput(input).pipe(
+              Effect.mapError(schemaFault("input")),
+              Effect.flatMap(({ command, ...payload }) => {
+                const entry = byName.get(command);
+                return entry === undefined
+                  ? Effect.fail(new Fault("validation", `Unknown command: ${command}`))
+                  : entry.run(payload, call);
+              }),
+            ),
+          () => ({
+            input: choiceSchema(
+              operation.name,
+              "input",
+              entries.map(([key, entry]) => ({
+                ...entry.input,
+                schema: {
+                  ...entry.input.schema,
+                  properties: { ...fieldsOf(entry.input.schema), command: { const: key } },
+                  required: [...requiredOf(entry.input.schema), "command"],
+                },
+              })),
+            ),
+            output: choiceSchema(
+              operation.name,
+              "output",
+              entries.map(([, entry]) => outputDocument(entry.leaf)),
+            ),
+          }),
+        ),
+      );
+    },
+  };
+}
+
+// -- Private helpers --
+
+type Execute = (input: unknown, call: Call) => Effect.Effect<Schema.Json, Fault>;
+
+function normalized(
+  help: OpHelp,
+  cli: Command | undefined,
+  execute: Execute,
+  jsonSchema: Op["jsonSchema"],
+): Op {
+  return {
+    name: help.name,
+    about: help.about ?? help.description,
+    primer: help.primer,
+    cli,
+    jsonSchema,
+    dependencies: [],
+    stream: false,
+    deadline: "standard",
+    invoke(input, ctx, { signal, ...request }) {
+      const call: Call = { ...request, env: ctx.env.bl };
+      const parse = cli === undefined ? wireJson : wireObject;
+      return runSignalledLakeEffect(
+        parse(input).pipe(
+          Effect.mapError(schemaFault("input")),
+          Effect.flatMap((payload) => execute(payload, call)),
+          // Only the typed failure channel can send a business refusal. A thrown Fault is a defect.
+          Effect.catchCause((cause) => {
+            if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause);
+            const [reason, ...rest] = cause.reasons;
+            if (
+              rest.length === 0 &&
+              reason !== undefined &&
+              Cause.isFailReason(reason) &&
+              isFault(reason.error)
+            )
+              return Effect.fail(reason.error);
+            const defect = failureValue(cause);
+            return Effect.die(
+              isFault(defect) ? new Error(defect.message, { cause: defect }) : defect,
+            );
+          }),
+        ),
+        signal,
+      );
+    },
+  };
+}
+
+function executor(leaf: RegisteredLeaf): Execute {
+  const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(leaf.input));
+  const encode = Schema.encodeUnknownEffect(Schema.toCodecJson(leaf.output ?? Schema.Json));
+  const empty = isEmptyStruct(leaf.input);
+  return (input, call) => {
+    if (empty && (!Predicate.isObject(input) || Reflect.ownKeys(input).length > 0))
+      return Effect.fail(
+        new Fault("validation", "input schema validation failed", "Expected an empty object"),
+      );
+    return decode(input, jsonOptions).pipe(
+      Effect.mapError(schemaFault("input")),
+      Effect.flatMap((decoded) => {
+        const work = leaf.handler(decoded, call);
+        return Effect.isEffect(work)
+          ? work
+          : Effect.die(new TypeError("Operation handler must return an Effect"));
+      }),
+      Effect.flatMap((value) =>
+        containsWork(value)
+          ? Effect.fail(new Fault("validation", "output contains an Effect, Promise or stream"))
+          : encode(value, jsonOptions).pipe(Effect.mapError(schemaFault("output"))),
+      ),
+      Effect.flatMap((value) =>
+        hasJsonKeys(value)
+          ? wireJson(value).pipe(Effect.mapError(schemaFault("output")))
+          : Effect.fail(new Fault("validation", "output must contain only JSON data properties")),
+      ),
+    );
+  };
+}
+
+function containsWork(root: unknown): boolean {
+  const seen = new Set<object>();
+  const pending = [root];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (
+      Effect.isEffect(value) ||
+      Stream.isStream(value) ||
+      Predicate.isPromiseLike(value) ||
+      Predicate.hasProperty(value, Symbol.asyncIterator)
+    )
+      return true;
+    if (!Predicate.isObjectKeyword(value) || seen.has(value)) continue;
+    seen.add(value);
+    if (Predicate.isMap(value)) for (const [key, item] of value) pending.push(key, item);
+    if (Predicate.isSet(value)) for (const item of value) pending.push(item);
+    for (const key of Reflect.ownKeys(value)) pending.push(Reflect.get(value, key));
+  }
+  return false;
+}
+
+/** Schema.Json validates values; the wire also has to retain all of their own data keys. */
+function hasJsonKeys(root: unknown): boolean {
+  const seen = new Set<object>();
+  const pending = [root];
+  while (pending.length > 0) {
+    const value = pending.pop();
+    if (!Predicate.isObjectKeyword(value) || seen.has(value)) continue;
+    seen.add(value);
+    const array = Array.isArray(value);
+    let slots = 0;
+    for (const key of Reflect.ownKeys(value)) {
+      if (array && key === "length") continue;
+      if (typeof key !== "string" || key === "__proto__") return false;
+      if (array && (!/^(0|[1-9]\d*)$/u.test(key) || Number(key) >= value.length)) return false;
+      const field = Object.getOwnPropertyDescriptor(value, key);
+      if (field?.enumerable !== true || !("value" in field)) return false;
+      pending.push(field.value);
+      slots++;
+    }
+    if (array && slots !== value.length) return false;
+  }
+  return true;
+}
+
+function schemaFault(phase: "input" | "output") {
+  return (error: Schema.SchemaError) =>
+    new Fault("validation", `${phase} schema validation failed`, error.message);
+}
+
+function isEmptyStruct(input: Codec): boolean {
+  const ast = Schema.toEncoded(input).ast;
+  return (
+    SchemaAST.isObjects(ast) &&
+    ast.propertySignatures.length === 0 &&
+    ast.indexSignatures.length === 0
+  );
+}
+
+function cliInput(name: string, input: Codec): Document {
+  const message = `${name}: cannot derive CLI from input; use a struct or lake.op({ cli: false })`;
+  let document: Document;
+  try {
+    document = Schema.toJsonSchemaDocument(input, jsonOptions);
+  } catch (error) {
+    throw new Fault("cli", message, error instanceof Error ? error.message : String(error));
+  }
+  // Effect's empty struct accepts non-nullish values. A CLI leaf takes a closed object.
+  if (isEmptyStruct(input))
+    return { ...document, schema: { type: "object", additionalProperties: false } };
+  const schema = resolveRef(document, document.schema);
+  if (schema["type"] !== "object" || schema["additionalProperties"] !== false)
+    throw new Fault("cli", message);
+  return { ...document, schema };
+}
+
+function deriveCommand(name: string, leaf: RegisteredLeaf, input: Document): Command {
+  const fields = fieldsOf(input.schema);
+  // Descriptions can come from the Type side even when that side isn't representable as JSON Schema.
+  const decoded = Schema.toType(leaf.input).ast;
+  const described = new Map(
+    SchemaAST.isObjects(decoded)
+      ? decoded.propertySignatures.map(({ name: key, type }) => [
+          key,
+          SchemaAST.resolveDescription(type),
+        ])
+      : [],
+  );
+  const required = requiredOf(input.schema);
+  const args = leaf.args ?? [];
+  if (new Set(args).size !== args.length)
+    throw new Fault("cli", `${name}: duplicate positional argument`);
+  for (const key of [...args, ...Object.keys(leaf.flags ?? {})])
+    if (!Object.hasOwn(fields, key)) throw new Fault("cli", `${name}: no input field ${key}`);
+  const argument = (key: string): Omit<NonNullable<Command["positionals"]>[number], "name"> => {
+    const schema = resolveRef(input, fields[key]);
+    // A required repeated argument can't represent the empty array. Use one JSON value instead.
+    const multiple =
+      property(schema, "type") === "array" &&
+      !required.includes(key) &&
+      property(schema, "maxItems") !== 0 &&
+      property(schema, "prefixItems") === undefined;
+    const description = property(schema, "description") ?? described.get(key);
+    return {
+      type: argumentType(multiple ? resolveRef(input, property(schema, "items")) : schema),
+      ...(required.includes(key) ? { required: true } : {}),
+      ...(multiple ? { multiple: true } : {}),
+      ...(typeof description === "string" ? { description } : {}),
+    };
+  };
+  const flags = new Map<string, ReturnType<typeof argument>>();
+  for (const key of Object.keys(fields)) {
+    if (args.includes(key)) {
+      if (leaf.flags !== undefined && Object.hasOwn(leaf.flags, key))
+        throw new Fault("cli", `${name}: cannot spell positional field ${key} as a flag`);
+      continue;
+    }
+    const alias =
+      leaf.flags !== undefined && Object.hasOwn(leaf.flags, key) ? leaf.flags[key] : undefined;
+    const flag = alias ?? key.replaceAll(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`);
+    if (flags.has(flag)) throw new Fault("cli", `${name}: duplicate flag --${flag}`);
+    flags.set(flag, { ...argument(key), ...(flag === key ? {} : { key }) });
+  }
+  return {
+    ...helpOf(leaf),
+    ...(args.length === 0
+      ? {}
+      : { positionals: args.map((key) => ({ name: key, ...argument(key) })) }),
+    ...(flags.size === 0 ? {} : { flags: Object.fromEntries(flags) }),
+  };
+}
+
+function helpOf({ description, examples }: Help): Command {
+  return { description, ...(examples === undefined ? {} : { examples: [...examples] }) };
+}
+
+function fieldsOf(schema: JsonSchema.JsonSchema): Record<string, unknown> {
+  const value = schema["properties"];
+  return Predicate.isObject(value) ? { ...value } : {};
+}
+
+function requiredOf(schema: JsonSchema.JsonSchema): readonly unknown[] {
+  const value = schema["required"];
+  return Array.isArray(value) ? value : [];
+}
+
+function property(value: unknown, key: string): unknown {
+  if (!Predicate.isObject(value) || !Object.hasOwn(value, key)) return undefined;
+  return Reflect.get(value, key);
+}
+
+function resolveRef(document: Document, value: unknown): JsonSchema.JsonSchema {
+  if (!Predicate.isObject(value)) return {};
+  const { $ref, ...schema } = value;
+  const fragment = "#/$defs/";
+  if (typeof $ref !== "string" || !$ref.startsWith(fragment)) return value;
+  const key = decodeURIComponent($ref.slice(fragment.length))
+    .replaceAll("~1", "/")
+    .replaceAll("~0", "~");
+  return Object.hasOwn(document.definitions, key)
+    ? { ...document.definitions[key], ...schema }
+    : value;
+}
+
+function argumentType(schema: unknown): "string" | "number" | "boolean" | "json" {
+  const type = property(schema, "type");
+  if (type === "integer" || type === "number") return "number";
+  return type === "string" || type === "boolean" ? type : "json";
+}
+
+function outputDocument(leaf: RegisteredLeaf): Document {
+  return Schema.toJsonSchemaDocument(leaf.output ?? Schema.Json, jsonOptions);
+}
+
+function documentSchema(document: Document): JsonSchema.JsonSchema {
+  return {
+    $schema: `https://json-schema.org/draft/${document.dialect}/schema`,
+    ...document.schema,
+    ...(Object.keys(document.definitions).length === 0 ? {} : { $defs: document.definitions }),
+  };
+}
+
+function choiceSchema(name: string, phase: "input" | "output", documents: readonly Document[]) {
+  return documentSchema({
+    dialect: "draft-2020-12",
+    definitions: {},
+    schema: {
+      anyOf: documents.map((document, index) =>
+        Object.keys(document.definitions).length === 0
+          ? document.schema
+          : {
+              ...documentSchema(document),
+              // Embedded resources keep each command's local $refs and definitions independent.
+              $id: `urn:botlake:operation:${encodeURIComponent(name)}:${phase}:${index}`,
+            },
+      ),
+    },
+  });
+}

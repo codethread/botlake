@@ -6,13 +6,13 @@ import { Fault, requireValue } from "../core/json.ts";
 import type { Graph } from "../core/store.ts";
 import type { Scheduler } from "../wakes/scheduler.ts";
 import { createActivationHost } from "./activation-host.ts";
-import { Bins } from "./bins.ts";
-import { parseArgs, type Command } from "./cli.ts";
 import type { Clock } from "./clock.ts";
+import { parseArgs, type Command } from "./command-line.ts";
 import type { Context, Invocation, Op, Peers, Processes, Extension } from "./context.ts";
-import { runLakeEffect } from "./effect-bridge.ts";
+import { isStream, runLakeEffect, runSignalledLakeEffect } from "./effect-bridge.ts";
+import { Bins } from "./executables.ts";
+import { operationPrimer, validatePriming } from "./operation-primers.ts";
 import { selectPeerCustody } from "./peer-custody-construction.ts";
-import { operationPrimer, validatePriming } from "./priming.ts";
 import {
   createRegistrations,
   constructStore,
@@ -33,9 +33,7 @@ const unavailable: Processes = {
   acknowledge: () => Promise.reject(new Fault("process", "Botlake custody is unavailable")),
 };
 
-export function isStream(value: unknown): value is AsyncIterable<unknown> {
-  return typeof value === "object" && value !== null && Symbol.asyncIterator in value;
-}
+export { isStream } from "./effect-bridge.ts";
 
 export class Runtime {
   readonly graph: Graph;
@@ -159,7 +157,9 @@ export class Runtime {
       },
     });
 
-    this.context.register(this.registrations.bins.operation());
+    this.registrations.bins.registerOperation((op) => {
+      this.context.register(op);
+    });
     registerStoreEvents(this.context, this.registrations.events);
   }
 
@@ -357,10 +357,13 @@ export class Runtime {
         (async () => {
           const payload =
             options.argv === true
-              ? await parseArgs(
-                  requireValue(op.cli, `Operation ${name} accepts JSON input only`),
-                  zStringArray(input),
-                  options.payloads,
+              ? await runSignalledLakeEffect(
+                  parseArgs(
+                    requireValue(op.cli, `Operation ${name} accepts JSON input only`),
+                    zStringArray(input),
+                    options.payloads,
+                  ),
+                  signal,
                 )
               : input;
           signal.throwIfAborted();

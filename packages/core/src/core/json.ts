@@ -1,4 +1,5 @@
 import * as Data from "effect/Data";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import stringify from "fast-json-stable-stringify";
 
@@ -73,7 +74,7 @@ export class Fault extends Data.TaggedError("Fault")<{
 }
 
 export function isFault(value: unknown): value is Fault {
-  return value instanceof Error && faultBrand in value && value[faultBrand] === true;
+  return Predicate.hasProperty(value, faultBrand) && value[faultBrand] === true;
 }
 
 export function requireValue<T>(value: T | null | undefined, message: string): T {

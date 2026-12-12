@@ -7,6 +7,7 @@ import type { NamedQuery } from "../core/query.ts";
 import type { Mutation } from "../core/store.ts";
 import type { Extension } from "./context.ts";
 import type { EventData, EventHandle, EventInput } from "./event-delivery.ts";
+import type { OperationLake } from "./operations.ts";
 import type { ReadTx, Settled, Tx } from "./transaction.ts";
 
 const definitionKey = Symbol.for("@botlake/core/definition/v1");
@@ -58,7 +59,7 @@ export interface StoreLake {
 }
 
 /** The extension's handle during registration. Data work belongs in onStart. */
-export interface Lake<Options = undefined> extends StoreLake {
+export interface Lake<Options = undefined> extends StoreLake, OperationLake {
   readonly id: string;
   readonly workspace: string;
   readonly options: Options;

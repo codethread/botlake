@@ -1,23 +1,33 @@
+import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { z } from "zod";
 
 import { Fault, type Json } from "./core/json.ts";
 import type { Predicate } from "./core/query.ts";
-import type { Context, Extension, Peers, Processes, RuntimeExtension } from "./runtime/context.ts";
+import type { Command } from "./runtime/command-line.ts";
+import type {
+  Context,
+  Extension,
+  Invocation,
+  Op,
+  Peers,
+  Processes,
+  RuntimeExtension,
+} from "./runtime/context.ts";
 import {
   bindLegacyInstance,
+  invokeStandardOp,
   runSignalledLakeEffect,
   streamAsIterable,
 } from "./runtime/effect-bridge.ts";
-import { defineOp } from "./runtime/ops.ts";
 import { createPeerCustody, requestPeer } from "./runtime/peer-custody.ts";
 import type { PeerFault } from "./runtime/peer-fault.ts";
 import type { PeerRequest } from "./runtime/peer-socket.ts";
 
 // R1 removal: drop these five root re-exports and their composition fixtures once
 // old extension callers have moved. The R1 runtime still composes jsonSchema for
-// events, CLI metadata, host calls, eval and bins.
+// legacy events, host calls and eval.
 export const jsonSchema = z.compile(z.json());
 
 export const attributesSchema = z.compile(z.record(z.string().min(1), jsonSchema));
@@ -322,5 +332,54 @@ export function legacyEventCodec(schema: z.ZodType) {
       return { wire, copy: () => structuredClone(wire) };
     },
     schema: (): unknown => z.toJSONSchema(schema, { io: "output" }),
+  };
+}
+
+// R1 removal: defineOp, its Context/Invocation signature and the Standard Schema invoke/stream adapter.
+export function defineOp<I extends StandardSchemaV1, O extends StandardSchemaV1>(descriptor: {
+  name: string;
+  input: I;
+  output: O;
+  /** Omit for JSON-only peer operations excluded from CLI discovery. */
+  cli?: Command;
+  about?: string;
+  primer?: string;
+  dependencies?: string[];
+  /** Whether this operation may return a stream; other command branches may return one result. */
+  stream?: boolean;
+  deadline?: Op["deadline"];
+  jsonSchema?: { input: StandardJSONSchemaV1; output: StandardJSONSchemaV1 };
+  handler(
+    input: StandardSchemaV1.InferOutput<I>,
+    ctx: Context,
+    request: Invocation,
+  ):
+    | StandardSchemaV1.InferInput<O>
+    | AsyncIterable<StandardSchemaV1.InferInput<O>>
+    | Promise<StandardSchemaV1.InferInput<O> | AsyncIterable<StandardSchemaV1.InferInput<O>>>;
+}): Op {
+  const { jsonSchema: metadata } = descriptor;
+  return {
+    name: descriptor.name,
+    cli: descriptor.cli,
+    about: descriptor.about ?? descriptor.cli?.description,
+    primer: descriptor.primer,
+    dependencies: descriptor.dependencies ?? [],
+    stream: descriptor.stream ?? false,
+    deadline: descriptor.deadline ?? "standard",
+    jsonSchema:
+      metadata === undefined
+        ? undefined
+        : () => ({
+            input: metadata.input["~standard"].jsonSchema.input({
+              target: "draft-2020-12",
+            }),
+            output: metadata.output["~standard"].jsonSchema.output({
+              target: "draft-2020-12",
+            }),
+          }),
+    invoke(input, ctx, request) {
+      return invokeStandardOp(descriptor, input, ctx, request);
+    },
   };
 }

@@ -4,11 +4,11 @@ import type { Json } from "../core/json.ts";
 import type { NamedQuery } from "../core/query.ts";
 import type { Graph, GraphEvent } from "../core/store.ts";
 import type { Scheduler } from "../wakes/scheduler.ts";
-import type { Bin } from "./bins.ts";
-import type { Command } from "./cli.ts";
 import type { Clock } from "./clock.ts";
+import type { Command } from "./command-line.ts";
 import type { EventDefinition as NativeEvent } from "./event-delivery.ts";
 import type { EventDefinition, EventFrame, EventHandler, EventPhase } from "./events.ts";
+import type { Bin } from "./executables.ts";
 import type { ProcessFact, ProcessSpec } from "./peer-custody.ts";
 
 export interface Invocation {

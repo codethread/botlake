@@ -4,6 +4,8 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+Native extensions register unary operations with `lake.op` and `lake.commands`. Effect Schema decodes JSON input and encodes the validated result. Handlers receive request facts through the `Call` parameter. CLI-visible operations derive argv, help and schema from the same declarations; `cli: false` keeps an operation JSON-only. Existing raw operations, Standard Schema validators and legacy streams still work.
+
 Native extension handles can read without taking a SQLite write lock, write under their own authority, and join a caller's synchronous transaction. A guard's `Fault` is catchable in Effect code after rollback. Native transactional hooks write as the subscriber, not the emitter. A hook refusal rolls back the enclosing transaction even if the emitter catches it. Native and legacy after-commit listeners share ordered delivery. A legacy transactional hook that returns a Promise now fails with code `transaction` instead of `event`.
 
 Core adds `defineExtension` for scoped native registrars. Select them alongside existing extensions in `createLake`; import alone starts nothing. Startup validates prerequisites before activation, and both failed startup and shutdown finalize acquired resources in reverse dependency order.

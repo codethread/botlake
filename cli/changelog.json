@@ -4,6 +4,14 @@
     "changes": [
       {
         "commit": "unreleased",
+        "category": "added",
+        "summary": "Discover native unary operations in bl",
+        "body": "When a lake selects a native operation, bl uses its declared input schema for arguments, help and schema discovery. JSON-only operations remain callable with --input and are hidden from help.",
+        "breaking": [],
+        "adoption": []
+      },
+      {
+        "commit": "unreleased",
         "category": "fixed",
         "summary": "Keep the lake's launch environment on restart",
         "body": "botlake lake restart reloads configuration without capturing the caller's environment. botlake lake start still captures the caller's environment when starting an inactive lake.",

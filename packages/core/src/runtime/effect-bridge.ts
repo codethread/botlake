@@ -1,10 +1,12 @@
+import type { StandardSchemaV1 } from "@standard-schema/spec";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 
-import { isFault } from "../core/json.ts";
+import { encode, Fault, isFault } from "../core/json.ts";
+import type { Context, Invocation } from "./context.ts";
 
 /** Preserve thrown values and Faults at Core's existing Promise entry points. */
 export function runLakeEffect<A, E>(work: Effect.Effect<A, E>, signal?: AbortSignal): Promise<A> {
@@ -116,7 +118,69 @@ export function streamAsIterable<A, E>(
   };
 }
 
+/** R1 Promise transport distinguishes AsyncIterables from unary results. */
+export function isStream(value: unknown): value is AsyncIterable<unknown> {
+  return typeof value === "object" && value !== null && Symbol.asyncIterator in value;
+}
+
+/** R1 Standard Schema is a foreign validator and may return a Promise. */
+export async function invokeStandardOp<I extends StandardSchemaV1>(
+  descriptor: {
+    input: I;
+    output: StandardSchemaV1;
+    stream?: boolean;
+    handler(input: StandardSchemaV1.InferOutput<I>, ctx: Context, request: Invocation): unknown;
+  },
+  input: unknown,
+  ctx: Context,
+  request: Invocation,
+): Promise<unknown> {
+  const parsed = await validate(descriptor.input, input);
+  request.signal.throwIfAborted();
+  const result = await descriptor.handler(parsed, ctx, request);
+  if (descriptor.stream === true && isStream(result)) {
+    const iterable = result;
+    async function* stream(): AsyncGenerator {
+      for await (const item of iterable) {
+        request.signal.throwIfAborted();
+        const output = await validate(descriptor.output, item, "output");
+        encode(output);
+        yield output;
+      }
+    }
+    return stream();
+  }
+  const output = await validate(descriptor.output, result, "output");
+  encode(output);
+  return output;
+}
+
 // -- Private helpers --
+
+async function validate<S extends StandardSchemaV1>(
+  schema: S,
+  value: unknown,
+  phase: "input" | "output" = "input",
+): Promise<StandardSchemaV1.InferOutput<S>> {
+  const result = await schema["~standard"].validate(value);
+  if (result.issues !== undefined)
+    throw new Fault(
+      "validation",
+      `${phase} schema validation failed`,
+      result.issues.map((issue) => ({
+        message: issue.message,
+        ...(issue.path === undefined
+          ? {}
+          : {
+              path: issue.path.map((segment) => {
+                const key = typeof segment === "object" ? segment.key : segment;
+                return typeof key === "symbol" ? String(key) : key;
+              }),
+            }),
+      })),
+    );
+  return result.value;
+}
 
 function unwrapForeignError(error: unknown): unknown {
   return Cause.isUnknownError(error) ? error.cause : error;
