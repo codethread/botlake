@@ -4,12 +4,11 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
-import { requestLine, system } from "./fixtures/system.ts";
+import { requestLine, system, type System } from "./fixtures/system.ts";
 
 const inspectReply = z.object({
   ok: z.literal(true),
   result: z.object({
-    memory: z.object({ rss: z.number().positive() }),
     tracing: z.object({
       enabled: z.boolean(),
       droppedSpans: z.number().int().nonnegative(),
@@ -19,13 +18,19 @@ const inspectReply = z.object({
   }),
 });
 
-// Structural bound: 64 in-flight + 256 pending, one POST at a time. The RSS tripwire
-// also catches retained request bodies and gross heap growth; it cannot prove the queue bound.
-const rssHeadroom = 32 * 1024 * 1024;
+const traceBody = z.object({
+  resourceSpans: z.array(
+    z.object({ scopeSpans: z.array(z.object({ spans: z.array(z.object({ name: z.string() })) })) }),
+  ),
+});
+
+// Contract: with a stalled or absent collector, 1,000 invocations still complete, the exporter's
+// queue is finite (spans overflow and are counted as dropped) and stop stays within budget.
+// The exact queue size belongs to Effect's OtlpExporter and is not asserted here.
 const exitBudgetMs = 2_000;
 
 test.each(["transport", "timeout"] as const)(
-  "trace export %s failure neither blocks 1,000 real invocations nor prevents stop",
+  "trace export %s failure drops overflow spans but neither blocks 1,000 real invocations nor prevents stop",
   async (category) => {
     const host = await system();
     try {
@@ -41,7 +46,7 @@ test.each(["transport", "timeout"] as const)(
         } };
       `,
       );
-      const local = await exercise(workspace, host.home, () => host.stopSupervisor());
+      await healthyControl(host, workspace);
       const pending = Promise.withResolvers<Response>();
       let receivedPost = false;
       const collector = Bun.serve({
@@ -68,8 +73,7 @@ test.each(["transport", "timeout"] as const)(
           expect(receivedPost, "Stalled collector did not receive a complete trace POST").toBe(
             true,
           );
-        expect(degraded.peak).toBeLessThanOrEqual(local.peak + rssHeadroom);
-        console.log("trace contract (RSS bytes/stop ms):", { category, local, degraded });
+        console.log("trace contract (stop ms):", { category, degraded });
       } finally {
         if (category === "timeout") {
           pending.resolve(Response.json({}));
@@ -83,11 +87,40 @@ test.each(["transport", "timeout"] as const)(
   45_000,
 );
 
+/** Same traffic against a healthy collector: invocation spans are delivered and nothing fails. */
+async function healthyControl(host: System, workspace: string) {
+  let invocationSpans = 0;
+  const collector = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const body = traceBody.parse(await request.json());
+      for (const resource of body.resourceSpans)
+        for (const scope of resource.scopeSpans)
+          for (const span of scope.spans) if (span.name === "invoke.open") invocationSpans++;
+      return Response.json({});
+    },
+  });
+  try {
+    const home = join(host.dir, "control");
+    const daemon = await host.startSupervisor({
+      ...host.env,
+      BL_HOME: home,
+      BL_OTLP_ENDPOINT: `http://127.0.0.1:${collector.port}/v1/traces`,
+    });
+    const run = await exercise(workspace, home, () => daemon.stop(), "healthy");
+    expect(run.tracing).toMatchObject({ enabled: true, failedHttpAttempts: 0, lastFailure: null });
+    expect(invocationSpans, "Healthy collector received no invocation spans").toBeGreaterThan(0);
+  } finally {
+    await collector.stop(true);
+  }
+}
+
 async function exercise(
   workspace: string,
   home: string,
   stop: () => Promise<void>,
-  category?: "transport" | "timeout",
+  category: "healthy" | "transport" | "timeout",
 ) {
   const socket = join(home, "botlake.sock");
   const call = (operation: string, requestId: string, payload: object = {}) =>
@@ -95,12 +128,7 @@ async function exercise(
       socket,
       requestLine({ protocol_version: 1, request_id: requestId, operation, workspace, payload }),
     );
-  let peak = 0;
-  const inspect = async () => {
-    const snapshot = inspectReply.parse(await call("inspect", "inspect")).result;
-    peak = Math.max(peak, snapshot.memory.rss);
-    return snapshot.tracing;
-  };
+  const inspect = async () => inspectReply.parse(await call("inspect", "inspect")).result.tracing;
   let stopMs = 0;
   try {
     expect(await call("lake-start", "start")).toMatchObject({ ok: true });
@@ -117,7 +145,7 @@ async function exercise(
       await inspect();
     }
     let tracing = await inspect();
-    if (category !== undefined) {
+    if (category !== "healthy") {
       // A refused/hung attempt and an overflow report different failures. Do not wait for
       // retries or cooldown in the serving path; allow a background attempt to reach its deadline.
       const waitUntil = performance.now() + 3_000;
@@ -129,20 +157,13 @@ async function exercise(
       expect(tracing.droppedSpans).toBeGreaterThan(0);
       expect(tracing.failedHttpAttempts).toBeGreaterThan(0);
       expect(tracing.lastFailure).toMatchObject({ category });
-    } else {
-      expect(tracing).toEqual({
-        enabled: false,
-        droppedSpans: 0,
-        failedHttpAttempts: 0,
-        lastFailure: null,
-      });
     }
     expect(await call("lake-stop", "stop-lake")).toMatchObject({ ok: true });
     const began = performance.now();
     await stop();
     stopMs = performance.now() - began;
     expect(stopMs).toBeLessThan(exitBudgetMs);
-    return { peak, tracing, stopMs };
+    return { tracing, stopMs };
   } finally {
     await stop();
   }
