@@ -294,8 +294,11 @@ function createRunner(
       const evaluation = running.get(id);
       if (evaluation !== undefined && !sameAttempt(expected, evaluation.wake))
         evaluation.controller.abort(new Fault("cancelled", "Gate evaluation superseded"));
-      cancelGateWakes(ctx, id, expected);
-      if (expected !== undefined) schedule(ctx, gate);
+      // One commit: a concurrent reader never sees the gate without its pending wake.
+      ctx.graph.atomic(() => {
+        cancelGateWakes(ctx, id, expected);
+        if (expected !== undefined) schedule(ctx, gate);
+      });
     },
     async evaluate(wake: z.infer<typeof wakeSchema>) {
       // Cancellation revokes authority immediately, but the old probe still owns its

@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -121,6 +122,45 @@ test("committed retry revokes immediately, but a rolled-back transition keeps th
     await runtime.drain();
     expect(writes).toEqual([1]);
     expect(runtime.errors).toEqual([]);
+  });
+});
+
+test("wake rollover never exposes a committed snapshot without the gate's pending wake", async () => {
+  await fixture(async ({ runtime, clock, visits, gate, database }) => {
+    clock.advance(0);
+    await visits[0].started.promise;
+    // An independent connection sees only committed state, as a concurrent reader would.
+    using reader = new Database(database, { readonly: true });
+    const pendingFor = () =>
+      z
+        .object({ n: z.number() })
+        .parse(
+          reader.query("SELECT count(*) AS n FROM wakes WHERE key GLOB ?").get(`gate/${gate}/*`),
+        ).n;
+    const snapshots: number[] = [];
+    const { scheduler } = runtime;
+    const cancel = scheduler.cancel.bind(scheduler);
+    const schedule = scheduler.schedule.bind(scheduler);
+    scheduler.cancel = (key) => {
+      const result = cancel(key);
+      snapshots.push(pendingFor());
+      return result;
+    };
+    scheduler.schedule = (...args) => {
+      const result = schedule(...args);
+      snapshots.push(pendingFor());
+      return result;
+    };
+    expect(pendingFor()).toBe(1);
+
+    gateService(runtime.context).retry(gate, "operator", "roll over");
+
+    // The old round was cancelled and the new one scheduled, and no commit between them was visible.
+    expect(snapshots.length).toBeGreaterThanOrEqual(2);
+    expect(snapshots.every((count) => count > 0)).toBe(true);
+    expect(pendingFor()).toBe(1);
+    visits[0].release.resolve();
+    await runtime.drain();
   });
 });
 
