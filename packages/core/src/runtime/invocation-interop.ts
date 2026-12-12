@@ -11,36 +11,77 @@ import * as Predicate from "effect/Predicate";
 import { Fault } from "../core/json.ts";
 import type { Context as LegacyContext } from "./context.ts";
 import { failureValue, runLakeEffect } from "./effect-bridge.ts";
+import { enterProjectedPromise, type PromiseServiceCaller } from "./service-projection.ts";
 import { foreignGraceNanos } from "./shutdown-budget.ts";
 
-/** R1 Context.env is ambient; native Call receives the request facts explicitly. */
-export type LegacyEnvironment = ReturnType<typeof legacyEnvironment>;
-export function legacyEnvironment() {
-  return new AsyncLocalStorage<LegacyContext["env"]>();
+type PromiseInvocation =
+  | { readonly kind: "environment"; readonly lake: object; readonly env: LegacyContext["env"] }
+  | { readonly kind: "service"; readonly service: PromiseServiceCaller };
+
+// A nested invocation shadows the entire Promise context, not just the legacy environment.
+const invocations = new AsyncLocalStorage<PromiseInvocation>();
+
+export type PromiseInvocations = ReturnType<typeof promiseInvocations>;
+export function promiseInvocations(defaults: LegacyContext["env"]) {
+  const lake = {};
+  return {
+    lake,
+    defaults,
+    getStore() {
+      const current = invocations.getStore();
+      if (current === undefined) return;
+      const caller = current.kind === "service" ? current.service.caller : current;
+      return caller.lake === lake ? caller.env : undefined;
+    },
+    run<A>(env: LegacyContext["env"], run: () => A) {
+      return invocations.run({ kind: "environment", lake, env }, run);
+    },
+  };
 }
 
-type EnterObserver = <A>(run: () => A) => A;
-const enterObserver = Context.Reference<EnterObserver>("@botlake/core/legacy-observer-env", {
-  defaultValue: () => (run) => run(),
-});
+export function promiseServiceCaller(): PromiseServiceCaller | undefined {
+  const current = invocations.getStore();
+  return current?.kind === "service" ? current.service : undefined;
+}
 
-/** Carry the emitting R1 call with this delivery, not with the store worker. */
-export function captureLegacyObserverEnv(env: LegacyEnvironment, action: Effect.Effect<void>) {
-  const captured = env.getStore();
-  return captured === undefined
-    ? action
-    : Effect.provideService(action, enterObserver, (run) => env.run(captured, run));
+export function enterPromiseServiceCaller<A>(service: PromiseServiceCaller, run: () => A): A {
+  return invocations.run({ kind: "service", service }, run);
+}
+
+type ObserverScope = (work: Effect.Effect<void, unknown>) => Effect.Effect<void, unknown>;
+const observerScope = Context.Reference<ObserverScope | null>(
+  "@botlake/core/legacy-observer-scope",
+  {
+    defaultValue: () => null,
+  },
+);
+
+/** A subscriber owns a new caller; only the emitting request's environment is carried forward. */
+export function captureLegacyObserverEnv(
+  env: PromiseInvocations,
+  action: Effect.Effect<void>,
+  scoped: (
+    env: LegacyContext["env"],
+    work: Effect.Effect<void, unknown>,
+  ) => Effect.Effect<void, unknown>,
+) {
+  const captured = env.getStore() ?? env.defaults;
+  return Effect.provideService(action, observerScope, (work) => scoped(captured, work));
 }
 
 /** Legacy observers may return a foreign promise with no cancellation protocol. */
 export function legacyObserver(run: () => unknown, report: (error: unknown) => void) {
-  return Effect.gen(function* () {
-    const enter = yield* enterObserver;
+  const work = Effect.gen(function* () {
+    const enter = yield* enterProjectedPromise();
     const value = enter(run);
     if (Effect.isEffect(value))
       return yield* Effect.die(new TypeError("Legacy observer returned an Effect"));
     if (Predicate.isPromiseLike(value)) yield* Effect.tryPromise((_signal) => value);
-  }).pipe(
+  });
+  return observerScope.pipe(
+    Effect.flatMap((scope) =>
+      scope === null ? Effect.die(new Error("Legacy observer has no delivery scope")) : scope(work),
+    ),
     Effect.catchCause((cause) =>
       Cause.hasInterruptsOnly(cause)
         ? Effect.void

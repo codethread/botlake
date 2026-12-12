@@ -1,4 +1,5 @@
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { z } from "zod";
@@ -18,12 +19,15 @@ import type {
 import {
   bindLegacyInstance,
   invokeStandardOp,
+  runLakeEffect,
   runSignalledLakeEffect,
   streamAsIterable,
 } from "./runtime/effect-bridge.ts";
+import type { NativeRegistration } from "./runtime/extension-definition.ts";
 import { createPeerCustody, requestPeer } from "./runtime/peer-custody.ts";
 import type { PeerFault } from "./runtime/peer-fault.ts";
 import type { PeerRequest } from "./runtime/peer-socket.ts";
+import type { Settled } from "./runtime/transaction.ts";
 
 // R1 removal: drop these five root re-exports and their composition fixtures once
 // old extension callers have moved. The R1 runtime still composes jsonSchema for
@@ -174,11 +178,132 @@ export function configJsonSchema(): unknown {
   return z.toJSONSchema(workspaceSchema, { io: "input" });
 }
 
-export function activateNativeSelectionAsLegacy(): never {
-  throw new Fault(
-    "lifecycle",
-    "Select the native binding directly in createLake or Runtime.start. Wrapping native activate(ctx) in lake.ts is not supported until task 957.",
-  );
+// R1 removal: selectAsLegacy and selectedActivationHost implement selection.activate(ctx) and
+// instance(ctx); withLegacyContext is re-exported from index.ts and promise.ts. Remove these
+// adapters and their legacy cases in tests/blackbox/service-projection.test.ts, not the
+// provider's Promise face or runtime/service-projection.ts.
+export const legacyContextAccess = Symbol.for("@botlake/core/legacy-context/v1");
+export const selectedActivation = Symbol.for("@botlake/core/selected-activation/v1");
+
+export interface LegacyContextAccess {
+  readonly [legacyContextAccess]: () => Context;
+}
+
+/** Invoke an R1 helper with this lake's canonical legacy Context. */
+export function withLegacyContext<A>(
+  lake: LegacyContextAccess,
+  run: (ctx: Context) => A & Settled<A>,
+): A {
+  return run(lake[legacyContextAccess]());
+}
+
+export function selectAsLegacy<Face>(name: string, registration: () => NativeRegistration) {
+  const instances = new WeakMap<Context, { readonly face: Face }>();
+  return {
+    activate(this: void, ctx: Context) {
+      const activate = ctx[selectedActivation];
+      if (activate === undefined)
+        throw new Fault("lifecycle", `${name} can activate only as a selected binding`);
+      return activate(registration());
+    },
+    instance(this: void, ctx: Context): Face {
+      const instance = instances.get(ctx);
+      if (instance === undefined)
+        throw new Fault(
+          "dependency",
+          `${name} is not activated in this context; select this exact binding`,
+        );
+      return instance.face;
+    },
+    publish(ctx: Context, face: Face) {
+      instances.set(ctx, { face });
+    },
+    release(this: void, ctx: Context) {
+      instances.delete(ctx);
+    },
+  };
+}
+
+/** A spread wrapper can delegate only its own selection, and cannot create another owner. */
+export function selectedActivationHost(
+  ctx: Context,
+  stopping: () => Fault | undefined,
+  settle: (run: () => void | Promise<void>) => Effect.Effect<void, unknown>,
+) {
+  const activated = new WeakMap<NativeRegistration, string>();
+  let wrapper:
+    | { readonly selection: NativeRegistration; readonly name: string; request(): Promise<void> }
+    | undefined;
+
+  Object.defineProperty(ctx, selectedActivation, {
+    value(selection: NativeRegistration) {
+      const name = activated.get(selection);
+      if (name !== undefined)
+        throw new Fault("lifecycle", `${name} already activated in this lake`);
+      if (stopping() !== undefined || wrapper?.selection !== selection)
+        throw new Fault("lifecycle", "Only the selected binding may activate in this lake");
+      activated.set(selection, wrapper.name);
+      return wrapper.request();
+    },
+  });
+
+  return {
+    activate<A, E>(binding: Extension, selection: NativeRegistration, work: Effect.Effect<A, E>) {
+      return binding.activate === selection.facade
+        ? Effect.suspend(() => {
+            activated.set(selection, binding.name);
+            return work;
+          })
+        : wrap(binding, selection, work);
+    },
+  };
+
+  function wrap<A, E>(
+    binding: Extension,
+    selection: NativeRegistration,
+    work: Effect.Effect<A, E>,
+  ) {
+    return Effect.suspend(() => {
+      const requested = Deferred.makeUnsafe<void>();
+      const completed = Deferred.makeUnsafe<void, unknown>();
+      wrapper = {
+        selection,
+        name: binding.name,
+        request() {
+          Deferred.doneUnsafe(requested, Effect.void);
+          return runLakeEffect(Deferred.await(completed));
+        },
+      };
+      return Effect.all(
+        [
+          Deferred.await(requested).pipe(
+            Effect.andThen(work),
+            Effect.asVoid,
+            Effect.onExit((exit) => Deferred.done(completed, exit)),
+          ),
+          settle(() => binding.activate(ctx)).pipe(
+            Effect.andThen(
+              Effect.suspend(() =>
+                activated.has(selection)
+                  ? Effect.void
+                  : new Fault(
+                      "lifecycle",
+                      `${binding.name} wrapper did not activate its selected binding`,
+                    ),
+              ),
+            ),
+          ),
+        ],
+        { concurrency: 2, discard: true },
+      ).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            wrapper = undefined;
+          }),
+        ),
+      );
+    });
+  }
 }
 
 /** R1 Context projection; the live transport belongs to one native service pair per lake. */

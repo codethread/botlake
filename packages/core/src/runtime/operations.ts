@@ -75,14 +75,23 @@ type OwnData<A extends object> = A extends readonly (infer Item)[]
       ? V | A[Exclude<keyof A, keyof Set<unknown>>]
       : A[keyof A];
 
-export type LostWork<A, Ancestors extends readonly unknown[] = []> = unknown extends A
+export type LostWork<
+  A,
+  Kind = Work,
+  Methods extends boolean = false,
+  Ancestors extends readonly unknown[] = [],
+> = unknown extends A
   ? true
-  : A extends Work
+  : A extends Kind
     ? true
     : A extends object
       ? Seen<A, Ancestors> extends true
         ? never
-        : LostWork<OwnData<A>, [A, ...Ancestors]>
+        : Methods extends true
+          ? A extends (...args: never) => infer R
+            ? LostWork<R, Kind, Methods, [A, ...Ancestors]>
+            : LostWork<OwnData<A>, Kind, Methods, [A, ...Ancestors]>
+          : LostWork<OwnData<A>, Kind, Methods, [A, ...Ancestors]>
       : never;
 
 type Valid<A, O> = [A] extends [O extends Codec ? O["Type"] : Schema.Json]

@@ -17,9 +17,9 @@ import {
   invocationIterable,
   invocationSignal,
   legacyStream,
-  type LegacyEnvironment,
 } from "./invocation-interop.ts";
 import { nativeFailure, type Call, type NativeInvocation } from "./operations.ts";
+import type { ServiceProjection } from "./service-projection.ts";
 
 export const invocationDrained = new Fault("drained", "Lake invocation was interrupted by drain");
 const end: IteratorReturnResult<undefined> = { done: true, value: undefined };
@@ -49,9 +49,9 @@ type Request = {
 /** Request state is local to this admission, not keyed by the caller's request id. */
 export function createInvocations(
   clock: Clock,
-  legacy: LegacyEnvironment,
   context: Context,
   report: (error: unknown) => void,
+  projections: ServiceProjection,
 ) {
   // A shutdown budget must never join abandoned masked finalizers a second time.
   const scope = Scope.makeUnsafe();
@@ -136,6 +136,18 @@ export function createInvocations(
     let handedOff = false;
     let waiting: Reply<IteratorResult<unknown>> | undefined;
     const opened = Deferred.makeUnsafe<InvocationAnswer, unknown>();
+    const control = {
+      get label() {
+        return label();
+      },
+      reason() {
+        checkTime();
+        return stopped?.signalReason;
+      },
+      revocation: () => (stopped === undefined ? undefined : { reason: stopped.signalReason }),
+      report,
+    };
+    const projection = projections.caller(control, env);
     const lifetime = {
       record,
       stopsWithLake,
@@ -226,9 +238,11 @@ export function createInvocations(
       answered = true;
       detach();
       publish(exit);
+      projection.revoke();
     }
 
     function runNative(prepare: Effect.Effect<NativeInvocation, unknown>, call: Call) {
+      abortForeign = projection.revoke;
       return Effect.suspend(() => {
         const requestScope = Scope.makeUnsafe();
         return Effect.gen(function* () {
@@ -244,18 +258,7 @@ export function createInvocations(
           // An argv read can resolve its leaf after drain began.
           if (nativeStream && closingStreams) revokeLateStream();
           yield* live;
-          const answer = yield* plan
-            .run(call, {
-              label: label(),
-              reason() {
-                checkTime();
-                return stopped?.signalReason;
-              },
-              revocation: () =>
-                stopped === undefined ? undefined : { reason: stopped.signalReason },
-              report,
-            })
-            .pipe(fence);
+          const answer = yield* plan.run(call, control).pipe(fence);
           yield* live;
           if (answer.kind === "unary") return answer;
           const demand = yield* Queue.unbounded<Reply<IteratorResult<unknown>>>();
@@ -294,6 +297,7 @@ export function createInvocations(
           }
         }).pipe(
           Scope.provide(requestScope),
+          projection.provide,
           Effect.onExit((exit) =>
             // Select the reply and disarm its deadline before closing the request scope.
             Effect.sync(() => {
@@ -321,6 +325,7 @@ export function createInvocations(
       const foreign = invocationSignal(() => stopped?.signalReason);
       abortForeign = () => {
         foreign.revoke();
+        projection.revoke();
         // The foreign adapter owns its separately bounded iterator cleanup.
         if (handedOff) finish();
       };
@@ -331,7 +336,7 @@ export function createInvocations(
           // Do not interrupt observation of an admitted legacy unary Promise: the lake joins
           // actual settlement, not the caller's already-revoked result.
           return Effect.tryPromise((_signal) =>
-            legacy.run(env, () => operation.invoke(payload, context, call)),
+            projection.enter(() => operation.invoke(payload, context, call)),
           );
         }),
         Effect.map((result) => {
@@ -343,7 +348,7 @@ export function createInvocations(
             check();
           }
           const stream = legacyStream(result, {
-            enter: (run) => legacy.run(env, run),
+            enter: (run) => projection.enter(run),
             signal: foreign.signal,
             checkTime,
             deadlineFault: () => (stopped?.reason === "deadline" ? stopped.error : undefined),
@@ -410,6 +415,7 @@ export function createInvocations(
     function finish(): void {
       finished = true;
       detach();
+      projection.revoke();
       active.delete(lifetime);
       reply(settled, Effect.void);
     }

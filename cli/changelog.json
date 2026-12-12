@@ -4,6 +4,14 @@
     "changes": [
       {
         "commit": "unreleased",
+        "category": "fixed",
+        "summary": "Allow lake configuration wrappers to delegate native activation",
+        "body": "botlake lake start accepts a lake.ts wrapper that spreads a selected extension and delegates to its original activate(ctx) once. Startup rejects duplicate delegation and requires entries that are selections rather than definitions. When a dependency resolves to a different installed copy, the error names the consumer and both copies where their paths are known.",
+        "breaking": [],
+        "adoption": []
+      },
+      {
+        "commit": "unreleased",
         "category": "added",
         "summary": "Discover Promise extension operations in bl",
         "body": "Operations declared with @botlake/core/promise can derive arguments, help and schemas from Standard JSON Schema. They support both unary results and streams, alongside native and legacy operations. Native and Promise operations derive arguments for supported scalar fields and scalar arrays with distinct flag spellings. Derived arrays take one JSON argument, preserving the difference between [] and omission. Only the final positional can be optional or an array. Unsupported shapes fail registration; Promise authors can declare the command explicitly, and either API can use cli: false for JSON-only input.",

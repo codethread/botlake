@@ -6,18 +6,29 @@ import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
 import * as Scope from "effect/Scope";
 
+import { legacyContextAccess, selectedActivationHost } from "../compat-r1.ts";
+import { Fault } from "../core/json.ts";
 import { orderExtensions } from "./activation-registry.ts";
 import type { Context, Extension, Resource } from "./context.ts";
 import { failureValue, failureValues } from "./effect-bridge.ts";
-import type { StoreLake } from "./extension-definition.ts";
+import {
+  storeAccess,
+  type NativeRegistration,
+  type Offer,
+  type StoreLake,
+} from "./extension-definition.ts";
 import { operationRegistrars, type NativeOperation } from "./operations.ts";
+import { enterProjectedPromise, type ServiceProjection } from "./service-projection.ts";
 import { makeShutdownBudget } from "./shutdown-budget.ts";
+import type { BindingOrigins } from "./workspace-config.ts";
 
 interface LakeLifecycle {
   readonly context: Context;
+  readonly projections: ServiceProjection;
   readonly resources: readonly Resource[];
   extensionStore(name: string, scope: Scope.Scope): Effect.Effect<StoreLake>;
-  collecting(): void;
+  collecting(this: void): void;
+  report(this: void, error: unknown): void;
   beginStart(): void;
   ready(): void;
   registerNative(this: void, op: NativeOperation): void;
@@ -57,9 +68,12 @@ export function createActivationHost(lake: LakeLifecycle) {
   const closed = Deferred.makeUnsafe<void, AggregateError>();
   const awaitClosed = Deferred.await(closed);
   const stopped = Exit.interrupt();
+  const drained = new Fault("drained", "Lake service scope was interrupted by drain");
   let startup: Fiber.Fiber<void, unknown> | undefined;
   let starting = "runtime startup";
   let stopping = false;
+  const stopReason = () => (stopping ? drained : undefined);
+  const r1 = selectedActivationHost(lake.context, stopReason, settleLegacy);
 
   // A revoker can resume a parked effect on this stack, before stop interrupts it.
   function advance<A, E, R>(work: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
@@ -80,6 +94,7 @@ export function createActivationHost(lake: LakeLifecycle) {
     // AbortSignal listeners see their own reason synchronously. All selected R1 signals
     // must have that reason before lake hooks or any native stream finalizer can run.
     revoke.abortForeign();
+    lake.projections.revokeTransient();
     const errors = revokeOwners(owners);
     revoke.publishAndInterrupt();
     // Streams are revoked before the wire grace, but admitted unary work may still finish.
@@ -90,6 +105,7 @@ export function createActivationHost(lake: LakeLifecycle) {
       remaining.abortForeign();
       remaining.publishAndInterrupt();
     }
+    lake.projections.revokeLake();
     const boot = startup;
     startup = undefined;
     Deferred.doneUnsafe(closing, Effect.void);
@@ -98,9 +114,10 @@ export function createActivationHost(lake: LakeLifecycle) {
       [
         drain(lake.scheduler),
         drain(lake.invocations),
+        drain(lake.projections.drain),
         boot === undefined ? Effect.succeed([]) : budget.drain(starting, awaitStartup(boot)),
       ],
-      { concurrency: 3 },
+      { concurrency: 4 },
     );
     for (const failures of drains) errors.push(...failures);
 
@@ -142,11 +159,14 @@ export function createActivationHost(lake: LakeLifecycle) {
     });
   }
 
-  const start = Effect.fnUntraced(function* (extensions: readonly Extension[]) {
+  const start = Effect.fnUntraced(function* (
+    extensions: readonly Extension[],
+    origins?: BindingOrigins,
+  ) {
     const bootScope = yield* Scope.make();
     const boots = yield* Scope.provide(bootScope)(FiberSet.make<void>());
     const boot = yield* advance(
-      FiberSet.run(boots, activateAndStart(extensions), { startImmediately: false }),
+      FiberSet.run(boots, activateAndStart(extensions, origins), { startImmediately: false }),
     );
     startup = boot;
     const exit = yield* Effect.raceFirst(
@@ -166,10 +186,104 @@ export function createActivationHost(lake: LakeLifecycle) {
     );
   });
 
-  const activateAndStart = Effect.fnUntraced(function* (extensions: readonly Extension[]) {
-    const selected = yield* orderExtensions(extensions);
+  function owned<A, E, R>(label: string, work: Effect.Effect<A, E, R>) {
+    return lake.projections.scoped({ label, reason: stopReason, report: lake.report }, work);
+  }
+
+  const activateAndStart = Effect.fnUntraced(function* (
+    extensions: readonly Extension[],
+    origins: BindingOrigins | undefined,
+  ) {
+    const selected = yield* orderExtensions(extensions, origins);
     const starts: Effect.Effect<void, unknown>[] = [];
+    const offers = new Map<NativeRegistration["definition"], Offer>();
     let legacyCount = 0;
+    const activateNative = Effect.fnUntraced(function* (
+      binding: Extension,
+      native: NativeRegistration,
+    ) {
+      const extensionScope = yield* advance(Scope.fork(scope));
+      const revocations: Array<() => void> = [];
+      owners.push({
+        kind: "native",
+        name: binding.name,
+        revocations,
+        scope: extensionScope,
+      });
+      const store = yield* advance(lake.extensionStore(binding.name, extensionScope));
+      const activation = Scope.provide(extensionScope)(
+        Effect.gen(function* () {
+          yield* Effect.addFinalizer(() =>
+            Effect.sync(() => {
+              native.release(lake.context);
+            }),
+          );
+          return yield* native
+            .activate(
+              {
+                ...store,
+                ...operationRegistrars(lake.registerNative),
+                [legacyContextAccess]: () => lake.context,
+                bridge: lake.projections.native,
+                promiseProjection: lake.projections.promise,
+                read: (body) => lake.projections.data(() => store[storeAccess].read(body)),
+                write: (body) => lake.projections.data(() => store[storeAccess].write(body)),
+                checkServiceCaller: lake.projections.checkCaller,
+                on(event, run) {
+                  store.on(event, (data) =>
+                    owned(
+                      `${binding.name}: ${event.name}`,
+                      Effect.suspend(() => run(data)),
+                    ),
+                  );
+                },
+                onCommit(run) {
+                  store.onCommit((changes) =>
+                    owned(
+                      `${binding.name}: commit`,
+                      Effect.suspend(() => run(changes)),
+                    ),
+                  );
+                },
+                id: lake.context.graph.lakeId,
+                workspace: lake.context.workspace,
+                onStart(work) {
+                  lake.collecting();
+                  starts.push(
+                    namedStart(
+                      `${binding.name} start`,
+                      Scope.provide(extensionScope)(owned(`${binding.name} start`, work)),
+                    ),
+                  );
+                },
+                onStopping(revokeExtension) {
+                  lake.collecting();
+                  revocations.push(revokeExtension);
+                },
+              },
+              (dependency, mode) => {
+                if (dependency.kind === "name") return;
+                if (dependency.kind === "legacy-binding")
+                  return dependency.binding.instance(lake.context);
+                return offers.get(dependency.definition)?.[mode];
+              },
+            )
+            .pipe(
+              Effect.tap((offer) =>
+                advance(
+                  Effect.sync(() => {
+                    offer.publish(lake.context);
+                    offers.set(native.definition, offer);
+                  }),
+                ),
+              ),
+            );
+        }),
+      );
+      yield* advance(r1.activate(binding, native, activation));
+      collectLegacyResources(binding.name);
+    });
+
     collectLegacyResources("runtime");
     for (const { binding, native } of selected) {
       starting = `${binding.name} activation`;
@@ -177,35 +291,7 @@ export function createActivationHost(lake: LakeLifecycle) {
         yield* advance(settleLegacy(() => binding.activate(lake.context)));
         collectLegacyResources(binding.name);
       } else {
-        const extensionScope = yield* advance(Scope.fork(scope));
-        const revocations: Array<() => void> = [];
-        owners.push({
-          kind: "native",
-          name: binding.name,
-          revocations,
-          scope: extensionScope,
-        });
-        const store = yield* advance(lake.extensionStore(binding.name, extensionScope));
-        yield* advance(
-          Scope.provide(extensionScope)(
-            native.activate({
-              ...store,
-              ...operationRegistrars(lake.registerNative),
-              id: lake.context.graph.lakeId,
-              workspace: lake.context.workspace,
-              onStart(work) {
-                lake.collecting();
-                starts.push(
-                  namedStart(`${binding.name} start`, Scope.provide(extensionScope)(work)),
-                );
-              },
-              onStopping(revokeExtension) {
-                lake.collecting();
-                revocations.push(revokeExtension);
-              },
-            }),
-          ),
-        );
+        yield* activateNative(binding, native);
       }
     }
 
@@ -245,10 +331,17 @@ export function createActivationHost(lake: LakeLifecycle) {
         starts.push(
           namedStart(
             `${name} start`,
-            settleLegacy(() => {
-              acquired = true;
-              return resource.start();
-            }),
+            owned(
+              `${name} start`,
+              enterProjectedPromise().pipe(
+                Effect.flatMap((enter) =>
+                  settleLegacy(() => {
+                    acquired = true;
+                    return enter(() => resource.start());
+                  }),
+                ),
+              ),
+            ),
           ),
         );
       }

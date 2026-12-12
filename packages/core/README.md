@@ -32,7 +32,7 @@ const registrar = defineExtension({
 export const lake = createLake({ extensions: [registrar()] });
 ```
 
-Native `requires: { other }` names the imported definition or legacy binding, not its name as a string. Use `optional(other)` for a native definition that need not be selected. An `options` function checks arguments at selection. Put resource startup in `lake.onStart`, which runs after registration and validation. `lake.onStopping` only revokes work synchronously; put cleanup in scope finalizers. Effect finalizers registered during activation or start run when the lake stops or startup fails, with dependents finalized first. Select native bindings directly; don't spread them into wrappers or call `.activate(ctx)` manually.
+Native `requires: { other }` names the imported definition or legacy binding, not its name as a string. Use `optional(other)` for a native definition that need not be selected. An `options` function checks arguments at selection. Put resource startup in `lake.onStart`, which runs after registration and validation. `lake.onStopping` only revokes work synchronously; put cleanup in scope finalizers. Effect finalizers registered during activation or start run when the lake stops or startup fails, with dependents finalized first. Select native bindings directly unless an R1 configuration wrapper needs to decorate activation. Such a wrapper spreads the selected binding and returns or awaits the original `binding.activate(ctx)` exactly once.
 
 Legacy extensions default-export `{ name, source?, requires?, activate(ctx) }`. Set `source: import.meta.url` in the defining factory to retain package provenance when a consumer selects a local configuration wrapper. Without `source`, the selected module is the origin. `activate` registers operations, queries, guards, subscriptions and resources using the explicit context. Dependencies name other selected extensions; they never auto-activate. Activation follows prerequisite order; duplicate, missing or cyclic selections fail before activation. Resource startup follows registration/validation; failed startup and shutdown dispose started resources.
 
@@ -193,3 +193,49 @@ Selection ignores archived attributes even with `includeArchived: true`. Attribu
 `botlake lake eval` exposes `q` and `api.call(OP, INPUT, { identity? })` to a caller-side async function body. A per-call identity overrides the caller's `BL_ACTOR`; omitting it forwards that caller identity. See `botlake lake eval --help` for source forms, bindings, output and security semantics.
 
 The overall deadline includes synchronous loops and all operation calls. Timeout enforcement terminates the evaluator process; completed operations are not rolled back.
+
+### Use a selected extension's service
+
+Name its definition in `requires`, not the result of calling it. Core checks the definition's identity before any extension activates. The consumer gets its declared services in `lake.requires`; `optional(definition)` gives `undefined` only if the lake did not select that provider. When configured modules resolve different copies of a package, the dependency error names the consumer and both installations when their paths are known.
+
+```ts
+import { createLake, defineExtension } from "@botlake/core";
+import * as Effect from "effect/Effect";
+
+const formatter = defineExtension({
+  name: "formatter",
+  source: import.meta.url,
+  options: (prefix: string) => prefix,
+  activate(lake) {
+    return { format: (text: string) => Effect.succeed(lake.options + text) };
+  },
+  promise(service, bridge) {
+    return { format: (text: string) => bridge.toPromise(() => service.format(text)) };
+  },
+});
+
+const consumer = defineExtension({
+  name: "formatter-consumer",
+  requires: { formatter },
+  activate(lake) {
+    lake.onStart(lake.requires.formatter.format("ready").pipe(Effect.asVoid));
+  },
+});
+
+export const lake = createLake({ extensions: [consumer(), formatter("lake: ")] });
+```
+
+A Promise consumer declares the same `requires` and receives the provider's Promise face. If all the service methods are synchronous, omit `promise`; both APIs receive the same service. Keep admissions that take a caller's `Tx` synchronous and pass them through unchanged in a mixed face. Use `lake.join(tx, body)` in the provider to write as that provider within the caller's transaction.
+
+The second argument to `promise(service, bridge)` adapts the provider's native methods to Promise. Use `bridge.toPromise` or `bridge.toIterable`. For a stream that acquires a resource, leave `Scope` in its requirements instead of adding `Stream.scoped` or `ensuring` for that cleanup. Core holds and closes the scope, so a refusal can reach the reader before the resource finishes closing. For a Promise callback passed to a native method, use the per-call reverse bridge, so the callback cannot escape its caller:
+
+```ts
+// Inside promise(service, bridge); service.map takes an Effect-returning callback.
+map: (callback: (value: string, signal: AbortSignal) => Promise<string>) =>
+  bridge.toPromise((call) => service.map((value) =>
+    call.fromPromise((signal) => callback(value, signal)))),
+```
+
+In a native consumer, use `lake.bridge.fromPromise` or `lake.bridge.fromIterable` for a foreign method. They pass the caller's signal. Their second callback parameter is the per-call bridge for adapting a native callback back to the foreign API. Call projected methods from admitted work (such as a handler or `onStart`), not from `activate`. Iterators hold their caller's scope through consumption. Return an iterator from the same caller when ending a read early. Never start or pull async projections inside a graph transaction. Cancellation closes admission to that caller and signals its foreign work; it does not cancel unrelated callers or guarantee foreign JavaScript has stopped.
+
+**R1 compatibility.** An old `RuntimeExtension` can be listed by exact object in `requires`; Core resolves `.instance(ctx)`. A plain legacy extension contributes ordering by name only. To call a custom `.get(ctx)` or another synchronous legacy helper, use `withLegacyContext(lake, (ctx) => helper(ctx))` for the lake's canonical legacy context. Existing consumers can use `selected.instance(ctx)` to get a migrated provider's Promise face. The [compatibility inventory](src/compat-r1.ts) marks the removable adapters. `lake.requires`, `promise:` and the bridge are not R1-only.

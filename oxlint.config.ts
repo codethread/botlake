@@ -114,6 +114,21 @@ const adminImportPatterns = [
 const adminImportMessage =
   "Admin commands do not import the supervisor graph; main loads start.ts lazily.";
 
+const coreImports = {
+  patterns: [
+    {
+      group: ["../../**"],
+      message:
+        "Use a declared package dependency and its public exports, not a relative import across package boundaries.",
+    },
+    {
+      group: ["@botlake/extension-*", "@botlake/identity"],
+      message:
+        "Core must not depend on extensions or native plugins. Load explicitly selected extensions through workspace configuration.",
+    },
+  ],
+};
+
 const baseline = {
   plugins: basePlugins,
   options: {
@@ -200,21 +215,19 @@ const baseline = {
         "no-restricted-imports": [
           "error",
           {
-            patterns: [
-              {
-                group: ["../../**"],
-                message:
-                  "Use a declared package dependency and its public exports, not a relative import across package boundaries.",
-              },
-              {
-                group: ["@botlake/extension-*", "@botlake/identity"],
-                message:
-                  "Core must not depend on extensions or native plugins. Load explicitly selected extensions through workspace configuration.",
-              },
-            ],
+            ...coreImports,
+            paths: ["node:async_hooks", "async_hooks"].map((name) => ({
+              name,
+              message:
+                "Core shares one Promise invocation context in runtime/invocation-interop.ts.",
+            })),
           },
         ],
       },
+    },
+    {
+      files: ["packages/core/src/runtime/invocation-interop.ts"],
+      rules: { "no-restricted-imports": ["error", coreImports] },
     },
     {
       files: ["plugins/*/*.{ts,tsx,mts,cts,js,mjs,cjs}"],

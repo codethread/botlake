@@ -14,15 +14,17 @@ import { observerDelivery } from "./event-delivery.ts";
 import { Bins } from "./executables.ts";
 import {
   captureLegacyObserverEnv,
-  legacyEnvironment,
+  promiseInvocations,
+  type PromiseInvocations,
   stoppedRuntime,
   unavailablePeer,
   unavailableProcess,
 } from "./invocation-interop.ts";
-import { createInvocations, type InvocationAnswer } from "./invocations.ts";
+import { createInvocations, invocationDrained, type InvocationAnswer } from "./invocations.ts";
 import { operationPrimer, validatePriming } from "./operation-primers.ts";
 import { prepareNative, type RegisteredOperation } from "./operations.ts";
 import { selectPeerCustody } from "./peer-custody-construction.ts";
+import { createServiceProjection } from "./service-projection.ts";
 import {
   createRegistrations,
   constructStore,
@@ -30,6 +32,7 @@ import {
   metaOps,
 } from "./store-events-construction.ts";
 import { constructScheduler, selectClock } from "./wake-construction.ts";
+import { bindingOrigins } from "./workspace-config.ts";
 
 const nonBlank = Schema.decodeUnknownSync(Schema.NonEmptyString);
 const parseArgv = Schema.decodeUnknownSync(Schema.Array(Schema.String));
@@ -70,7 +73,7 @@ export class Runtime {
   readonly scheduler: Scheduler;
   readonly context: Context;
   readonly errors: unknown[] = [];
-  private readonly invocationEnv = legacyEnvironment();
+  private readonly invocationEnv: PromiseInvocations;
   private readonly registrations: ReturnType<typeof createRegistrations>;
   private readonly activation: ReturnType<typeof createActivationHost>;
   private startRequested = false;
@@ -92,7 +95,8 @@ export class Runtime {
     const bins = new Bins();
     const clock = selectClock(options.clock);
     const env = { lake: { ...(options.env ?? process.env) }, bl: {} };
-    const invocationEnv = this.invocationEnv;
+    const invocationEnv = promiseInvocations(env);
+    this.invocationEnv = invocationEnv;
 
     const report = (error: unknown) => {
       this.errors.push(error);
@@ -106,6 +110,7 @@ export class Runtime {
       },
       report,
     );
+    const projections = createServiceProjection(invocationEnv, () => this.graph.inTransaction);
     let schedulerDefect: Error | undefined;
     let activated = false;
     this.scheduler = constructScheduler(this.graph, clock, report, (error) => {
@@ -122,7 +127,19 @@ export class Runtime {
       clock,
       report,
       enqueue: (action) => {
-        this.storeDelivery.enqueue(captureLegacyObserverEnv(invocationEnv, action));
+        this.storeDelivery.enqueue(
+          captureLegacyObserverEnv(invocationEnv, action, (captured, work) =>
+            projections.scoped(
+              {
+                label: "legacy after-commit observer",
+                reason: () => (this.phase === "stopping" ? invocationDrained : undefined),
+                report,
+              },
+              work,
+              captured,
+            ),
+          ),
+        );
       },
       collecting: () => {
         this.collecting();
@@ -155,9 +172,12 @@ export class Runtime {
       ...this.registrations.callbacks,
     } satisfies Context;
     this.context = context;
-    this.invocations = createInvocations(clock, invocationEnv, context, report);
+
+    this.invocations = createInvocations(clock, context, report, projections);
     this.activation = createActivationHost({
       context,
+      projections,
+      report,
       resources: this.registrations.resources,
       extensionStore: (name, scope) => this.registrations.extensionStore(name, scope),
       collecting: () => {
@@ -214,7 +234,9 @@ export class Runtime {
       this.collecting();
       if (this.startRequested) throw new Fault("lifecycle", "Runtime startup already requested");
       this.startRequested = true;
-      return this.invocations.start.pipe(Effect.andThen(this.activation.start([...extensions])));
+      return this.invocations.start.pipe(
+        Effect.andThen(this.activation.start([...extensions], bindingOrigins(extensions))),
+      );
     });
   }
 

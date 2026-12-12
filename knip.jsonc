@@ -31,7 +31,7 @@
       "entry": [
         "test/*.test.ts",
         "test/fixtures/activation/{consumer,legacy,native}.ts",
-        "test/{native-operations,operation-types}.ts",
+        "test/{native-operations,operation-types,selection-types}.ts",
       ],
     },
     // Package exports already supply the Core and extension entries loaded by external lakes.

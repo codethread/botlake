@@ -4,6 +4,8 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+Selected extensions can share typed, lake-local services through `lake.requires`. Providers can explicitly project Effect methods and streams for Promise callers; callbacks and iterators stay in the caller's scope. Existing callers can use `.instance(ctx)` on a migrated provider's selection, and existing `lake.ts` spread wrappers can delegate its activation once.
+
 Mail–Identity no longer searches the graph once for every sender and recipient when a lake starts. It reads identities and existing links once and writes only where a message differs, so startup with a large mailbox is much less likely to exceed its time budget.
 
 ## 0.9.0

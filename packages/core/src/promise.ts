@@ -6,6 +6,7 @@ import type * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import { legacyContextAccess } from "./compat-r1.ts";
 import { Fault } from "./core/json.ts";
 import type { Mutation } from "./core/store.ts";
 import type { Command } from "./runtime/command-line.ts";
@@ -17,6 +18,10 @@ import {
   type Definition,
   type ExtensionSelection,
   type Lake as NativeLake,
+  type NoRequirements,
+  type PromiseRequirements,
+  type Requirements,
+  type Services,
   type RegistrationLake,
 } from "./runtime/extension-definition.ts";
 import {
@@ -40,9 +45,11 @@ import {
   type OpHelp,
   type Spelling,
 } from "./runtime/operations.ts";
+import { asyncIteratorContext, enterProjectedPromise } from "./runtime/service-projection.ts";
 import { standardSchemaFault } from "./runtime/standard-schema.ts";
 import type { ReadTx, Settled, Tx } from "./runtime/transaction.ts";
 
+export { withLegacyContext } from "./compat-r1.ts";
 export { Fault, isFault } from "./core/json.ts";
 export { optional } from "./runtime/extension-definition.ts";
 export type { ReadTx, Tx } from "./runtime/transaction.ts";
@@ -92,11 +99,13 @@ type Valid<A, O> = [A] extends [O]
   : { readonly handler: never };
 
 /** The Promise author registers on the same lake as native and legacy extensions. */
-export interface Lake<Options = undefined> extends Pick<
-  NativeLake<Options>,
+export interface Lake<Options = undefined, Needs = NoRequirements> extends Pick<
+  NativeLake<Options, Needs>,
   | "id"
   | "workspace"
   | "options"
+  | "requires"
+  | typeof legacyContextAccess
   | "join"
   | "guard"
   | "query"
@@ -132,20 +141,44 @@ export interface Lake<Options = undefined> extends Pick<
   ): void;
 }
 
-interface Spec<Options> extends ExtensionSelection {
-  readonly activate: (lake: Lake<Options>) => undefined;
+interface Spec<Options, Needs extends Requirements, Service> extends ExtensionSelection<Needs> {
+  readonly activate: (lake: Lake<Options, Services<Needs, "promise">>) => Service;
 }
 
-export function defineExtension(spec: Spec<undefined> & { readonly options?: never }): Definition;
-export function defineExtension<Args extends readonly unknown[], Options>(
-  spec: Spec<Options> & { readonly options: (...args: Args) => Options },
-): Definition<Args>;
-export function defineExtension<Args extends readonly unknown[], Options>(
-  spec: Spec<Options | undefined> & { readonly options?: (...args: Args) => Options },
-): Definition<Args> {
-  return selectExtension(spec, (...args: Args) => {
+type PromiseSpec<Options, Needs extends Requirements, Service> = Spec<Options, Needs, Service> & {
+  readonly requires?: PromiseRequirements<Needs>;
+  readonly activate: (
+    lake: Lake<Options, Services<Needs, "promise">>,
+  ) => Service & Settled<Service>;
+};
+
+export function defineExtension<Needs extends Requirements = NoRequirements, Service = undefined>(
+  spec: PromiseSpec<undefined, Needs, Service> & { readonly options?: never },
+): Definition<[], Service, Service>;
+export function defineExtension<
+  Needs extends Requirements,
+  Args extends readonly unknown[],
+  Options,
+  Service,
+>(
+  spec: PromiseSpec<Options, Needs, Service> & { readonly options: (...args: Args) => Options },
+): Definition<Args, Service, Service>;
+export function defineExtension<
+  Needs extends Requirements,
+  Args extends readonly unknown[],
+  Options,
+  Service,
+>(
+  spec: PromiseSpec<Options | undefined, Needs, Service> & {
+    readonly options?: (...args: Args) => Options;
+  },
+): Definition<Args, Service, Service> {
+  return selectExtension(spec, "promise", (...args: Args) => {
     const options = spec.options?.(...args);
-    return (lake) => activate(lake, spec.name, options, spec.activate);
+    return (lake, requires) =>
+      activate(lake, spec.name, options, requires, spec.activate).pipe(
+        Effect.map((service) => ({ native: service, promise: service })),
+      );
   });
 }
 
@@ -159,11 +192,12 @@ interface RegisteredLeaf extends Help, Spelling<string> {
   handler(input: unknown, call: Call): unknown;
 }
 
-const activate = Effect.fnUntraced(function* <Options>(
+const activate = Effect.fnUntraced(function* <Options, Needs, Service>(
   native: RegistrationLake,
   name: string,
   options: Options,
-  register: (lake: Lake<Options>) => undefined,
+  requires: Needs,
+  register: (lake: Lake<Options, Needs>) => Service,
 ) {
   const { read, write, report } = native[storeAccess];
   const drained = new Fault("drained", `Lake stopped ${name}`);
@@ -176,9 +210,12 @@ const activate = Effect.fnUntraced(function* <Options>(
   let registering = true;
   const check = () => {
     owner.signal.throwIfAborted();
+    native.checkServiceCaller();
     if (registering) throw new Fault("lifecycle", "Use onStart for data access during startup");
   };
-  const lake: Lake<Options> = {
+  const lake: Lake<Options, Needs> = {
+    [legacyContextAccess]: native[legacyContextAccess],
+    requires,
     id: native.id,
     workspace: native.workspace,
     options,
@@ -208,17 +245,18 @@ const activate = Effect.fnUntraced(function* <Options>(
       native.emit(event, data);
     },
     on(event, listener) {
-      native.on(event, (data) => awaitForeign(owner, () => action(() => listener(data))));
+      native.on(event, (data) => observe(() => listener(data)));
     },
     onEmit(event, listener) {
       native.onEmit(event, listener);
     },
     onCommit(listener) {
-      native.onCommit((changes) => awaitForeign(owner, () => action(() => listener(changes))));
+      native.onCommit((changes) => observe(() => listener(changes)));
     },
     onStart(start, stop) {
       native.onStart(
         Effect.gen(function* () {
+          const enter = yield* enterProjectedPromise();
           if (stop !== undefined) {
             yield* Effect.addFinalizer(() =>
               Effect.scoped(
@@ -237,7 +275,9 @@ const activate = Effect.fnUntraced(function* <Options>(
               diagnostics({ label: `${name} start`, reason: () => drained, report }),
             ).pipe(
               Effect.flatMap((startup) =>
-                awaitForeign(startup, () => action(() => start({ signal: owner.signal }))),
+                awaitForeign(startup, () =>
+                  enter(() => action(() => start({ signal: owner.signal }))),
+                ),
               ),
             ),
           );
@@ -264,8 +304,19 @@ const activate = Effect.fnUntraced(function* <Options>(
       native[registerOperations](group, { kind: "commands", leaves });
     },
   };
-  synchronous(register.bind(undefined, lake), "activate", report);
+  const service = register(lake);
+  if (Effect.isEffect(service) || Predicate.isPromiseLike(service)) {
+    if (Predicate.isPromiseLike(service)) void service.then(null, report);
+    throw new TypeError("activate must return a synchronous service");
+  }
   registering = false;
+  return service;
+
+  function observe(run: () => Action) {
+    return enterProjectedPromise().pipe(
+      Effect.flatMap((enter) => awaitForeign(owner, () => enter(() => action(run)))),
+    );
+  }
 });
 
 function synchronous(run: () => unknown, hook: string, report: (error: unknown) => void): void {
@@ -340,7 +391,8 @@ const execute = Effect.fnUntraced(function* (
     },
     signal: owner.signal,
   };
-  const run = () => leaf.handler(input, foreignCall);
+  const enter = yield* enterProjectedPromise();
+  const run = () => enter(() => leaf.handler(input, foreignCall));
   if (leaf.stream !== true) {
     const result = yield* awaitForeign(owner, run);
     return { kind: "unary", value: yield* item(result) };
@@ -349,9 +401,8 @@ const execute = Effect.fnUntraced(function* (
     owner,
     () => {
       const result = run();
-      return Predicate.isPromiseLike(result)
-        ? result.then(requireIterable)
-        : requireIterable(result);
+      const wrap = (value: unknown) => asyncIteratorContext(requireIterable(value), enter);
+      return Predicate.isPromiseLike(result) ? result.then(wrap) : wrap(result);
     },
     (error) => error,
     "owner",

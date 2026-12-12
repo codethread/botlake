@@ -47,7 +47,7 @@ export type {
   Peers,
   PeerCallOptions,
 } from "./runtime/context.ts";
-export { defineOp, runtimeExtension } from "./compat-r1.ts";
+export { defineOp, runtimeExtension, withLegacyContext } from "./compat-r1.ts";
 export type { Call } from "./runtime/operations.ts";
 export { brief, priming } from "./runtime/operation-primers.ts";
 export type { PrimerCallback } from "./runtime/operation-primers.ts";
@@ -82,3 +82,4 @@ export type {
 export { defineExtension, optional } from "./runtime/extension-definition.ts";
 export type { Definition, Lake, Optional } from "./runtime/extension-definition.ts";
 export type { ReadTx, Tx } from "./runtime/transaction.ts";
+export type { NativeProjection, PromiseProjection } from "./runtime/service-projection.ts";

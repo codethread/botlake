@@ -220,7 +220,7 @@ test("invalid mixed selections are refused before any extension activates", asyn
   const runtime = new Runtime({ database: ":memory:" });
   try {
     expect(() => c().activate(runtime.context)).toThrow(
-      "Select the native binding directly in createLake or Runtime.start. Wrapping native activate(ctx) in lake.ts is not supported until task 957.",
+      "Only the selected binding may activate in this lake",
     );
     await runtime.start([c()]);
   } finally {

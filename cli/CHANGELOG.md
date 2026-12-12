@@ -26,6 +26,10 @@ All notable changes to Botlake CLI are documented in this file.
 
 ### Fixed
 
+- Allow lake configuration wrappers to delegate native activation (unrelea)
+
+  botlake lake start accepts a lake.ts wrapper that spreads a selected extension and delegates to its original activate(ctx) once. Startup rejects duplicate delegation and requires entries that are selections rather than definitions. When a dependency resolves to a different installed copy, the error names the consumer and both copies where their paths are known.
+
 - Prevent accidental stops against the default supervisor (unrelea)
 
   botlake rejects misnamed home variables such as BOTLAKE_HOME and tells you to use BL_HOME. Before stopping or restarting, it refuses a mismatch between the selected home and the home reported in status. An operator who has verified the target can pass --allow-default-home for a supervisor too old to report its home, or for the OS account’s default supervisor from a managed run. The flag never overrides a reported mismatch. botlake status adds the canonical serving home to its protocol-v1 result.

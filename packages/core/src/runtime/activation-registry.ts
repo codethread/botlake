@@ -9,6 +9,7 @@ import {
   type Dependency,
   type NativeRegistration,
 } from "./extension-definition.ts";
+import { copyMismatch, type BindingOrigins } from "./workspace-config.ts";
 
 interface Selected {
   readonly binding: Extension;
@@ -16,7 +17,10 @@ interface Selected {
 }
 
 /** Validate the whole selection before any author code is called. */
-export const orderExtensions = Effect.fnUntraced(function* (extensions: readonly Extension[]) {
+export const orderExtensions = Effect.fnUntraced(function* (
+  extensions: readonly Extension[],
+  origins: BindingOrigins | undefined,
+) {
   const selected = new DepGraph<Selected>();
   for (const binding of extensions) {
     if (selected.hasNode(binding.name))
@@ -25,7 +29,8 @@ export const orderExtensions = Effect.fnUntraced(function* (extensions: readonly
   }
   for (const { name } of extensions) {
     const { binding, native } = selected.getNodeData(name);
-    const dependencies = native?.dependencies ?? binding.requires?.map(byName) ?? [];
+    if (native?.invalid !== undefined) return yield* native.invalid;
+    const dependencies = native?.dependencies.values() ?? binding.requires?.map(byName) ?? [];
     for (const dependency of dependencies) {
       const expected = dependencyIdentity(dependency);
       if (!selected.hasNode(expected.name)) {
@@ -42,7 +47,7 @@ export const orderExtensions = Effect.fnUntraced(function* (extensions: readonly
       ) {
         return yield* new Fault(
           "dependency",
-          `${name} requires the exact ${expected.name} binding from ${expected.source ?? "an unknown source"}; selected binding is from ${target.binding.source ?? "an unknown source"}`,
+          copyMismatch(binding, target.binding, expected, origins),
         );
       }
       selected.addDependency(name, expected.name);

@@ -1,3 +1,4 @@
+import type { selectedActivation } from "../compat-r1.ts";
 import type { LegacyEventData, LegacyEventInput } from "../compat-r1.ts";
 import type { Json } from "../core/json.ts";
 import type { NamedQuery } from "../core/query.ts";
@@ -8,6 +9,7 @@ import type { Command } from "./command-line.ts";
 import type { EventDefinition as NativeEvent } from "./event-delivery.ts";
 import type { EventDefinition, EventFrame, EventHandler, EventPhase } from "./events.ts";
 import type { Bin } from "./executables.ts";
+import type { NativeRegistration } from "./extension-definition.ts";
 import type { ProcessFact, ProcessSpec } from "./peer-custody.ts";
 
 export interface Invocation {
@@ -92,6 +94,7 @@ export interface RuntimeExtension<T> extends Extension {
 }
 
 export interface Context {
+  readonly [selectedActivation]?: (selection: NativeRegistration) => Promise<void>;
   workspace: string;
   readonly env: {
     readonly lake: Readonly<Record<string, string | undefined>>;

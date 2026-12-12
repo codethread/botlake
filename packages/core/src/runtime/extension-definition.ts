@@ -1,13 +1,15 @@
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 import type * as Scope from "effect/Scope";
 
-import { activateNativeSelectionAsLegacy } from "../compat-r1.ts";
-import { Fault } from "../core/json.ts";
+import { selectAsLegacy, type LegacyContextAccess } from "../compat-r1.ts";
+import { Fault, isFault } from "../core/json.ts";
 import type { NamedQuery } from "../core/query.ts";
 import type { Mutation } from "../core/store.ts";
-import type { Extension } from "./context.ts";
+import type { Context, Extension, RuntimeExtension } from "./context.ts";
 import type { EventData, EventHandle, EventInput } from "./event-delivery.ts";
-import type { OperationLake, OperationRegistrar } from "./operations.ts";
+import type { LostWork, OperationLake, OperationRegistrar } from "./operations.ts";
+import type { NativeProjection, PromiseProjection } from "./service-projection.ts";
 import type { ReadTx, Settled, Tx } from "./transaction.ts";
 
 const definitionKey = Symbol.for("@botlake/core/definition/v1");
@@ -19,13 +21,21 @@ interface Provenance {
 }
 
 /** Call in lake.ts to select and configure; reference the definition itself in requires. */
-export interface Definition<Args extends readonly unknown[] = []> {
-  (...args: Args): Selected;
+export interface Definition<
+  Args extends readonly unknown[] = [],
+  Service = unknown,
+  Face = unknown,
+> {
+  (...args: Args): Selected<Face>;
   readonly [definitionKey]: Provenance;
+  readonly [services]?: { readonly native: Service; readonly promise: Face };
 }
 
+declare const services: unique symbol;
+declare const noPromiseFace: unique symbol;
+
 type AnyDefinition = Definition<never>;
-type Selected = Extension & { readonly [selectionKey]: NativeRegistration };
+type Selected<Face> = RuntimeExtension<Face> & { readonly [selectionKey]: NativeRegistration };
 type LegacySelection = Extension & { readonly [selectionKey]?: never };
 
 export interface Optional<D extends AnyDefinition> {
@@ -33,6 +43,38 @@ export interface Optional<D extends AnyDefinition> {
 }
 
 type Requirement = AnyDefinition | LegacySelection | Optional<AnyDefinition>;
+export type Requirements = Readonly<Record<string, Requirement>>;
+export type NoRequirements = Record<symbol, never>;
+export type ServiceMode = "native" | "promise";
+
+export type Services<Needs extends Requirements, Mode extends ServiceMode> = {
+  readonly [K in keyof Needs]: ServiceOf<Needs[K], Mode>;
+};
+
+type ServiceOf<R, Mode extends ServiceMode> =
+  R extends Optional<infer D>
+    ? ServiceOf<D, Mode> | undefined
+    : R extends Definition<never, infer Native, infer Face>
+      ? Mode extends "native"
+        ? Native
+        : Face
+      : R extends RuntimeExtension<infer Service>
+        ? Service
+        : undefined;
+
+type EffectWork = { readonly "~effect/Effect": unknown } | { readonly "~effect/Stream": unknown };
+type DefaultFace<Service> = [LostWork<Service, EffectWork, true>] extends [never]
+  ? Service
+  : typeof noPromiseFace;
+
+export type PromiseRequirements<Needs extends Requirements> = {
+  readonly [K in keyof Needs]: typeof noPromiseFace extends Extract<
+    ServiceOf<Needs[K], "promise">,
+    typeof noPromiseFace
+  >
+    ? "Declare a promise face on this dependency"
+    : Needs[K];
+};
 
 type Lifecycle = Effect.Effect<void, Fault, Scope.Scope>;
 
@@ -71,7 +113,10 @@ interface NativeStore {
 }
 
 /** The extension's handle during registration. Data work belongs in onStart. */
-export interface Lake<Options = undefined> extends NativeStore, OperationLake {
+export interface Lake<Options = undefined, Needs = NoRequirements>
+  extends NativeStore, OperationLake, LegacyContextAccess {
+  readonly requires: Needs;
+  readonly bridge: NativeProjection;
   readonly id: string;
   readonly workspace: string;
   readonly options: Options;
@@ -82,76 +127,179 @@ export interface Lake<Options = undefined> extends NativeStore, OperationLake {
 
 export type Dependency =
   | { readonly kind: "name"; readonly name: string }
-  | { readonly kind: "legacy-binding"; readonly binding: Extension }
+  | { readonly kind: "legacy-binding"; readonly binding: RuntimeExtension<unknown> }
   | { readonly kind: "definition"; readonly definition: AnyDefinition; readonly optional: boolean };
+
+export interface Offer {
+  readonly native: unknown;
+  readonly promise: unknown;
+  publish(context: Context): void;
+}
+
+type DependencyLookup = (requirement: Dependency, mode: ServiceMode) => unknown;
 
 export interface NativeRegistration {
   readonly definition: AnyDefinition;
-  readonly dependencies: readonly Dependency[];
-  activate(lake: RegistrationLake): Lifecycle;
+  readonly dependencies: ReadonlyMap<string, Dependency>;
+  readonly invalid: Fault | undefined;
+  readonly facade: Extension["activate"];
+  activate(
+    lake: RegistrationLake,
+    lookup: DependencyLookup,
+  ): Effect.Effect<Offer, Fault, Scope.Scope>;
+  release(context: Context): void;
 }
 
 export function optional<D extends AnyDefinition>(definition: D): Optional<D> {
   return { optional: definition };
 }
 
-export type RegistrationLake = Omit<Lake<unknown>, "options"> & OperationRegistrar & StoreLake;
+export type RegistrationLake = Omit<Lake<unknown>, "options" | "requires"> &
+  OperationRegistrar &
+  StoreLake & {
+    checkServiceCaller(): void;
+    readonly promiseProjection: PromiseProjection;
+  };
 
-export interface ExtensionSelection {
+export interface ExtensionSelection<Needs extends Requirements> {
   readonly name: string;
   readonly source?: string;
-  readonly requires?: Readonly<Record<string, Requirement>>;
+  readonly requires?: Needs;
 }
 
-interface ExtensionSpec<Options> extends ExtensionSelection {
-  readonly activate: (lake: Lake<Options>) => void | Lifecycle;
+interface ExtensionSpec<
+  Options,
+  Needs extends Requirements,
+  Service,
+> extends ExtensionSelection<Needs> {
+  readonly activate: (
+    lake: Lake<Options, Services<Needs, "native">>,
+  ) =>
+    | (Service & NoInfer<Settled<Service>>)
+    | Effect.Effect<Service & NoInfer<Settled<Service>>, Fault, Scope.Scope>;
 }
 
-export function defineExtension(spec: ExtensionSpec<undefined> & { options?: never }): Definition;
-export function defineExtension<Args extends readonly unknown[], Options>(
-  spec: ExtensionSpec<Options> & { readonly options: (...args: Args) => Options },
-): Definition<Args>;
-export function defineExtension<Args extends readonly unknown[], Options>(
-  spec: ExtensionSpec<Options | undefined> & { readonly options?: (...args: Args) => Options },
-): Definition<Args> {
-  return selectExtension(spec, (...args: Args) => {
+export function defineExtension<
+  Needs extends Requirements = NoRequirements,
+  Args extends readonly unknown[] = [],
+  Options = undefined,
+  Service = void,
+  Face = never,
+>(
+  spec: ExtensionSpec<Options, Needs, Service> & {
+    readonly options?: (...args: Args) => Options;
+    readonly promise: (
+      service: NoInfer<Service>,
+      bridge: PromiseProjection,
+    ) => Face & NoInfer<Settled<Face>>;
+  },
+): Definition<Args, Service, Face>;
+export function defineExtension<
+  Needs extends Requirements = NoRequirements,
+  Args extends readonly unknown[] = [],
+  Options = undefined,
+  Service = void,
+>(
+  spec: ExtensionSpec<Options, Needs, Service> & {
+    readonly options?: (...args: Args) => Options;
+    readonly promise?: never;
+  },
+): Definition<Args, Service, DefaultFace<Service>>;
+export function defineExtension<
+  Needs extends Requirements,
+  Args extends readonly unknown[],
+  Options,
+  Service,
+  Face,
+>(
+  spec: ExtensionSpec<Options | undefined, Needs, Service> & {
+    readonly options?: (...args: Args) => Options;
+    readonly promise?: (
+      service: Service,
+      bridge: PromiseProjection,
+    ) => Face & NoInfer<Settled<Face>>;
+  },
+): Definition<Args, Service, Face | Service> {
+  const project = spec.promise;
+  return selectExtension(spec, "native", (...args: Args) => {
     const options = spec.options?.(...args);
-    return (lake) => Effect.suspend(() => spec.activate({ ...lake, options }) ?? Effect.void);
+    return (lake, requires) =>
+      Effect.gen(function* () {
+        const result = spec.activate({ ...lake, options, requires });
+        const service = Effect.isEffect(result) ? yield* result : result;
+        return {
+          native: service,
+          promise: project === undefined ? service : project(service, lake.promiseProjection),
+        };
+      });
   });
 }
 
 /** Both constructors select the same copy-stable registration and R1 structural binding. */
-export function selectExtension<Args extends readonly unknown[]>(
-  spec: ExtensionSelection,
-  configure: (...args: Args) => NativeRegistration["activate"],
-): Definition<Args> {
+export function selectExtension<
+  Needs extends Requirements,
+  Mode extends ServiceMode,
+  Args extends readonly unknown[],
+  Service,
+  Face,
+>(
+  spec: ExtensionSelection<Needs>,
+  mode: Mode,
+  configure: (
+    ...args: Args
+  ) => (
+    lake: RegistrationLake,
+    requires: Services<Needs, Mode>,
+  ) => Effect.Effect<{ readonly native: Service; readonly promise: Face }, Fault, Scope.Scope>,
+): Definition<Args, Service, Face> {
   const provenance = { name: spec.name, source: spec.source };
-  const dependencies = Object.values(spec.requires ?? {}).map((requirement) =>
-    normalizeRequirement(requirement),
-  );
-  const definition: Definition<Args> = Object.assign(select, {
+  const dependencies = new Map<string, Dependency>();
+  let invalid: Fault | undefined;
+  for (const [key, requirement] of Object.entries(spec.requires ?? {})) {
+    const dependency = normalizeRequirement(spec.name, key, requirement);
+    if (isFault(dependency)) {
+      invalid = dependency;
+      break;
+    }
+    dependencies.set(key, dependency);
+  }
+  const definition: Definition<Args, Service, Face> = Object.assign(select, {
     [definitionKey]: provenance,
   });
   return definition;
 
-  function select(...args: Args): Selected {
+  function select(...args: Args): Selected<Face> {
+    const activate = configure(...args);
+    const legacy = selectAsLegacy<Face>(spec.name, () => registration);
     const registration: NativeRegistration = {
       definition,
       dependencies,
-      activate: configure(...args),
+      invalid,
+      facade: legacy.activate,
+      release: legacy.release,
+      activate(lake, lookup) {
+        return activate(lake, resolveServices<Needs, Mode>(dependencies, lookup, mode)).pipe(
+          Effect.map((offer) => ({
+            ...offer,
+            publish: (context: Context) => {
+              legacy.publish(context, offer.promise);
+            },
+          })),
+        );
+      },
     };
-    const selected = {
+    return {
       ...provenance,
-      requires: dependencies.flatMap((dependency) =>
+      requires: [...dependencies.values()].flatMap((dependency) =>
         dependency.kind === "definition" && dependency.optional
           ? []
           : [dependencyIdentity(dependency).name],
       ),
-      activate: activateNativeSelectionAsLegacy,
+      activate: legacy.activate,
+      instance: legacy.instance,
+      // Keep the definition and provenance when a lake.ts spreads a selection to wrap activate.
       [selectionKey]: registration,
     };
-    // A wrapper is not the selected binding, even if it copies its public properties.
-    return Object.defineProperty(selected, selectionKey, { enumerable: false });
   }
 }
 
@@ -178,17 +326,53 @@ function hasNativeRegistration(extension: Extension): extension is Extension & {
   return Object.hasOwn(extension, selectionKey);
 }
 
-function normalizeRequirement(requirement: Requirement): Dependency {
-  if (typeof requirement === "function")
+/** The dependency graph validated every target before this activation. Both the keys and
+ * their value types come from that same requirements record; only the runtime view erases them. */
+function resolveServices<Needs extends Requirements, Mode extends ServiceMode>(
+  dependencies: ReadonlyMap<string, Dependency>,
+  lookup: DependencyLookup,
+  mode: Mode,
+): Services<Needs, Mode>;
+function resolveServices(
+  dependencies: ReadonlyMap<string, Dependency>,
+  lookup: DependencyLookup,
+  mode: ServiceMode,
+): Record<string, unknown> {
+  return Object.fromEntries(
+    [...dependencies].map(([key, dependency]) => [key, lookup(dependency, mode)]),
+  );
+}
+
+function normalizeRequirement(name: string, key: string, requirement: unknown): Dependency | Fault {
+  if (isDefinition(requirement))
     return { kind: "definition", definition: requirement, optional: false };
-  if ("optional" in requirement)
+  if (isExtension(requirement)) {
+    if (nativeRegistration(requirement) !== undefined)
+      return new Fault(
+        "dependency",
+        `${name} requires the ${requirement.name} definition, not the selected binding`,
+      );
+    if (isRuntimeExtension(requirement)) return { kind: "legacy-binding", binding: requirement };
+    return { kind: "name", name: requirement.name };
+  }
+  if (Predicate.hasProperty(requirement, "optional") && isDefinition(requirement.optional))
     return { kind: "definition", definition: requirement.optional, optional: true };
-  if (nativeRegistration(requirement) !== undefined)
-    throw new Fault(
-      "dependency",
-      `Require the ${requirement.name} definition, not the selected binding`,
-    );
-  if ("instance" in requirement && typeof requirement.instance === "function")
-    return { kind: "legacy-binding", binding: requirement };
-  return { kind: "name", name: requirement.name };
+  return new Fault("dependency", `${name} requires a definition or R1 extension for '${key}'`);
+}
+
+function isRuntimeExtension(value: Extension): value is RuntimeExtension<unknown> {
+  return "instance" in value && typeof value.instance === "function";
+}
+
+function isDefinition(value: unknown): value is AnyDefinition {
+  return typeof value === "function" && Object.hasOwn(value, definitionKey);
+}
+
+function isExtension(value: unknown): value is Extension {
+  return (
+    Predicate.hasProperty(value, "name") &&
+    typeof value.name === "string" &&
+    Predicate.hasProperty(value, "activate") &&
+    typeof value.activate === "function"
+  );
 }

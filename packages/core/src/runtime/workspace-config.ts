@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import * as Effect from "effect/Effect";
@@ -33,6 +33,7 @@ const legacyConfig = Schema.Struct({
   ),
 });
 const packageMetadata = Schema.Struct({
+  name: Schema.optionalKey(Schema.String),
   description: Schema.optionalKey(Schema.String),
   version: Schema.optionalKey(Schema.String),
 });
@@ -66,6 +67,86 @@ export type WorkspaceConfig = Mutable<typeof legacyConfig.Type>;
 export type WorkspaceInfo = Mutable<Omit<typeof workspaceInfo.Type, "extensions">> & {
   extensions: ExtensionInfo[];
 };
+
+const originKey = Symbol("configured extension origins");
+interface ModuleOrigin {
+  readonly importer: string;
+  readonly source: string;
+  readonly packageName: string | undefined;
+  readonly packageJson: string | null;
+}
+
+export type BindingOrigins = ReadonlyMap<Extension, ModuleOrigin>;
+
+export function bindingOrigins(extensions: readonly Extension[]): BindingOrigins | undefined {
+  return hasOrigins(extensions) ? extensions[originKey] : undefined;
+}
+
+export function copyMismatch(
+  consumer: Extension,
+  selected: Extension,
+  expected: { readonly name: string; readonly source?: string | undefined },
+  origins: BindingOrigins | undefined,
+): string {
+  const target = origins?.get(selected);
+  const importedBy = origins?.get(consumer);
+  const consumerPath = importedBy?.importer ?? consumer.source;
+  const importer =
+    consumerPath === undefined ? consumer.name : `${consumer.name} (${consumerPath})`;
+  if (target !== undefined && importedBy !== undefined) {
+    const entry = selectedEntry(target);
+    const resolved =
+      target.packageName === undefined
+        ? undefined
+        : resolveInstalled(target.packageName, importedBy.importer);
+    const requested =
+      resolved === undefined || resolved === entry
+        ? (expected.source ?? `a different copy of ${target.packageName ?? expected.name}`)
+        : resolved;
+    const defined = entry === target.source ? "" : ` (defined at ${target.source})`;
+    const configured =
+      target.importer === entry || target.importer === target.source
+        ? ""
+        : ` via ${target.importer}`;
+    return `${importer} requires ${requested}; selected ${expected.name} from ${entry}${defined}${configured}`;
+  }
+  const selectedPath =
+    target === undefined ? (selected.source ?? "an unknown source") : selectedEntry(target);
+  const expectedPath =
+    expected.source ?? `a different copy of ${target?.packageName ?? expected.name}`;
+  return `${importer} requires the exact ${expected.name} binding from ${expectedPath}; selected binding is from ${selectedPath}`;
+}
+
+function selectedEntry(origin: ModuleOrigin): string {
+  if (origin.packageName === undefined || origin.packageJson === null) return origin.source;
+  const entry = resolveInstalled(origin.packageName, origin.packageJson);
+  if (entry === undefined) return origin.source;
+  // A package without self-exports could resolve to a different installation above it.
+  const within = relative(dirname(origin.packageJson), entry);
+  return within === ".." || within.startsWith(`..${sep}`) || isAbsolute(within)
+    ? origin.source
+    : entry;
+}
+
+function hasOrigins(extensions: readonly Extension[]): extensions is readonly Extension[] & {
+  readonly [originKey]: BindingOrigins;
+} {
+  return Object.hasOwn(extensions, originKey);
+}
+
+function resolveInstalled(packageName: string, importer: string): string | undefined {
+  try {
+    return Bun.resolveSync(packageName, dirname(importer));
+  } catch (error) {
+    // A valid package can expose only subpaths. In that case keep the known defining source.
+    if (
+      Predicate.hasProperty(error, "code") &&
+      (error.code === "ERR_MODULE_NOT_FOUND" || error.code === "MODULE_NOT_FOUND")
+    )
+      return;
+    throw error;
+  }
+}
 
 export interface LakeDefinition {
   readonly name?: string;
@@ -127,9 +208,23 @@ export const readLakeDefinition = Effect.fnUntraced(function* (workspace: string
     lakeWireVersion,
     extensions: [],
   };
-  for (const binding of definition.extensions)
-    info.extensions.push(yield* infoFor(binding, null, null));
-  return { config: { name, extensions: definition.extensions }, info };
+  const extensions = [...definition.extensions];
+  const origins = new Map<Extension, ModuleOrigin>();
+  for (const binding of extensions) {
+    const details = yield* infoFor(binding, null, null);
+    info.extensions.push(details.info);
+    if (details.info.source !== null) {
+      const { source, packageJson: manifest } = details.info;
+      origins.set(binding, {
+        importer: source,
+        source,
+        packageJson: manifest,
+        packageName: details.packageName,
+      });
+    }
+  }
+  Object.defineProperty(extensions, originKey, { value: origins });
+  return { config: { name, extensions }, info };
 });
 
 export const readWorkspace = Effect.fnUntraced(function* (directory: string) {
@@ -150,6 +245,7 @@ export const readWorkspace = Effect.fnUntraced(function* (directory: string) {
     extensions: [],
   };
   const extensions: Extension[] = [];
+  const origins = new Map<Extension, ModuleOrigin>();
   for (const specifier of config.extensions) {
     const location =
       isAbsolute(specifier) || specifier.startsWith(".")
@@ -158,22 +254,36 @@ export const readWorkspace = Effect.fnUntraced(function* (directory: string) {
     const mod = yield* importModule(pathToFileURL(location).href);
     const parsed = yield* Schema.decodeUnknownEffect(Schema.Struct({ default: extension }))(mod);
     extensions.push(parsed.default);
-    info.extensions.push(yield* infoFor(parsed.default, specifier, location));
+    const details = yield* infoFor(parsed.default, specifier, location);
+    info.extensions.push(details.info);
+    origins.set(parsed.default, {
+      importer: location,
+      source: details.info.source,
+      packageJson: details.info.packageJson,
+      packageName: details.packageName,
+    });
   }
+  Object.defineProperty(extensions, originKey, { value: origins });
   return { config, extensions, info };
 });
 
-const infoFor = Effect.fnUntraced(function* (
+const infoFor = Effect.fnUntraced(function* <Module extends string | null>(
   binding: Extension,
   specifier: string | null,
-  module: string | null,
+  module: Module,
 ) {
   const source = binding.source === undefined ? module : fileURLToPath(binding.source);
-  const metadata = source === null ? noPackage : yield* sourcePackage(source);
-  return { name: binding.name, specifier, module, source, ...metadata };
+  const { packageName, ...metadata } = source === null ? noPackage : yield* sourcePackage(source);
+  return { info: { name: binding.name, specifier, module, source, ...metadata }, packageName };
 });
 
-const noPackage = { packageJson: null, version: null, readme: null, description: null } as const;
+const noPackage = {
+  packageName: undefined,
+  packageJson: null,
+  version: null,
+  readme: null,
+  description: null,
+} as const;
 
 const sourcePackage = Effect.fnUntraced(function* (source: string) {
   let directory = dirname(source);
@@ -183,6 +293,7 @@ const sourcePackage = Effect.fnUntraced(function* (source: string) {
       const metadata = yield* readJson(packageJson, packageMetadata);
       const readme = join(directory, "README.md");
       return {
+        packageName: metadata.name,
         packageJson,
         version: metadata.version ?? null,
         description: metadata.description ?? null,

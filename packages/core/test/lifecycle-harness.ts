@@ -9,6 +9,8 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { createActivationHost } from "../src/runtime/activation-host.ts";
 import { Bins } from "../src/runtime/executables.ts";
+import { promiseInvocations } from "../src/runtime/invocation-interop.ts";
+import { createServiceProjection } from "../src/runtime/service-projection.ts";
 import { createRegistrations } from "../src/runtime/store-events-construction.ts";
 
 /** A clock and a parked drain at the activation seam; database recovery uses a real runner. */
@@ -29,6 +31,11 @@ export function lifecycleHarness(holdScheduler = true) {
   const order: string[] = [];
   const drain = Promise.withResolvers<void>();
   const lifecycle = createActivationHost({
+    projections: createServiceProjection(
+      promiseInvocations(runtime.context.env),
+      () => runtime.graph.inTransaction,
+    ),
+    report() {},
     context: {
       ...runtime.context,
       resource(resource) {
