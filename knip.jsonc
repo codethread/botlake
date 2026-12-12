@@ -8,6 +8,8 @@
         "scripts/release/homebrew/{build,bundle}.ts",
         "scripts/mail-graph/!({fixture,peers}).ts",
         "scripts/profiling/ts-hotpaths.ts",
+        // Spawned by scripts/plugin-startup.ts as one fresh process per sample.
+        "scripts/plugin-startup/probe.ts",
         "cli/crates/custody/proof/{run,probe}.ts",
         // Installed as the external lake's startup entry by the cutover rehearsal.
         "tests/blackbox/fixtures/cutover/linked-consumer/lake.ts",
