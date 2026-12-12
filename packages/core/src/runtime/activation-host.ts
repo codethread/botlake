@@ -10,7 +10,7 @@ import { orderExtensions } from "./activation-registry.ts";
 import type { Context, Extension, Resource } from "./context.ts";
 import { failureValue, failureValues } from "./effect-bridge.ts";
 import type { StoreLake } from "./extension-definition.ts";
-import { operationRegistrars } from "./operations.ts";
+import { operationRegistrars, type NativeOperation } from "./operations.ts";
 import { makeShutdownBudget } from "./shutdown-budget.ts";
 
 interface LakeLifecycle {
@@ -20,18 +20,20 @@ interface LakeLifecycle {
   collecting(): void;
   beginStart(): void;
   ready(): void;
+  registerNative(this: void, op: NativeOperation): void;
   startScheduler(scope: Scope.Scope): void;
   readonly scheduler: DrainOwner;
   readonly invocations: DrainOwner;
   stopping(): void;
-  drainEvents(): void | Promise<void>;
+  readonly drainEvents: Effect.Effect<void>;
+  readonly closeEvents: Effect.Effect<void>;
   closeStore(): void;
 }
 
 interface DrainOwner {
   readonly name: string;
   revoke(): void;
-  join(): void | Promise<void>;
+  readonly join: Effect.Effect<void, unknown>;
   abandon(): readonly Error[];
 }
 
@@ -92,10 +94,8 @@ export function createActivationHost(lake: LakeLifecycle) {
     owners.length = 0;
     errors.push(
       ...(yield* budget.finalize("lake scope", Scope.close(scope, exit))),
-      ...(yield* budget.finalize(
-        "store event delivery",
-        legacyAction(() => lake.drainEvents()),
-      )),
+      ...(yield* budget.finalize("store event delivery", lake.drainEvents)),
+      ...(yield* budget.finalize("store event scope", lake.closeEvents)),
     );
     const stored = yield* Effect.exit(
       Effect.sync(() => {
@@ -108,11 +108,7 @@ export function createActivationHost(lake: LakeLifecycle) {
       return yield* Effect.fail(new AggregateError(errors, "Resource shutdown failed"));
 
     function drain(owner: DrainOwner) {
-      return budget.drain(
-        owner.name,
-        legacyAction(() => owner.join()),
-        () => owner.abandon(),
-      );
+      return budget.drain(owner.name, owner.join, () => owner.abandon());
     }
   });
 
@@ -172,9 +168,7 @@ export function createActivationHost(lake: LakeLifecycle) {
           Scope.provide(extensionScope)(
             native.activate({
               ...store,
-              ...operationRegistrars((op) => {
-                lake.context.register(op);
-              }),
+              ...operationRegistrars(lake.registerNative),
               id: lake.context.graph.lakeId,
               workspace: lake.context.workspace,
               onStart(work) {

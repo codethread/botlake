@@ -29,5 +29,8 @@ export const invocationSchema = z.compile(
 );
 
 export const workerMessageSchema = z.compile(
-  z.union([invocationSchema, z.strictObject({ cancel: z.string() })]),
+  z.union([
+    invocationSchema.safeExtend({ invocation_id: z.string().min(1) }),
+    z.strictObject({ cancel: z.string() }),
+  ]),
 );

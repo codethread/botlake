@@ -1,5 +1,6 @@
 import { Fault } from "../core/json.ts";
-import type { Context, Extension, Invocation, Op } from "./context.ts";
+import type { Context, Extension, Invocation } from "./context.ts";
+import type { RegisteredOperation } from "./operations.ts";
 
 /** Terse botlake primer to inject into session context */
 export const brief = [
@@ -36,7 +37,7 @@ export function priming(additions: Record<string, PrimerAddition>): Extension {
 
 export function validatePriming(
   additions: ReadonlyMap<string, PrimerAddition> | undefined,
-  operations: ReadonlyMap<string, Op>,
+  operations: ReadonlyMap<string, RegisteredOperation>,
 ): void {
   if (additions === undefined) return;
 
@@ -49,14 +50,18 @@ export function validatePriming(
 
 export function operationPrimer(
   additions: ReadonlyMap<string, PrimerAddition> | undefined,
-  operation: Op,
+  operation: RegisteredOperation,
   ctx: Context,
-  invocation: Invocation,
+  invocation: Omit<Invocation, "signal">,
+  signal?: AbortSignal,
 ): string {
   const configured = additions?.get(operation.name);
   let result: string | undefined;
   if (typeof configured === "function") {
-    const callbackResult: unknown = configured(ctx, invocation);
+    const callbackResult: unknown = configured(ctx, {
+      ...invocation,
+      signal: signal ?? AbortSignal.any([]),
+    });
     if (typeof callbackResult !== "string")
       throw new Fault("priming", `Primer callback for ${operation.name} must return a string`);
     result = callbackResult;

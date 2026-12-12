@@ -113,7 +113,6 @@ packages/core/src/runtime/eval.ts
 packages/core/src/runtime/host.ts
 packages/core/src/runtime/protocol.ts
 packages/core/src/runtime/runner.ts
-packages/core/src/runtime/runtime.ts
 packages/core/src/runtime/worker.ts
 
 # packages/native-session

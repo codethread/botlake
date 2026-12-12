@@ -1,6 +1,6 @@
-import { AsyncLocalStorage } from "node:async_hooks";
-
-import { z } from "zod";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import { Fault, requireValue } from "../core/json.ts";
 import type { Graph } from "../core/store.ts";
@@ -8,15 +8,20 @@ import type { Scheduler } from "../wakes/scheduler.ts";
 import { createActivationHost } from "./activation-host.ts";
 import type { Clock } from "./clock.ts";
 import { parseArgs, type Command } from "./command-line.ts";
-import type { Context, Invocation, Op, Peers, Processes, Extension } from "./context.ts";
-import {
-  isStream,
-  runLakeEffect,
-  runLakeObserver,
-  runSignalledLakeEffect,
-} from "./effect-bridge.ts";
+import type { Context, Invocation, Peers, Processes, Extension } from "./context.ts";
+import { runLakeEffect } from "./effect-bridge.ts";
+import { observerDelivery } from "./event-delivery.ts";
 import { Bins } from "./executables.ts";
+import {
+  captureLegacyObserverEnv,
+  legacyEnvironment,
+  stoppedRuntime,
+  unavailablePeer,
+  unavailableProcess,
+} from "./invocation-interop.ts";
+import { createInvocations } from "./invocations.ts";
 import { operationPrimer, validatePriming } from "./operation-primers.ts";
+import { executeNative, type RegisteredOperation } from "./operations.ts";
 import { selectPeerCustody } from "./peer-custody-construction.ts";
 import {
   createRegistrations,
@@ -26,40 +31,31 @@ import {
 } from "./store-events-construction.ts";
 import { constructScheduler, selectClock } from "./wake-construction.ts";
 
-const operationNameSchema = z.compile(z.string().trim().min(1));
-const identitySchema = z.compile(z.string().trim().min(1, "Identity must not be blank"));
-const argvSchema = z.compile(z.array(z.string()));
+const nonBlank = Schema.decodeUnknownSync(Schema.NonEmptyString);
+const parseArgv = Schema.decodeUnknownSync(Schema.Array(Schema.String));
 
 const unavailable: Processes = {
-  launch: () => Promise.reject(new Fault("process", "Botlake custody is unavailable")),
-  get: () => Promise.reject(new Fault("process", "Botlake custody is unavailable")),
-  listOwned: () => Promise.reject(new Fault("process", "Botlake custody is unavailable")),
-  cancel: () => Promise.reject(new Fault("process", "Botlake custody is unavailable")),
-  acknowledge: () => Promise.reject(new Fault("process", "Botlake custody is unavailable")),
+  launch: unavailableProcess,
+  get: unavailableProcess,
+  listOwned: unavailableProcess,
+  cancel: unavailableProcess,
+  acknowledge: unavailableProcess,
 };
 
 export { isStream } from "./effect-bridge.ts";
-
-interface UnaryWork {
-  readonly name: string;
-  readonly requestId: string;
-  readonly settled: Promise<void>;
-}
 
 export class Runtime {
   readonly graph: Graph;
   readonly scheduler: Scheduler;
   readonly context: Context;
   readonly errors: unknown[] = [];
-  private readonly invocationEnv = new AsyncLocalStorage<Context["env"]>();
+  private readonly invocationEnv = legacyEnvironment();
   private readonly registrations: ReturnType<typeof createRegistrations>;
   private readonly activation: ReturnType<typeof createActivationHost>;
   private startRequested = false;
-  private readonly stopInvocations = new AbortController();
-  private readonly unaryWork = new Set<UnaryWork>();
-  private readonly stopEvents = new AbortController();
   private shutdown: Promise<void> | undefined;
-  private eventQueue: Promise<void> | undefined;
+  private readonly invocations: ReturnType<typeof createInvocations>;
+  private readonly storeDelivery: ReturnType<typeof observerDelivery>;
   private phase: "registering" | "starting" | "ready" | "stopping" | "stopped" = "registering";
 
   constructor(options: {
@@ -80,6 +76,7 @@ export class Runtime {
     const report = (error: unknown) => {
       this.errors.push(error);
     };
+    this.storeDelivery = observerDelivery(report);
     this.graph = constructStore(
       options.database,
       clock,
@@ -104,25 +101,14 @@ export class Runtime {
       clock,
       report,
       enqueue: (action) => {
-        const signal = this.stopEvents.signal;
-        if (signal.aborted) return;
-        const pending = (this.eventQueue ?? Promise.resolve()).then(() => {
-          if (signal.aborted) return;
-          return runLakeObserver(action, signal, (cause) => {
-            report(new Error("Store event delivery failed", { cause }));
-          });
-        });
-        this.eventQueue = pending;
-        void pending.then(() => {
-          if (this.eventQueue === pending) this.eventQueue = undefined;
-        });
+        this.storeDelivery.enqueue(captureLegacyObserverEnv(invocationEnv, action));
       },
       collecting: () => {
         this.collecting();
       },
       validate: {
         opName: (name) => {
-          operationNameSchema.parse(name);
+          nonBlank(name.trim());
         },
       },
     });
@@ -138,8 +124,8 @@ export class Runtime {
       ...selectPeerCustody(options, {
         processes: unavailable,
         peers: () => ({
-          resolve: () => Promise.reject(new Fault("peer", "Peer routing is unavailable")),
-          call: () => Promise.reject(new Fault("peer", "Peer routing is unavailable")),
+          resolve: unavailablePeer,
+          call: unavailablePeer,
           watch() {
             throw new Fault("peer", "Peer routing is unavailable");
           },
@@ -148,6 +134,7 @@ export class Runtime {
       ...this.registrations.callbacks,
     } satisfies Context;
     this.context = context;
+    this.invocations = createInvocations(clock, invocationEnv, context, report);
     this.activation = createActivationHost({
       context,
       resources: this.registrations.resources,
@@ -163,6 +150,7 @@ export class Runtime {
         activated = true;
         this.phase = "ready";
       },
+      registerNative: this.registrations.register,
       startScheduler: (scope) => {
         this.scheduler.start(scope);
       },
@@ -171,36 +159,17 @@ export class Runtime {
         revoke: () => {
           this.scheduler.revoke();
         },
-        join: () => this.scheduler.stop(),
+        join: Effect.tryPromise((_signal) => this.scheduler.stop()),
         abandon: () => this.scheduler.abandon(),
       },
       stopping: () => {
         this.phase = "stopping";
         this.registrations.revokeStoreObservers();
       },
-      invocations: {
-        name: "unary invocations",
-        revoke: () => {
-          this.stopInvocations.abort(
-            new Fault("drained", "Lake invocation was interrupted by drain"),
-          );
-        },
-        join: () => {
-          if (this.unaryWork.size === 0) return;
-          return Promise.all([...this.unaryWork].map(({ settled }) => settled)).then(() => {});
-        },
-        abandon: () => {
-          const pending = [...this.unaryWork];
-          this.unaryWork.clear();
-          return pending.map(
-            ({ name, requestId }) =>
-              new Error(`Shutdown abandoned unary invocation ${name} (${requestId})`),
-          );
-        },
-      },
-      drainEvents: () => this.drainEvents(),
+      invocations: { name: "invocations", ...this.invocations },
+      drainEvents: this.storeDelivery.drain,
+      closeEvents: this.storeDelivery.close,
       closeStore: () => {
-        this.stopEvents.abort();
         this.registrations.events.close();
         try {
           this.graph.close();
@@ -210,17 +179,20 @@ export class Runtime {
       },
     });
 
-    this.registrations.bins.registerOperation((op) => {
-      this.context.register(op);
-    });
+    this.registrations.bins.registerOperation(this.registrations.register);
     registerStoreEvents(this.context, this.registrations.events);
+    void runLakeEffect(this.storeDelivery.start);
   }
 
-  async start(extensions: Extension[]): Promise<void> {
-    this.collecting();
-    if (this.startRequested) throw new Fault("lifecycle", "Runtime startup already requested");
-    this.startRequested = true;
-    await runLakeEffect(this.activation.start([...extensions]));
+  start(extensions: Extension[]): Promise<void> {
+    return runLakeEffect(
+      Effect.suspend(() => {
+        this.collecting();
+        if (this.startRequested) throw new Fault("lifecycle", "Runtime startup already requested");
+        this.startRequested = true;
+        return this.invocations.start.pipe(Effect.andThen(this.activation.start([...extensions])));
+      }),
+    );
   }
 
   discovery(
@@ -240,23 +212,26 @@ export class Runtime {
     } = {},
   ): unknown {
     const env = { lake: this.context.env.lake, bl: { ...options.env } };
-    const invocation = this.createInvocation(options, null);
-    return this.invocationEnv.run(env, () => this.discover(name, tier, path, invocation));
+    const invocation = this.invocationFacts(options, null);
+    return this.invocationEnv.run(env, () =>
+      this.discover(name, tier, path, invocation, options.signal),
+    );
   }
 
   private discover(
     name: string | undefined,
     tier: string,
     path: string[],
-    invocation: Invocation,
+    invocation: Omit<Invocation, "signal">,
+    signal?: AbortSignal,
   ): unknown {
-    invocation.signal.throwIfAborted();
+    signal?.throwIfAborted();
     if (tier !== "help" && name === undefined)
       throw new Fault("discovery", `${tier} requires an operation: bl ${tier} OP`);
     if (tier === "schema" && path.length > 0)
       throw new Fault("discovery", "Schemas describe an entire operation: bl schema OP");
     const cliOps = [...this.registrations.ops.values()].filter(
-      (op): op is Op & { cli: Command } => op.cli !== undefined,
+      (op): op is RegisteredOperation & { cli: Command } => op.cli !== undefined,
     );
     const ops =
       name === undefined
@@ -280,7 +255,10 @@ export class Runtime {
             ...scope,
             cli:
               name === undefined ? { description: command.description } : discloseCommand(command),
-            stream: op.stream,
+            stream:
+              path[0] !== undefined && executeNative in op
+                ? (op.streamCommands?.has(path[0]) ?? op.stream)
+                : op.stream,
             deadline: op.deadline,
           };
         case "schema":
@@ -303,6 +281,7 @@ export class Runtime {
                     op,
                     this.context,
                     invocation,
+                    signal,
                   )
                 : `No runbook is declared for ${[op.name, ...path].join(" ")}.`,
           };
@@ -311,7 +290,7 @@ export class Runtime {
       }
     });
   }
-  async invoke(
+  invoke(
     name: string,
     input: unknown,
     options: {
@@ -330,189 +309,75 @@ export class Runtime {
       onText?: () => void;
     } = {},
   ): Promise<unknown> {
-    const began = this.context.clock.now();
+    return runLakeEffect(
+      Effect.suspend(() => {
+        const began = this.context.clock.now();
+        if (this.phase !== "ready") throw new Fault("lifecycle", "Runtime is not ready");
+        const payloadSlots = Object.keys(options.payloads ?? {});
+        if (payloadSlots.length > 0 && (metaOps.has(name) || options.argv !== true))
+          throw new Fault("payload", `Unused payload: ${payloadSlots.join(", ")}`);
 
-    if (this.phase !== "ready") throw new Fault("lifecycle", "Runtime is not ready");
-    const payloadSlots = Object.keys(options.payloads ?? {});
-    if (payloadSlots.length > 0 && (metaOps.has(name) || options.argv !== true))
-      throw new Fault("payload", `Unused payload: ${payloadSlots.join(", ")}`);
+        if (metaOps.has(name)) {
+          const path = Array.isArray(input)
+            ? [...parseArgv(input)]
+            : typeof input === "string"
+              ? [input]
+              : [];
+          return Effect.succeed(this.discovery(path[0], name, path.slice(1), options));
+        }
 
-    if (metaOps.has(name)) {
-      const path = Array.isArray(input)
-        ? argvSchema.parse(input)
-        : typeof input === "string"
-          ? [input]
-          : [];
-      return this.discovery(path[0], name, path.slice(1), options);
-    }
+        const args = options.argv === true ? stringArgv(input) : undefined;
+        if (args?.at(-1) === "--help" || args?.at(-1) === "-h") {
+          const path = args.slice(0, -1);
+          if (path.some((part) => part.startsWith("-")) || payloadSlots.length > 0)
+            throw new Fault(
+              "argv",
+              "Use help OP [SUBCOMMAND...] without operation flags or payloads",
+            );
+          return Effect.succeed(this.discovery(name, "help", path, options));
+        }
 
-    if (options.argv === true) {
-      const args = zStringArray(input);
-      if (args.at(-1) === "--help" || args.at(-1) === "-h") {
-        const path = args.slice(0, -1);
-        if (path.some((part) => part.startsWith("-")) || payloadSlots.length > 0)
-          throw new Fault(
-            "argv",
-            "Use help OP [SUBCOMMAND...] without operation flags or payloads",
-          );
-        return this.discovery(name, "help", path, options);
-      }
-    }
-
-    const op = requireValue(this.registrations.ops.get(name), `Unknown op: ${name}`);
-    const env = { lake: this.context.env.lake, bl: { ...options.env } };
-    const timeout = options.timeoutMs ?? (op.deadline === "unbounded" ? null : 30000);
-    if (timeout !== null && (!Number.isFinite(timeout) || timeout <= 0))
-      throw new Fault("deadline", "Deadline must be positive");
-
-    const controller = new AbortController();
-    const callerSignal =
-      options.signal === undefined
-        ? controller.signal
-        : AbortSignal.any([controller.signal, options.signal]);
-    // Legacy streams still finish or disconnect through their existing iterator path.
-    const signal = op.stream
-      ? callerSignal
-      : AbortSignal.any([callerSignal, this.stopInvocations.signal]);
-    const deadline = timeout === null ? null : began + timeout;
-
-    let rejectAbort: (() => void) | undefined;
-    const expired = new Promise<never>((_, reject) => {
-      rejectAbort = () => {
-        reject(
-          signal.reason instanceof Error
-            ? signal.reason
-            : new Fault("cancelled", "Invocation aborted", String(signal.reason)),
-        );
-      };
-      signal.addEventListener("abort", rejectAbort, { once: true });
-      if (signal.aborted) rejectAbort();
-    });
-
-    const cancelTimer =
-      deadline === null
-        ? undefined
-        : this.context.clock.arm(deadline, () => {
-            controller.abort(new Fault("deadline", `Op deadline exceeded: ${name}`));
-          });
-    if (deadline !== null && this.context.clock.now() >= deadline)
-      controller.abort(new Fault("deadline", `Op deadline exceeded: ${name}`));
-
-    const clock = this.context.clock;
-    function withinDeadline(): void {
-      if (deadline !== null && clock.now() >= deadline)
-        throw new Fault("deadline", `Op deadline exceeded: ${name}`);
-    }
-    const cancel = (): void => {
-      cancelTimer?.();
-      if (rejectAbort !== undefined) signal.removeEventListener("abort", rejectAbort);
-    };
-
-    try {
-      const result = await Promise.race([
-        (async () => {
-          const payload =
-            options.argv === true
-              ? await runSignalledLakeEffect(
+        const op = requireValue(this.registrations.ops.get(name), `Unknown op: ${name}`);
+        const timeout = options.timeoutMs ?? (op.deadline === "unbounded" ? null : 30_000);
+        if (timeout !== null && (!Number.isFinite(timeout) || timeout <= 0))
+          throw new Fault("deadline", "Deadline must be positive");
+        const deadline = timeout === null ? null : began + timeout;
+        return this.invocations.invoke({
+          op,
+          invocation: this.invocationFacts(options, deadline),
+          env: { lake: this.context.env.lake, bl: { ...options.env } },
+          signal: options.signal,
+          input:
+            args === undefined
+              ? Effect.succeed(input)
+              : Effect.suspend(() =>
                   parseArgs(
                     requireValue(op.cli, `Operation ${name} accepts JSON input only`),
-                    zStringArray(input),
+                    args,
                     options.payloads,
                   ),
-                  signal,
-                )
-              : input;
-          signal.throwIfAborted();
-          const call: Invocation = {
-            ...this.createInvocation(options, deadline, signal),
-            output: {
-              format: options.outputFormat ?? "auto",
-              text(value) {
-                if (!op.stream) signal.throwIfAborted();
-                options.onText?.();
-                return value;
-              },
-            },
-          };
-          const invoke = () => op.invoke(payload, this.context, call);
-          return this.invocationEnv.run(env, () =>
-            op.stream ? invoke() : this.runUnary(name, call.requestId, invoke),
-          );
-        })(),
-        expired,
-      ]);
-      if (!op.stream) signal.throwIfAborted();
-      withinDeadline();
-
-      if (isStream(result)) {
-        const invocationEnv = this.invocationEnv;
-        const iterator = invocationEnv.run(env, () => result[Symbol.asyncIterator]());
-        const errors = this.errors;
-        async function* timed(): AsyncGenerator {
-          try {
-            while (true) {
-              const next = await Promise.race([
-                invocationEnv.run(env, () => iterator.next()),
-                expired,
-              ]);
-              withinDeadline();
-              if (next.done === true) break;
-              yield next.value;
-            }
-          } finally {
-            cancel();
-            controller.abort(new Fault("cancelled", "Stream closed"));
-            try {
-              await invocationEnv.run(env, () => iterator.return?.());
-            } catch (error) {
-              errors.push(error);
-            }
-          }
-        }
-        return timed();
-      }
-
-      cancel();
-      return result;
-    } catch (error) {
-      cancel();
-      throw error;
-    }
+                ),
+          onText: options.onText,
+        });
+      }),
+    );
   }
 
-  async drain(): Promise<void> {
-    await this.scheduler.drain();
-    await this.drainEvents();
-  }
-
-  private drainEvents(): void | Promise<void> {
-    return this.eventQueue?.then(() => this.drainEvents());
+  drain(): Promise<void> {
+    return this.scheduler.drain().then(() => runLakeEffect(this.storeDelivery.drain));
   }
 
   stop(): Promise<void> {
-    if (this.phase === "stopped") return Promise.resolve();
+    if (this.phase === "stopped") return stoppedRuntime();
     if (this.shutdown !== undefined) return this.shutdown;
-    const done = Promise.withResolvers<void>();
-    this.shutdown = done.promise;
-    void runLakeEffect(this.activation.stop()).then(done.resolve, done.reject);
+    // Install the shared Promise before shutdown calls synchronous revokers that may reenter.
+    const done = Deferred.makeUnsafe<void, AggregateError>();
+    this.shutdown = runLakeEffect(Deferred.await(done));
+    void runLakeEffect(Deferred.into(this.activation.stop(), done));
     return this.shutdown;
   }
 
   // -- Private helpers --
-
-  private async runUnary(name: string, requestId: string, invoke: () => Promise<unknown>) {
-    // Admission precedes calling user code, which may synchronously reenter Runtime.stop().
-    // Caller cancellation races only the reply; this record belongs to actual settlement.
-    const done = Promise.withResolvers<void>();
-    const work = { name, requestId, settled: done.promise };
-    this.unaryWork.add(work);
-    try {
-      return await invoke();
-    } finally {
-      this.unaryWork.delete(work);
-      done.resolve();
-    }
-  }
 
   private stopAfterDefect(): void {
     void this.stop().catch((error: unknown) => {
@@ -520,7 +385,7 @@ export class Runtime {
     });
   }
 
-  private createInvocation(
+  private invocationFacts(
     options: {
       identity?: string;
       env?: Record<string, string | undefined>;
@@ -533,19 +398,14 @@ export class Runtime {
       outputFormat?: Invocation["output"]["format"];
     },
     deadline: number | null,
-    signal = options.signal ?? new AbortController().signal,
-  ): Invocation {
+  ): Omit<Invocation, "signal"> {
     const actor = options.env?.["BL_ACTOR"]?.trim();
-    const identity =
-      options.identity === undefined
-        ? actor === undefined || actor.length === 0
-          ? null
-          : actor
-        : identitySchema.parse(options.identity);
+    const explicit = options.identity?.trim();
+    if (explicit === "") throw new TypeError("Identity must not be blank");
+    const identity = explicit ?? (actor === undefined || actor.length === 0 ? null : actor);
 
     return {
       identity,
-      signal,
       deadline,
       requestId: options.requestId ?? crypto.randomUUID(),
       cwd: options.cwd ?? this.context.workspace,
@@ -598,8 +458,10 @@ function discloseCommand(command: Command): Command {
   };
 }
 
-function zStringArray(input: unknown): string[] {
-  const parsed = argvSchema.safeParse(input);
-  if (!parsed.success) throw new Fault("argv", "Expected string argv");
-  return parsed.data;
+function stringArgv(input: unknown): string[] {
+  try {
+    return [...parseArgv(input)];
+  } catch {
+    throw new Fault("argv", "Expected string argv");
+  }
 }

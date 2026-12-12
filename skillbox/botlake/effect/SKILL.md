@@ -127,7 +127,7 @@ Publishing is half of it. Check that:
 - a late write checks that its route is still selected, with nothing yielding between the check and the write. In `extensions/references/src/sync.ts` the request and the route share one signal (`:236`), which is checked after the read (`:244`) and before the synchronous write (`:275`).
 - shutdown has the same order: refuse new work and revoke every owner, and only then join.
 
-Deadlines have the same trap. `timeoutOrElse` and `raceFirst` also wait for the loser's finalizers, so a 5 ms timeout over a step with 150 ms of cleanup answers after 150 ms. Core owns a caller's deadline. For a unary call it answers on time and does not wait for the handler (`packages/core/src/runtime/runtime.ts:385` timer, `:404` race). For a stream being read, it reports the deadline only after its `return()` attempt, and if `return()` rejects the iterator may still be open (`:447–454`). The planned API answers streams on time too. Trace when the caller's answer is sent separately from when the work ends.
+Deadlines have the same trap. `timeoutOrElse` and `raceFirst` wait for the loser's finalizers, so a 5 ms timeout over a step with 150 ms of cleanup answers after 150 ms. Core owns caller deadlines in [`invocations.ts`](../../../packages/core/src/runtime/invocations.ts): it races the observations, not the handler fiber or stream scope. Trace when the caller's answer is sent separately from when the work ends.
 
 ### 4. A wait that matters is a wake row
 

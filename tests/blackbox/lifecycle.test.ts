@@ -500,6 +500,7 @@ test("a legacy stream yields a won item when the caller disconnects in the same 
   const controller = new AbortController();
   const entered = Promise.withResolvers<void>();
   const item = Promise.withResolvers<IteratorResult<string>>();
+  const closeEntered = Promise.withResolvers<void>();
   let returned = 0;
   try {
     await runtime.start([
@@ -521,6 +522,7 @@ test("a legacy stream yields a won item when the caller disconnects in the same 
                     },
                     async return() {
                       returned++;
+                      closeEntered.resolve();
                       return { done: true, value: undefined } as const;
                     },
                   };
@@ -543,11 +545,12 @@ test("a legacy stream yields a won item when the caller disconnects in the same 
     expect(await next).toEqual({ done: false, value: "won" });
     expect(returned).toBe(0);
     await iterator.return?.();
+    await closeEntered.promise;
     expect(returned).toBe(1);
   } finally {
     await runtime.stop();
   }
-});
+}, 5000);
 
 test("runner revokes owners before aborting admitted unary work and waits for settlement", async () => {
   const host = await system();

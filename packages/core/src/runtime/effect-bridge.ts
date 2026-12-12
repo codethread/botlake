@@ -2,7 +2,6 @@ import type { StandardSchemaV1 } from "@standard-schema/spec";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
 
 import { encode, Fault, isFault } from "../core/json.ts";
@@ -28,45 +27,11 @@ export async function runSignalledLakeEffect<A, E>(
   throw failureValue(exit.cause);
 }
 
-/** Observer shutdown ignores interruption, not defects that happen after revocation. */
-export async function runLakeObserver(
-  work: Effect.Effect<void>,
-  signal: AbortSignal,
-  report: (error: unknown) => void,
-): Promise<void> {
-  const exit = await Effect.runPromiseExit(work, { signal });
-  if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause))
-    report(failureValue(exit.cause));
-}
-
 /** Classify a refusal only after the synchronous operation has unwound. */
 export function attemptFault<A>(work: () => A) {
   return Effect.try(work).pipe(
     Effect.catchTag("UnknownError", ({ cause }) =>
       isFault(cause) ? Effect.fail(cause) : Effect.die(cause),
-    ),
-  );
-}
-
-/** Legacy observers may return a foreign promise with no cancellation protocol. */
-export function legacyObserver(
-  run: () => unknown,
-  report: (error: unknown) => void,
-): Effect.Effect<void> {
-  return Effect.suspend(() => {
-    const value = run();
-    if (Effect.isEffect(value))
-      return Effect.die(new TypeError("Legacy observer returned an Effect"));
-    return Predicate.isPromiseLike(value)
-      ? Effect.asVoid(Effect.tryPromise((_signal) => value))
-      : Effect.void;
-  }).pipe(
-    Effect.catchCause((cause) =>
-      Cause.hasInterruptsOnly(cause)
-        ? Effect.void
-        : Effect.sync(() => {
-            report(failureValue(cause));
-          }),
     ),
   );
 }

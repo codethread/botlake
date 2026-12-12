@@ -6,6 +6,10 @@ All notable changes to Botlake CLI are documented in this file.
 
 ### Added
 
+- Stream native operation output in bl (unrelea)
+
+  Native operations can declare a stream. bl prints each JSON item as it arrives; schema discovery describes individual items.
+
 - Discover native unary operations in bl (unrelea)
 
   When a lake selects a native operation, bl uses its declared input schema for arguments, help and schema discovery. JSON-only operations remain callable with --input and are hidden from help.
@@ -17,6 +21,10 @@ All notable changes to Botlake CLI are documented in this file.
   Invalid graph inputs, such as a whitespace-only node title, have new diagnostic text. Error codes and structured details are unchanged.
 
 ### Fixed
+
+- Honor streaming operation deadlines (unrelea)
+
+  A connected caller gets the deadline error even when a stream is stuck producing its next item. Items already delivered are preserved, and the caller does not wait for cleanup.
 
 - Notify the starter when a managed agent run fails (unrelea)
 

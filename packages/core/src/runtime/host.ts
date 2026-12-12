@@ -19,13 +19,17 @@ const botlakeSocket = socketPathSchema.parse(Bun.argv[3]);
 
 const members = new Map<string, Member>();
 
-const streams = new Map<string, { member: Member; socket: Bun.Socket<Connection> }>();
+const streams = new Map<
+  string,
+  { invocationId: string; member: Member; socket: Bun.Socket<Connection> }
+>();
 
 const encoder = new TextEncoder();
 
 const frameSchema = z.compile(
   z.object({
     request_id: z.string().optional(),
+    invocation_id: z.string().optional(),
     frame: z.string().optional(),
     end: z.boolean().optional(),
     ready: z.boolean().optional(),
@@ -66,6 +70,7 @@ interface Connection {
   offset: number;
   ending: boolean;
   handled: boolean;
+  requestId?: string;
 }
 
 const server = Bun.listen<Connection>({
@@ -105,11 +110,12 @@ const server = Bun.listen<Connection>({
       client.terminate();
     },
     close(client) {
-      for (const [id, stream] of streams)
-        if (stream.socket === client) {
-          stream.member.worker.postMessage({ cancel: id });
-          streams.delete(id);
-        }
+      const id = client.data.requestId;
+      if (id === undefined) return;
+      const stream = streams.get(id);
+      if (stream?.socket !== client) return;
+      streams.delete(id);
+      stream.member.worker.postMessage({ cancel: stream.invocationId });
     },
   },
 });
@@ -171,8 +177,10 @@ async function handle(client: Bun.Socket<Connection>, line: string): Promise<voi
   await member.ready;
 
   if (streams.has(parsed.request_id)) throw new Fault("request", "Duplicate active request ID");
-  streams.set(parsed.request_id, { member, socket: client });
-  member.worker.postMessage(parsed);
+  const invocationId = crypto.randomUUID();
+  client.data.requestId = parsed.request_id;
+  streams.set(parsed.request_id, { invocationId, member, socket: client });
+  member.worker.postMessage({ ...parsed, invocation_id: invocationId });
 }
 async function start(workspace: string, env: Record<string, string>): Promise<Member> {
   if (members.has(workspace)) throw new Fault("member", "Workspace is already running");
@@ -228,13 +236,12 @@ async function start(workspace: string, env: Record<string, string>): Promise<Me
 
     if (message.request_id !== undefined) {
       const stream = streams.get(message.request_id);
-      if (message.frame !== undefined && stream !== undefined) write(stream.socket, message.frame);
+      if (stream?.member !== member || stream.invocationId !== message.invocation_id) return;
+      if (message.frame !== undefined) write(stream.socket, message.frame);
       if (message.end === true) {
-        if (stream !== undefined) {
-          stream.socket.data.ending = true;
-          flush(stream.socket);
-        }
         streams.delete(message.request_id);
+        stream.socket.data.ending = true;
+        flush(stream.socket);
       }
     }
   });

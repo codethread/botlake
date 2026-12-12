@@ -40,6 +40,7 @@ export function lifecycleHarness(holdScheduler = true) {
     collecting() {},
     beginStart() {},
     ready() {},
+    registerNative: registration.register,
     startScheduler() {},
     stopping() {
       order.push("admission closed");
@@ -49,11 +50,10 @@ export function lifecycleHarness(holdScheduler = true) {
       revoke() {
         order.push("scheduler revoke");
       },
-      join() {
+      join: Effect.suspend(() => {
         order.push("scheduler join");
-        if (!holdScheduler) return;
-        return drain.promise;
-      },
+        return holdScheduler ? Effect.tryPromise((_signal) => drain.promise) : Effect.void;
+      }),
       abandon() {
         order.push("wakes fenced");
         return [new Error("Shutdown abandoned wake virtual/held")];
@@ -64,12 +64,13 @@ export function lifecycleHarness(holdScheduler = true) {
       revoke() {
         order.push("invocations revoked");
       },
-      join() {},
+      join: Effect.void,
       abandon() {
         throw new Error("Expected synchronous join");
       },
     },
-    drainEvents() {},
+    drainEvents: Effect.void,
+    closeEvents: Effect.void,
     closeStore() {
       order.push("store closed");
     },

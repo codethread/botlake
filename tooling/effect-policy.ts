@@ -176,6 +176,28 @@ function boundaryOverride(row: string): NonNullable<OxlintConfig["overrides"]>[n
         ],
       },
     };
+  if (
+    role === "core-invocation-interop" &&
+    path === "packages/core/src/runtime/invocation-interop.ts"
+  )
+    return {
+      files: [path],
+      rules: {
+        "effecttsgo/async-function": "off" as const,
+        "effecttsgo/new-promise": "off" as const,
+        "no-restricted-globals": [
+          "error",
+          ...strictGlobals.filter(({ name }) => name !== "AbortController"),
+        ],
+        "no-restricted-properties": [
+          "error",
+          ...strictProperties.filter(
+            ({ object, property }) =>
+              object !== "Promise" || !["resolve", "reject"].includes(property),
+          ),
+        ],
+      },
+    };
   if (role === "core-bridge" && path.startsWith("packages/core/src/"))
     return {
       files: [path],

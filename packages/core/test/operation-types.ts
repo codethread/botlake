@@ -127,8 +127,33 @@ export const operationTypes = defineExtension({
       handler: (): Effect.Effect<unknown> => Effect.succeed({ answer: Promise.resolve(null) }),
     });
     lake.op({
+      name: "items",
+      description: "Stream transformed items",
+      input: Input,
+      stream: true,
+      output: Schema.FiniteFromString,
+      handler: ({ id }) => Effect.succeed(Stream.make(id.length)),
+    });
+    lake.op({
+      name: "wrong-items",
+      description: "The output codec describes each item",
+      input: Input,
+      stream: true,
+      output: Schema.FiniteFromString,
+      // @ts-expect-error -- Each item must match the decoded output Type.
+      handler: ({ id }) => Effect.succeed(Stream.make(id)),
+    });
+    lake.op({
+      name: "not-iterable",
+      description: "A declared stream must succeed with a Stream",
+      input: Input,
+      stream: true,
+      // @ts-expect-error -- An array is a unary result, not a Stream.
+      handler: ({ id }) => Effect.succeed([id]),
+    });
+    lake.op({
       name: "not-a-stream",
-      description: "No native stream registration",
+      description: "Only a declared stream accepts a Stream",
       input: Input,
       output: Schema.Unknown,
       // @ts-expect-error -- A unary handler cannot succeed with a stream.

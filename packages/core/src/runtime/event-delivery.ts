@@ -1,7 +1,12 @@
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FiberSet from "effect/FiberSet";
+import * as Latch from "effect/Latch";
 import * as Queue from "effect/Queue";
+import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import {
@@ -15,7 +20,8 @@ import {
 } from "../compat-r1.ts";
 import { Fault, jsonSchema } from "../core/json.ts";
 import { dispatchHooks, guardSynchronous, type Graph } from "../core/store.ts";
-import { legacyObserver } from "./effect-bridge.ts";
+import { failureValue } from "./effect-bridge.ts";
+import { legacyObserver } from "./invocation-interop.ts";
 import type { Tx } from "./transaction.ts";
 
 type Codec = Schema.ConstraintCodec<unknown, unknown>;
@@ -284,5 +290,57 @@ function nativeCodec(name: string, schema: Codec) {
       const { schema: document, definitions } = Schema.toJsonSchemaDocument(schema);
       return { ...document, $defs: definitions };
     },
+  };
+}
+
+/** One post-commit worker; synchronous commits only append to its queue. */
+export function observerDelivery(report: (error: unknown) => void) {
+  const scope = Scope.makeUnsafe();
+  const pending: Effect.Effect<void>[] = [];
+  const available = Latch.makeUnsafe();
+  const idle = Latch.makeUnsafe(true);
+  // Leave the commit stack but keep the Promise queue's ordering relative to publishers.
+  // Only the handoff uses a microtask; observers keep their normal Effect scheduler.
+  const postCommitTurn = Effect.yieldNow.pipe(
+    Effect.provideService(Scheduler.Scheduler, new Scheduler.MixedScheduler("sync")),
+  );
+  let closed = false;
+  const deliver = Effect.gen(function* () {
+    for (;;) {
+      yield* available.await;
+      for (const action of pending.splice(0)) {
+        yield* postCommitTurn;
+        yield* action.pipe(
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.sync(() => {
+                report(new Error("Store event delivery failed", { cause: failureValue(cause) }));
+              }),
+          ),
+        );
+      }
+      if (pending.length === 0) {
+        available.closeUnsafe();
+        idle.openUnsafe();
+      }
+    }
+  });
+  return {
+    start: Scope.provide(scope)(FiberSet.make()).pipe(
+      Effect.flatMap((fibers) => FiberSet.run(fibers, deliver)),
+      Effect.asVoid,
+    ),
+    enqueue(this: void, action: Effect.Effect<void>) {
+      if (closed) return;
+      idle.closeUnsafe();
+      pending.push(action);
+      available.openUnsafe();
+    },
+    drain: idle.await,
+    close: Effect.sync(() => {
+      closed = true;
+      pending.length = 0;
+    }).pipe(Effect.andThen(Scope.close(scope, Exit.void)), Effect.ensuring(idle.open)),
   };
 }

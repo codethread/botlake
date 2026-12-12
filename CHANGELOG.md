@@ -4,6 +4,8 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+Native operations and subcommands can declare `stream: true` and return an Effect `Stream`. Core validates and encodes each item on demand. The deadline covers the whole call, and native finalizers can read the first cancellation reason through `Call.reason`. A legacy streaming `Runtime.invoke` caller now receives its deadline fault without waiting for a producer stuck in `next()`; Core bounds and reports the outstanding cleanup separately.
+
 Lakes that select Mail–Agents notify the registered identity that started a managed run when it settles as failed. The notice includes the substatus and links to the served task when present. Provider diagnostics stay in `bl agent show RUN_ID --show-error`. Claude runs that exit without their JSON envelope now report whether an exit code was observed and include available stderr.
 
 Core closes admission and revokes all owners before waiting for shutdown. A stuck wake, startup action, or resource no longer prevents later owners from getting cleanup. Core waits up to two seconds for wake deliveries, startup work, and admitted unary handlers, and stops waiting for cleanup after three seconds total. Shutdown errors name abandoned work; an unfinished wake keeps its persisted retry time and can run the next time the lake starts. Restart fails within the shutdown bound if a unary handler ignores cancellation and remains running. The error names the abandoned operation; no replacement starts. The old runner has been reaped when the command returns, so you can start the lake again after correcting the handler.

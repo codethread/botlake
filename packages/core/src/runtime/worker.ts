@@ -31,12 +31,12 @@ const runtime = new Runtime({
   },
 });
 
-const controllers = new Map<string, AbortController>();
+const controllers = new Map<string, { controller: AbortController; disconnect(): void }>();
 
 port.on("message", (raw: unknown) => {
   if (raw === "stop") {
     const stopping = runtime.stop();
-    for (const controller of controllers.values())
+    for (const { controller } of controllers.values())
       controller.abort(new Fault("cancelled", "Worker stopped"));
 
     void (async () => {
@@ -55,15 +55,27 @@ port.on("message", (raw: unknown) => {
   void (async () => {
     const message = workerMessageSchema.parse(raw);
     if ("cancel" in message) {
-      controllers.get(message.cancel)?.abort(new Fault("cancelled", "Caller disconnected"));
+      controllers.get(message.cancel)?.disconnect();
       return;
     }
 
     const request = message;
     const controller = new AbortController();
-    controllers.set(request.request_id, controller);
+    const caller = { departed: false };
+    controllers.set(request.invocation_id, {
+      controller,
+      disconnect() {
+        caller.departed = true;
+        controller.abort(new Fault("cancelled", "Caller disconnected"));
+      },
+    });
     function send(frame: unknown): void {
-      port.postMessage({ request_id: request.request_id, frame: `${encode(frame)}\n` });
+      if (caller.departed) return;
+      port.postMessage({
+        request_id: request.request_id,
+        invocation_id: request.invocation_id,
+        frame: `${encode(frame)}\n`,
+      });
     }
 
     let streaming = false;
@@ -96,8 +108,10 @@ port.on("message", (raw: unknown) => {
         if (textOutput) throw new Fault("output", "Text output cannot be streamed");
         streaming = true;
         send({ protocol_version: 1, request_id: request.request_id, stream: true });
-        for await (const item of result)
-          port.postMessage({ request_id: request.request_id, frame: `${encode(item)}\n` });
+        for await (const item of result) {
+          if (caller.departed) break;
+          send(item);
+        }
         send({
           protocol_version: 1,
           request_id: request.request_id,
@@ -123,8 +137,12 @@ port.on("message", (raw: unknown) => {
           : { ok: false, error: errorFrame(error) },
       );
     } finally {
-      controllers.delete(request.request_id);
-      port.postMessage({ request_id: request.request_id, end: true });
+      controllers.delete(request.invocation_id);
+      port.postMessage({
+        request_id: request.request_id,
+        invocation_id: request.invocation_id,
+        end: true,
+      });
     }
   })().catch((error: unknown) => {
     port.postMessage({ fatal: errorFrame(error) });

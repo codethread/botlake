@@ -9,7 +9,7 @@ import * as Scope from "effect/Scope";
 
 import { failureValues } from "./effect-bridge.ts";
 
-const foreignGraceNanos = 2_000_000_000n;
+export const foreignGraceNanos = 2_000_000_000n;
 const totalNanos = 3_000_000_000n;
 
 type Finalizer = (exit: Exit.Exit<unknown, unknown>) => Effect.Effect<void>;

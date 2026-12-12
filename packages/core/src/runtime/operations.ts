@@ -10,11 +10,13 @@ import type * as Types from "effect/Types";
 import { Fault, isFault } from "../core/json.ts";
 import type { Command } from "./command-line.ts";
 import type { Context, Invocation, Op } from "./context.ts";
-import { failureValue, runSignalledLakeEffect } from "./effect-bridge.ts";
+import { failureValue } from "./effect-bridge.ts";
 
 /** Request facts belong to the current handler, not to the extension's lake handle. */
 export interface Call extends Readonly<Omit<Invocation, "signal">> {
   readonly env: Context["env"]["bl"];
+  /** The first cancellation, visible to finalizers before their Effect is interrupted. */
+  readonly reason: "deadline" | "disconnect" | "shutdown" | undefined;
 }
 
 type Codec = Schema.ConstraintCodec<unknown, unknown>;
@@ -43,6 +45,8 @@ type Leaf<I extends Codec> = Help &
   Spelling<Field<NoInfer<I>>> & {
     readonly input: I;
     readonly output?: Output;
+    /** The handler returns a Stream; output describes each item. */
+    readonly stream?: true;
     readonly handler: (input: I["Type"], call: Call) => Effect.Effect<unknown, Fault>;
   };
 
@@ -88,7 +92,14 @@ type Valid<A, O> = [A] extends [O extends Codec ? O["Type"] : Schema.Json]
 // Inference of D captures the actual return before we test it against the declared codec.
 // The contextual Leaf supplies the parameter types without widening that return to the codec's Type.
 type Validate<D> = D extends { readonly handler: (...args: never) => Effect.Effect<infer A, Fault> }
-  ? Valid<A, D extends { readonly output: infer O } ? O : undefined> extends true
+  ? Valid<
+      D extends { readonly stream: true }
+        ? [A] extends [Stream.Stream<infer Item, Fault>]
+          ? Item
+          : unknown
+        : A,
+      D extends { readonly output: infer O } ? O : undefined
+    > extends true
     ? unknown
     : { readonly handler: never }
   : unknown;
@@ -118,6 +129,7 @@ export interface OperationLake {
 interface RegisteredLeaf extends Help, Spelling<string> {
   readonly input: Codec;
   readonly output?: Output;
+  readonly stream?: true;
   handler(input: unknown, call: Call): Effect.Effect<unknown, Fault>;
 }
 
@@ -132,7 +144,7 @@ const objectInput = Schema.decodeUnknownEffect(
 );
 
 /** Normalize both declaration shapes into the existing Runtime registry, never a second registry. */
-export function operationRegistrars(register: (op: Op) => void): OperationLake {
+export function operationRegistrars(register: (op: NativeOperation) => void): OperationLake {
   return {
     op(operation) {
       const input = operation.cli === false ? undefined : cliInput(operation.name, operation.input);
@@ -140,6 +152,7 @@ export function operationRegistrars(register: (op: Op) => void): OperationLake {
         normalized(
           operation,
           input === undefined ? undefined : deriveCommand(operation.name, operation, input),
+          operation.stream === true,
           executor(operation),
           input === undefined
             ? undefined
@@ -158,13 +171,14 @@ export function operationRegistrars(register: (op: Op) => void): OperationLake {
         return [key, { input, command, leaf, run: executor(leaf) }] as const;
       });
       const byName = new Map(entries);
-      register(
-        normalized(
+      register({
+        ...normalized(
           operation,
           {
             ...helpOf(operation),
             commands: Object.fromEntries(entries.map(([key, entry]) => [key, entry.command])),
           },
+          entries.some(([, { leaf }]) => leaf.stream === true),
           (input, call) =>
             objectInput(input).pipe(
               Effect.mapError(schemaFault("input")),
@@ -195,21 +209,35 @@ export function operationRegistrars(register: (op: Op) => void): OperationLake {
             ),
           }),
         ),
-      );
+        streamCommands: new Set(
+          entries.filter(([, { leaf }]) => leaf.stream === true).map(([key]) => key),
+        ),
+      });
     },
   };
 }
 
 // -- Private helpers --
 
-type Execute = (input: unknown, call: Call) => Effect.Effect<Schema.Json, Fault>;
+export const executeNative = Symbol("execute native operation");
+export interface NativeOperation extends Omit<Op, "invoke"> {
+  readonly streamCommands?: ReadonlySet<string>;
+  [executeNative]: Execute;
+}
+export type RegisteredOperation = Op | NativeOperation;
+
+type Answer =
+  | { readonly kind: "unary"; readonly value: Schema.Json }
+  | { readonly kind: "stream"; readonly items: Stream.Stream<Schema.Json, Fault> };
+type Execute = (input: unknown, call: Call) => Effect.Effect<Answer, Fault>;
 
 function normalized(
   help: OpHelp,
   cli: Command | undefined,
+  stream: boolean,
   execute: Execute,
   jsonSchema: Op["jsonSchema"],
-): Op {
+): NativeOperation {
   return {
     name: help.name,
     about: help.about ?? help.description,
@@ -217,42 +245,47 @@ function normalized(
     cli,
     jsonSchema,
     dependencies: [],
-    stream: false,
+    stream,
     deadline: "standard",
-    invoke(input, ctx, { signal, ...request }) {
-      const call: Call = { ...request, env: ctx.env.bl };
+    [executeNative](input, call) {
       const parse = cli === undefined ? wireJson : wireObject;
-      return runSignalledLakeEffect(
-        parse(input).pipe(
-          Effect.mapError(schemaFault("input")),
-          Effect.flatMap((payload) => execute(payload, call)),
-          // Only the typed failure channel can send a business refusal. A thrown Fault is a defect.
-          Effect.catchCause((cause) => {
-            if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause);
-            const [reason, ...rest] = cause.reasons;
-            if (
-              rest.length === 0 &&
-              reason !== undefined &&
-              Cause.isFailReason(reason) &&
-              isFault(reason.error)
-            )
-              return Effect.fail(reason.error);
-            const defect = failureValue(cause);
-            return Effect.die(
-              isFault(defect) ? new Error(defect.message, { cause: defect }) : defect,
-            );
-          }),
-        ),
-        signal,
+      return parse(input).pipe(
+        Effect.mapError(schemaFault("input")),
+        Effect.flatMap((payload) => execute(payload, call)),
       );
     },
   };
+}
+
+/** Only the native failure channel can send a business refusal. */
+export function nativeFailure(cause: Cause.Cause<unknown>): unknown {
+  const [reason, ...rest] = cause.reasons;
+  if (
+    rest.length === 0 &&
+    reason !== undefined &&
+    Cause.isFailReason(reason) &&
+    isFault(reason.error)
+  )
+    return reason.error;
+  const defect = failureValue(cause);
+  return isFault(defect) ? new Error(defect.message, { cause: defect }) : defect;
 }
 
 function executor(leaf: RegisteredLeaf): Execute {
   const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(leaf.input));
   const encode = Schema.encodeUnknownEffect(Schema.toCodecJson(leaf.output ?? Schema.Json));
   const empty = isEmptyStruct(leaf.input);
+  const item = (value: unknown) =>
+    (containsWork(value)
+      ? Effect.fail(new Fault("validation", "output contains an Effect, Promise or stream"))
+      : encode(value, jsonOptions).pipe(Effect.mapError(schemaFault("output")))
+    ).pipe(
+      Effect.flatMap((json) =>
+        hasJsonKeys(json)
+          ? wireJson(json).pipe(Effect.mapError(schemaFault("output")))
+          : Effect.fail(new Fault("validation", "output must contain only JSON data properties")),
+      ),
+    );
   return (input, call) => {
     if (empty && (!Predicate.isObject(input) || Reflect.ownKeys(input).length > 0))
       return Effect.fail(
@@ -266,18 +299,23 @@ function executor(leaf: RegisteredLeaf): Execute {
           ? work
           : Effect.die(new TypeError("Operation handler must return an Effect"));
       }),
-      Effect.flatMap((value) =>
-        containsWork(value)
-          ? Effect.fail(new Fault("validation", "output contains an Effect, Promise or stream"))
-          : encode(value, jsonOptions).pipe(Effect.mapError(schemaFault("output"))),
-      ),
-      Effect.flatMap((value) =>
-        hasJsonKeys(value)
-          ? wireJson(value).pipe(Effect.mapError(schemaFault("output")))
-          : Effect.fail(new Fault("validation", "output must contain only JSON data properties")),
-      ),
+      Effect.flatMap((value): Effect.Effect<Answer, Fault> => {
+        if (leaf.stream !== true)
+          return Effect.map(item(value), (encoded) => ({ kind: "unary", value: encoded }));
+        if (!isOperationStream(value))
+          return Effect.die(new TypeError("Streaming operation handler must return a Stream"));
+        return Effect.succeed({
+          kind: "stream",
+          items: value.pipe(Stream.mapEffect(item)),
+        });
+      }),
     );
   };
+}
+
+// The handler declaration supplies the error and environment types erased at registration.
+function isOperationStream(value: unknown): value is Stream.Stream<unknown, Fault> {
+  return Stream.isStream(value);
 }
 
 function containsWork(root: unknown): boolean {

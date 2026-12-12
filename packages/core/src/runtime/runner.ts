@@ -37,7 +37,7 @@ const controlSchema = z.compile(
 const launch = launchSchema.parse(JSON.parse(process.env["BOTLAKE_LAUNCH"] ?? ""));
 const output = Bun.file(3).writer();
 const lease = Bun.file(4);
-const controllers = new Map<string, AbortController>();
+const controllers = new Set<AbortController>();
 let runtime: Runtime | undefined;
 let server: ReturnType<typeof Bun.serve> | undefined;
 let phase: "prepare" | "prepared" | "ready" | "stopped" = "prepare";
@@ -90,7 +90,7 @@ async function stop(_reason: "restart" | "stop", finishMs: number): Promise<void
   // then Core has its own 3 s budget. Revoke Core owners first; the transport still
   // owns legacy streams and disconnects.
   const stopping = runtime?.stop();
-  for (const controller of controllers.values()) {
+  for (const controller of controllers) {
     controller.abort(new Fault("drained", "Lake invocation was interrupted by drain"));
   }
   await Promise.all([stopping, server?.stop(true)]);
@@ -137,7 +137,18 @@ async function activate(info: Awaited<ReturnType<typeof loadLakeConfig>>): Promi
           throw new Fault("generation", "Invocation generation does not match the live lake");
         const invocationId = invocation.invocation_id ?? invocation.request_id;
         const abort = new AbortController();
-        controllers.set(invocationId, abort);
+        controllers.add(abort);
+        let departed = false;
+        const disconnect = () => {
+          departed = true;
+          abort.abort(new Fault("cancelled", "Caller disconnected"));
+        };
+        const release = () => {
+          request.signal.removeEventListener("abort", disconnect);
+          controllers.delete(abort);
+        };
+        request.signal.addEventListener("abort", disconnect, { once: true });
+        if (request.signal.aborted) disconnect();
         let streaming = false;
         let textOutput = false;
         async function* invoke(): AsyncGenerator {
@@ -174,12 +185,15 @@ async function activate(info: Awaited<ReturnType<typeof loadLakeConfig>>): Promi
               },
             );
             if (isStream(result)) {
-              if (textOutput) throw new Fault("output", "Text output cannot be streamed");
-              streaming = true;
-              yield { kind: "stream", invocation_id: invocationId };
-              for await (const item of result)
-                yield { kind: "item", invocation_id: invocationId, value: item };
-              yield { kind: "end", invocation_id: invocationId };
+              yield* streamFrames(
+                result,
+                invocationId,
+                () => departed,
+                () => {
+                  if (textOutput) throw new Fault("output", "Text output cannot be streamed");
+                  streaming = true;
+                },
+              );
             } else {
               yield {
                 kind: "result",
@@ -189,15 +203,20 @@ async function activate(info: Awaited<ReturnType<typeof loadLakeConfig>>): Promi
               };
             }
           } catch (error) {
-            yield { kind: "error", invocation_id: invocationId, error: failure(error) };
+            if (!departed)
+              yield { kind: "error", invocation_id: invocationId, error: failure(error) };
           } finally {
-            controllers.delete(invocationId);
+            release();
           }
         }
         const frames = invoke();
         const stream = new ReadableStream({
           async pull(controller) {
             const next = await frames.next();
+            if (departed) {
+              await frames.return(null);
+              return;
+            }
             if (next.done === true) {
               controller.close();
               return;
@@ -208,7 +227,8 @@ async function activate(info: Awaited<ReturnType<typeof loadLakeConfig>>): Promi
             controller.enqueue(line);
           },
           async cancel() {
-            abort.abort(new Fault("cancelled", "Caller disconnected"));
+            disconnect();
+            release();
             await frames.return(null);
           },
         });
@@ -220,6 +240,29 @@ async function activate(info: Awaited<ReturnType<typeof loadLakeConfig>>): Promi
   });
   phase = "ready";
   send({ v: lakeWireVersion, kind: "ready", generation: launch.generation, info: info.info });
+}
+
+async function* streamFrames(
+  result: AsyncIterable<unknown>,
+  invocationId: string,
+  departed: () => boolean,
+  open: () => void,
+): AsyncGenerator {
+  const items = result[Symbol.asyncIterator]();
+  try {
+    if (departed()) return;
+    open();
+    yield { kind: "stream", invocation_id: invocationId };
+    for (;;) {
+      const item = await items.next();
+      if (departed()) return;
+      if (item.done === true) break;
+      yield { kind: "item", invocation_id: invocationId, value: item.value };
+    }
+    yield { kind: "end", invocation_id: invocationId };
+  } finally {
+    await items.return?.();
+  }
 }
 
 async function handleControl(

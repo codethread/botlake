@@ -14,12 +14,14 @@ import { decodeNamedQuery, type NamedQuery } from "../core/query.ts";
 import { Graph, type GraphEvent } from "../core/store.ts";
 import type { Clock } from "./clock.ts";
 import { validateCommand } from "./command-line.ts";
-import type { Context, Op, Resource } from "./context.ts";
-import { attemptFault, failureValue, legacyObserver } from "./effect-bridge.ts";
+import type { Context, Resource } from "./context.ts";
+import { attemptFault, failureValue } from "./effect-bridge.ts";
 import { Events, type EventData, type EventHandle, type EventInput } from "./event-delivery.ts";
 import type { Bins } from "./executables.ts";
 import type { StoreLake } from "./extension-definition.ts";
+import { legacyObserver } from "./invocation-interop.ts";
 import { primingRegistration } from "./operation-primers.ts";
+import type { RegisteredOperation } from "./operations.ts";
 import { createTransactions } from "./transaction.ts";
 
 export const metaOps = new Set(["help", "about", "prime", "schema"]);
@@ -57,7 +59,8 @@ export function createRegistrations(options: {
 }): {
   bins: Bins;
   events: Events;
-  ops: ReadonlyMap<string, Op>;
+  ops: ReadonlyMap<string, RegisteredOperation>;
+  register(this: void, op: RegisteredOperation): void;
   resources: readonly Resource[];
   publish(event: GraphEvent): void;
   revokeStoreObservers(): void;
@@ -75,7 +78,7 @@ export function createRegistrations(options: {
   const transactions = createTransactions(graph, now, (event, data) => {
     events.emit(event, data);
   });
-  const ops = new Map<string, Op>();
+  const ops = new Map<string, RegisteredOperation>();
   const queries = new Map<string, NamedQuery>();
   const resources: Resource[] = [];
   const subscribers = new Set<Subscriber>();
@@ -101,16 +104,10 @@ export function createRegistrations(options: {
       nativeSubscriptions.length = 0;
     },
     extensionStore,
+    register,
     primerAdditions: () => primerAdditions,
     callbacks: {
-      register: (op) => {
-        collecting();
-        validate.opName(op.name);
-        if (ops.has(op.name) || metaOps.has(op.name))
-          throw new Fault("collision", `Duplicate op: ${op.name}`);
-
-        ops.set(op.name, op.cli === undefined ? op : { ...op, cli: validateCommand(op.cli) });
-      },
+      register,
       [primingRegistration]: (additions) => {
         collecting();
         if (primerAdditions !== undefined)
@@ -143,6 +140,14 @@ export function createRegistrations(options: {
       },
     },
   };
+
+  function register(op: RegisteredOperation): void {
+    collecting();
+    validate.opName(op.name);
+    if (ops.has(op.name) || metaOps.has(op.name))
+      throw new Fault("collision", `Duplicate op: ${op.name}`);
+    ops.set(op.name, op.cli === undefined ? op : { ...op, cli: validateCommand(op.cli) });
+  }
 
   function registerQuery(name: string, query: NamedQuery): void {
     collecting();

@@ -6,8 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { Fault } from "../core/json.ts";
-import type { Op } from "./context.ts";
-import { operationRegistrars } from "./operations.ts";
+import { operationRegistrars, type NativeOperation } from "./operations.ts";
 
 const binName = Schema.String.check(Schema.isPattern(/^\S+$/u));
 const absolutePath = Schema.NonEmptyString.check(
@@ -47,7 +46,7 @@ export class Bins {
     this.entries.set(name, decodeBin(bin));
   }
 
-  registerOperation(register: (op: Op) => void): void {
+  registerOperation(register: (op: NativeOperation) => void): void {
     operationRegistrars(register).commands({
       name: "bins",
       description: "Inspect extension-declared executables and build recipes",

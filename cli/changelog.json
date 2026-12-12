@@ -5,6 +5,22 @@
       {
         "commit": "unreleased",
         "category": "fixed",
+        "summary": "Honor streaming operation deadlines",
+        "body": "A connected caller gets the deadline error even when a stream is stuck producing its next item. Items already delivered are preserved, and the caller does not wait for cleanup.",
+        "breaking": [],
+        "adoption": []
+      },
+      {
+        "commit": "unreleased",
+        "category": "added",
+        "summary": "Stream native operation output in bl",
+        "body": "Native operations can declare a stream. bl prints each JSON item as it arrives; schema discovery describes individual items.",
+        "breaking": [],
+        "adoption": []
+      },
+      {
+        "commit": "unreleased",
+        "category": "fixed",
         "summary": "Notify the starter when a managed agent run fails",
         "body": "Lakes with Mail–Agents send failure notices to the registered starter through bl mail, with the substatus and a link to the served task when present. Provider diagnostics stay in bl agent show --show-error. When Claude exits without its JSON envelope, the diagnostic includes any observed exit code and available stderr.",
         "breaking": [],
