@@ -1,3 +1,4 @@
+import * as Data from "effect/Data";
 import * as Schema from "effect/Schema";
 import stringify from "fast-json-stable-stringify";
 
@@ -60,15 +61,14 @@ export function merge(base: Attributes, patch: Attributes): Attributes {
   return Object.fromEntries(result);
 }
 
-export class Fault extends Error {
+export class Fault extends Data.TaggedError("Fault")<{
+  readonly code: string;
+  readonly message: string;
+  readonly details: Json;
+}> {
   readonly [faultBrand] = true;
-  constructor(
-    public readonly code: string,
-    message: string,
-    public readonly details: Json = null,
-  ) {
-    super(message);
-    this.name = "Fault";
+  constructor(code: string, message: string, details: Json = null) {
+    super({ code, message, details });
   }
 }
 

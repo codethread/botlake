@@ -20,7 +20,7 @@ export const orderExtensions = Effect.fnUntraced(function* (extensions: readonly
   const selected = new DepGraph<Selected>();
   for (const binding of extensions) {
     if (selected.hasNode(binding.name))
-      return yield* Effect.fail(new Fault("collision", `Duplicate extension: ${binding.name}`));
+      return yield* new Fault("collision", `Duplicate extension: ${binding.name}`);
     selected.addNode(binding.name, { binding, native: nativeRegistration(binding) });
   }
   for (const { name } of extensions) {
@@ -30,8 +30,9 @@ export const orderExtensions = Effect.fnUntraced(function* (extensions: readonly
       const expected = dependencyIdentity(dependency);
       if (!selected.hasNode(expected.name)) {
         if (dependency.kind === "definition" && dependency.optional) continue;
-        return yield* Effect.fail(
-          new Fault("dependency", `${name} requires explicitly selected ${expected.name}`),
+        return yield* new Fault(
+          "dependency",
+          `${name} requires explicitly selected ${expected.name}`,
         );
       }
       const target = selected.getNodeData(expected.name);
@@ -39,11 +40,9 @@ export const orderExtensions = Effect.fnUntraced(function* (extensions: readonly
         (dependency.kind === "definition" && target.native?.definition !== dependency.definition) ||
         (dependency.kind === "legacy-binding" && target.binding !== dependency.binding)
       ) {
-        return yield* Effect.fail(
-          new Fault(
-            "dependency",
-            `${name} requires the exact ${expected.name} binding from ${expected.source ?? "an unknown source"}; selected binding is from ${target.binding.source ?? "an unknown source"}`,
-          ),
+        return yield* new Fault(
+          "dependency",
+          `${name} requires the exact ${expected.name} binding from ${expected.source ?? "an unknown source"}; selected binding is from ${target.binding.source ?? "an unknown source"}`,
         );
       }
       selected.addDependency(name, expected.name);

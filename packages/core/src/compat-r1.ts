@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { z } from "zod";
 
-import { Fault } from "./core/json.ts";
+import { Fault, type Json } from "./core/json.ts";
 import type { Predicate } from "./core/query.ts";
 import type { Context, Extension, Peers, Processes, RuntimeExtension } from "./runtime/context.ts";
 import {
@@ -10,6 +10,7 @@ import {
   runSignalledLakeEffect,
   streamAsIterable,
 } from "./runtime/effect-bridge.ts";
+import { defineOp } from "./runtime/ops.ts";
 import { createPeerCustody, requestPeer } from "./runtime/peer-custody.ts";
 import type { PeerFault } from "./runtime/peer-fault.ts";
 import type { PeerRequest } from "./runtime/peer-socket.ts";
@@ -210,4 +211,116 @@ function peerAsFault({ code, message, details }: PeerFault): Fault {
 
 function runPeer<A>(work: Effect.Effect<A, PeerFault>, signal?: AbortSignal): Promise<A> {
   return runSignalledLakeEffect(Effect.mapError(work, peerAsFault), signal);
+}
+
+// R1 removal: drop legacy event registration/handler shapes and root defineEvent projection.
+export type EventPhase = "transactional" | "afterCommit";
+
+/** An inert, typed event handle. Its owner registers it during extension activation. */
+export interface EventDefinition<
+  S extends z.ZodType = z.ZodType,
+  P extends EventPhase = EventPhase,
+> {
+  name: string;
+  phase: P;
+  schema: S;
+}
+
+export type LegacyEventInput<H extends EventDefinition> = z.input<H["schema"]>;
+export type LegacyEventData<H extends EventDefinition> = z.output<H["schema"]>;
+
+export type EventHandler<T, P extends EventPhase> = P extends "transactional"
+  ? (data: T) => undefined
+  : (data: T) => void | Promise<void>;
+
+/** Declare a payload contract without registering listeners or activating an extension. */
+export function defineEvent<S extends z.ZodType, P extends EventPhase>(
+  definition: EventDefinition<S, P>,
+): EventDefinition<S, P> {
+  return definition;
+}
+
+/** Authoritative local nodes whose current snapshots should be read again. */
+export const nodesChanged = defineEvent({
+  name: "nodes.changed",
+  phase: "afterCommit",
+  schema: z.object({ ids: z.array(z.string()) }),
+});
+
+const inputSchema = z.discriminatedUnion("command", [
+  z.strictObject({ command: z.literal("list") }),
+  z.strictObject({ command: z.literal("show"), name: z.string().min(1) }),
+  z.strictObject({ command: z.literal("stream"), events: z.array(z.string()).default([]) }),
+]);
+export const eventFrameSchema = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("ready"), events: z.array(z.string()) }),
+  z.strictObject({
+    type: z.literal("event"),
+    event: z.string(),
+    at: z.number(),
+    data: jsonSchema,
+  }),
+]);
+export type EventFrame = z.infer<typeof eventFrameSchema>;
+
+/** R1 wire v1 event discovery and streaming. The publisher lives in event-delivery.ts. */
+export function eventOperation(events: {
+  list(): { name: string; phase: EventPhase }[];
+  show(name: string): { name: string; phase: EventPhase; schema: Json };
+  stream(names: string[], signal: AbortSignal): AsyncIterable<EventFrame>;
+}) {
+  return defineOp({
+    name: "events",
+    input: inputSchema,
+    output: jsonSchema,
+    jsonSchema: { input: inputSchema, output: jsonSchema },
+    about: [
+      "Core and selected extensions declare event contracts. Transactional hooks run in-process only.",
+      "After-commit notifications invalidate reads without durable replay or a durable cursor.",
+      "Streams are live only, and a slow consumer is disconnected.",
+    ].join(" "),
+    primer: [
+      "Stream committed notifications with events stream, optionally repeating --event NAME.",
+      "Wait for ready before reading an initial snapshot. Notifications invalidate cached reads; refetch on reconnect.",
+    ].join(" "),
+    cli: {
+      description: "Registered event contracts and live committed notifications",
+      commands: {
+        list: { description: "List registered event names and phases" },
+        show: {
+          description: "Read one event payload schema and phase",
+          positionals: [{ name: "name", type: "string", required: true }],
+        },
+        stream: {
+          description: "Stream ready then event frames as JSONL; live only, no replay",
+          flags: {
+            event: {
+              key: "events",
+              type: "string",
+              multiple: true,
+              description:
+                "After-commit event names; omitted subscribes to all after-commit events",
+            },
+          },
+        },
+      },
+    },
+    deadline: "unbounded",
+    stream: true,
+    handler: (input, _ctx, request) => {
+      if (input.command === "list") return events.list();
+      if (input.command === "show") return events.show(input.name);
+      return events.stream(input.events, request.signal);
+    },
+  });
+}
+
+export function legacyEventCodec(schema: z.ZodType) {
+  return {
+    snapshot(data: unknown) {
+      const wire: unknown = structuredClone(schema.parse(data));
+      return { wire, copy: () => structuredClone(wire) };
+    },
+    schema: (): unknown => z.toJSONSchema(schema, { io: "output" }),
+  };
 }

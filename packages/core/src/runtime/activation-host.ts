@@ -6,10 +6,12 @@ import * as Scope from "effect/Scope";
 import { orderExtensions } from "./activation-registry.ts";
 import type { Context, Extension, Resource } from "./context.ts";
 import { failureValue, failureValues } from "./effect-bridge.ts";
+import type { StoreLake } from "./extension-definition.ts";
 
 interface LakeLifecycle {
   readonly context: Context;
   readonly resources: readonly Resource[];
+  extensionStore(name: string, scope: Scope.Scope): Effect.Effect<StoreLake>;
   collecting(): void;
   beginStart(): void;
   ready(): void;
@@ -125,9 +127,11 @@ export function createActivationHost(lake: LakeLifecycle) {
         yield* advance(settleLegacy(() => binding.activate(lake.context)));
         collectLegacyResources(extensionScope, revocations);
       } else {
+        const store = yield* advance(lake.extensionStore(binding.name, extensionScope));
         yield* advance(
           Scope.provide(extensionScope)(
             native.activate({
+              ...store,
               id: lake.context.graph.lakeId,
               workspace: lake.context.workspace,
               onStart(work) {

@@ -1,7 +1,10 @@
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Predicate from "effect/Predicate";
 import * as Stream from "effect/Stream";
+
+import { isFault } from "../core/json.ts";
 
 /** Preserve thrown values and Faults at Core's existing Promise entry points. */
 export function runLakeEffect<A, E>(work: Effect.Effect<A, E>, signal?: AbortSignal): Promise<A> {
@@ -21,6 +24,36 @@ export async function runSignalledLakeEffect<A, E>(
   if (Exit.isSuccess(exit)) return exit.value;
   if (Cause.hasInterruptsOnly(exit.cause)) signal?.throwIfAborted();
   throw failureValue(exit.cause);
+}
+
+/** Classify a refusal only after the synchronous operation has unwound. */
+export function attemptFault<A>(work: () => A) {
+  return Effect.try(work).pipe(
+    Effect.catchTag("UnknownError", ({ cause }) =>
+      isFault(cause) ? Effect.fail(cause) : Effect.die(cause),
+    ),
+  );
+}
+
+/** Legacy observers may return a foreign promise with no cancellation protocol. */
+export function legacyObserver(
+  run: () => unknown,
+  report: (error: unknown) => void,
+): Effect.Effect<void> {
+  return Effect.suspend(() => {
+    const value = run();
+    if (Effect.isEffect(value))
+      return Effect.die(new TypeError("Legacy observer returned an Effect"));
+    return Predicate.isPromiseLike(value)
+      ? Effect.asVoid(Effect.tryPromise((_signal) => value))
+      : Effect.void;
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.sync(() => {
+        report(failureValue(cause));
+      }),
+    ),
+  );
 }
 
 export function failureValue<E>(cause: Cause.Cause<E>): unknown {

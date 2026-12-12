@@ -3,8 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { z } from "zod";
 
 import { Fault, requireValue } from "../core/json.ts";
-import { decodeNamedQuery } from "../core/query.ts";
-import type { Graph, GraphEvent } from "../core/store.ts";
+import type { Graph } from "../core/store.ts";
 import type { Scheduler } from "../wakes/scheduler.ts";
 import { createActivationHost } from "./activation-host.ts";
 import { Bins } from "./bins.ts";
@@ -24,7 +23,6 @@ import { constructScheduler, selectClock } from "./wake-construction.ts";
 
 const operationNameSchema = z.compile(z.string().trim().min(1));
 const identitySchema = z.compile(z.string().trim().min(1, "Identity must not be blank"));
-const queryNameSchema = z.compile(z.string().min(1));
 const argvSchema = z.compile(z.array(z.string()));
 
 const unavailable: Processes = {
@@ -67,35 +65,34 @@ export class Runtime {
     const env = { lake: { ...(options.env ?? process.env) }, bl: {} };
     const invocationEnv = this.invocationEnv;
 
-    this.graph = constructStore(options.database, clock, (event) => {
-      this.publish(event);
-    });
+    const report = (error: unknown) => {
+      this.errors.push(error);
+    };
+    this.graph = constructStore(
+      options.database,
+      clock,
+      (event) => {
+        this.registrations.publish(event);
+      },
+      report,
+    );
     let schedulerDefect: Error | undefined;
     let activated = false;
-    this.scheduler = constructScheduler(
-      this.graph,
-      clock,
-      (error) => {
-        this.errors.push(error);
-      },
-      (error) => {
-        this.errors.push(error);
-        if (schedulerDefect !== undefined) return;
-        schedulerDefect = error;
-        if (!activated) return;
-        this.stopAfterDefect();
-        options.onFatal?.(error);
-      },
-    );
+    this.scheduler = constructScheduler(this.graph, clock, report, (error) => {
+      this.errors.push(error);
+      if (schedulerDefect !== undefined) return;
+      schedulerDefect = error;
+      if (!activated) return;
+      this.stopAfterDefect();
+      options.onFatal?.(error);
+    });
     this.registrations = createRegistrations({
       bins,
       graph: this.graph,
       clock,
-      report: (error) => {
-        this.errors.push(error);
-      },
+      report,
       enqueue: (action) => {
-        this.eventQueue = this.eventQueue.then(action);
+        this.eventQueue = this.eventQueue.then(() => runLakeEffect(action));
       },
       collecting: () => {
         this.collecting();
@@ -104,10 +101,6 @@ export class Runtime {
         opName: (name) => {
           operationNameSchema.parse(name);
         },
-        queryName: (name) => {
-          queryNameSchema.parse(name);
-        },
-        query: decodeNamedQuery,
       },
     });
 
@@ -135,6 +128,7 @@ export class Runtime {
     this.activation = createActivationHost({
       context,
       resources: this.registrations.resources,
+      extensionStore: (name, scope) => this.registrations.extensionStore(name, scope),
       collecting: () => {
         this.collecting();
       },
@@ -152,6 +146,7 @@ export class Runtime {
       stopScheduler: () => this.scheduler.stop(),
       stopping: () => {
         this.phase = "stopping";
+        this.registrations.revokeStoreObservers();
       },
       closeStore: async () => {
         try {
@@ -502,18 +497,6 @@ export class Runtime {
 
   private collecting(): void {
     if (this.phase !== "registering") throw new Fault("lifecycle", "Registrations are closed");
-  }
-
-  private publish(event: GraphEvent): void {
-    this.eventQueue = this.eventQueue.then(async () => {
-      for (const subscriber of this.registrations.subscribers) {
-        try {
-          await subscriber(event);
-        } catch (error) {
-          this.errors.push(error);
-        }
-      }
-    });
   }
 }
 

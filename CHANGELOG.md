@@ -4,6 +4,8 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+Native extension handles can read without taking a SQLite write lock, write under their own authority, and join a caller's synchronous transaction. A guard's `Fault` is catchable in Effect code after rollback. Native transactional hooks write as the subscriber, not the emitter. A hook refusal rolls back the enclosing transaction even if the emitter catches it. Native and legacy after-commit listeners share ordered delivery. A legacy transactional hook that returns a Promise now fails with code `transaction` instead of `event`.
+
 Core adds `defineExtension` for scoped native registrars. Select them alongside existing extensions in `createLake`; import alone starts nothing. Startup validates prerequisites before activation, and both failed startup and shutdown finalize acquired resources in reverse dependency order.
 
 Core records wake handler failures in `Runtime.errors` with the wake key, generation, handler and attempt, retaining the original error as the cause. An unexpected scheduler failure revokes runtime admission and reports the failure to its host instead of leaving a ready runtime that cannot deliver wakes. Existing wake rows, retry times and history still work without a database migration.

@@ -1,20 +1,32 @@
 import { randomInt } from "node:crypto";
 
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FiberSet from "effect/FiberSet";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+
+import { eventOperation, nodesChanged } from "../compat-r1.ts";
 import { Fault } from "../core/json.ts";
 import { nodeId } from "../core/node-id.ts";
-import type { NamedQuery } from "../core/query.ts";
+import { decodeNamedQuery, type NamedQuery } from "../core/query.ts";
 import { Graph, type GraphEvent } from "../core/store.ts";
 import type { Bins } from "./bins.ts";
 import { validateCommand } from "./cli.ts";
 import type { Clock } from "./clock.ts";
 import type { Context, Op, Resource } from "./context.ts";
-import { Events, nodesChanged } from "./events.ts";
+import { attemptFault, failureValue, legacyObserver } from "./effect-bridge.ts";
+import { Events, type EventData, type EventHandle, type EventInput } from "./event-delivery.ts";
+import type { StoreLake } from "./extension-definition.ts";
 import { primingRegistration } from "./priming.ts";
+import { createTransactions } from "./transaction.ts";
 
 export const metaOps = new Set(["help", "about", "prime", "schema"]);
 
 type PrimerAdditions = Parameters<Context[typeof primingRegistration]>[0];
-type Subscriber = Parameters<Context["subscribe"]>[0];
+type Subscriber = (event: GraphEvent) => Effect.Effect<void>;
+const checkQueryName = Schema.decodeSync(Schema.NonEmptyString);
 
 type RegistrationCallbacks = Pick<
   Context,
@@ -37,36 +49,58 @@ export function createRegistrations(options: {
   graph: Graph;
   clock: Clock;
   report: (error: unknown) => void;
-  enqueue: (action: () => Promise<void>) => void;
+  enqueue: (action: Effect.Effect<void>) => void;
   collecting: () => void;
   validate: {
     opName(name: string): void;
-    queryName(name: string): void;
-    query(query: NamedQuery): NamedQuery;
   };
 }): {
   bins: Bins;
   events: Events;
   ops: ReadonlyMap<string, Op>;
   resources: readonly Resource[];
-  subscribers: readonly Subscriber[];
+  publish(event: GraphEvent): void;
+  revokeStoreObservers(): void;
+  extensionStore(name: string, scope: Scope.Scope): Effect.Effect<StoreLake>;
   primerAdditions(): PrimerAdditions | undefined;
   callbacks: RegistrationCallbacks;
 } {
-  const { bins, collecting, validate } = options;
-  const events = new Events(options.graph, options.clock, options.report, options.enqueue);
+  const { bins, clock, collecting, graph, validate, report, enqueue } = options;
+  const now = () => clock.now();
+  // Legacy emits enter the current Graph transaction through this adapter; a native Tx emits
+  // through the same registry. Neither side opens a separate store or publisher.
+  const events: Events = new Events(graph, now, report, enqueue, (run) => {
+    transactions.inTransaction(run);
+  });
+  const transactions = createTransactions(graph, now, (event, data) => {
+    events.emit(event, data);
+  });
   const ops = new Map<string, Op>();
   const queries = new Map<string, NamedQuery>();
   const resources: Resource[] = [];
-  const subscribers: Subscriber[] = [];
+  const subscribers = new Set<Subscriber>();
   let primerAdditions: PrimerAdditions | undefined;
+  const nativeSubscriptions: Array<() => void> = [];
+  let observersRevoked = false;
 
   return {
     bins,
     events,
     ops,
     resources,
-    subscribers,
+    publish(event) {
+      enqueue(
+        Effect.gen(function* () {
+          for (const subscriber of subscribers) yield* subscriber(event);
+        }),
+      );
+    },
+    revokeStoreObservers() {
+      observersRevoked = true;
+      for (const unsubscribe of nativeSubscriptions) unsubscribe();
+      nativeSubscriptions.length = 0;
+    },
+    extensionStore,
     primerAdditions: () => primerAdditions,
     callbacks: {
       register: (op) => {
@@ -83,13 +117,7 @@ export function createRegistrations(options: {
           throw new Fault("collision", "Priming configuration is already registered");
         primerAdditions = additions;
       },
-      registerQuery: (name, query) => {
-        collecting();
-        validate.queryName(name);
-        if (queries.has(name)) throw new Fault("collision", `Duplicate query: ${name}`);
-
-        queries.set(name, validate.query(query));
-      },
+      registerQuery,
       namedQuery: (name) => queries.get(name),
       queryCatalog: () => Object.fromEntries(queries),
       resource: (resource) => {
@@ -100,15 +128,13 @@ export function createRegistrations(options: {
       subscribe: (handler) => {
         collecting();
 
-        subscribers.push(handler);
+        subscribers.add((event) => legacyObserver(() => handler(event), report));
       },
-      registerEvent: (event) => {
-        collecting();
-        events.register(event);
-      },
-      on: (event, handler) => events.on(event, handler),
-      emit: (event, data) => {
-        events.emit(event, data);
+      registerEvent,
+      on: <H extends EventHandle>(handle: H, handler: (data: EventData<H>) => unknown) =>
+        events.onLegacy(handle, handler),
+      emit: <H extends EventHandle>(handle: H, data: NoInfer<EventInput<H>>) => {
+        events.emit(handle, data);
       },
       bin: (name, bin) => {
         collecting();
@@ -117,23 +143,99 @@ export function createRegistrations(options: {
       },
     },
   };
+
+  function registerQuery(name: string, query: NamedQuery): void {
+    collecting();
+    checkQueryName(name);
+    if (queries.has(name)) throw new Fault("collision", `Duplicate query: ${name}`);
+    queries.set(name, decodeNamedQuery(query));
+  }
+
+  function registerEvent(handle: EventHandle): void {
+    collecting();
+    events.register(handle);
+  }
+
+  function extensionStore(name: string, scope: Scope.Scope) {
+    return Effect.gen(function* () {
+      const authority = Symbol(name);
+      const fibers = yield* Scope.provide(scope)(FiberSet.make());
+      function observe(label: string, run: () => Effect.Effect<void, Fault>): Effect.Effect<void> {
+        const work = Effect.suspend(() => (observersRevoked ? Effect.void : run())).pipe(
+          Effect.catchCause((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? Effect.void
+              : Effect.sync(() => {
+                  report(new Error(`${name}: ${label}`, { cause: failureValue(cause) }));
+                }),
+          ),
+        );
+        return FiberSet.run(fibers, work).pipe(
+          Effect.flatMap((fiber) => Fiber.await(fiber)),
+          Effect.asVoid,
+        );
+      }
+      return {
+        read: (body) => attemptFault(() => transactions.read(body)),
+        write: (body) => attemptFault(() => transactions.write(authority, body)),
+        join: (tx, body) => transactions.join(authority, tx, body),
+        guard(check) {
+          collecting();
+          graph.protect((changes, writer) => {
+            if (writer === authority) return;
+            for (const change of changes) transactions.read(check.bind(undefined, change));
+          });
+        },
+        query: registerQuery,
+        event: registerEvent,
+        emit: (handle, data) => {
+          events.emit(handle, data);
+        },
+        on(handle, listener) {
+          collecting();
+          nativeSubscriptions.push(
+            events.on(handle, (data) => observe(handle.name, () => listener(data))),
+          );
+        },
+        onEmit(handle, listener) {
+          collecting();
+          nativeSubscriptions.push(
+            events.onEmit(handle, (data, tx) => {
+              transactions.join(authority, tx, listener.bind(undefined, data));
+            }),
+          );
+        },
+        onCommit(listener) {
+          collecting();
+          const subscriber: Subscriber = ({ changes }) =>
+            observe("graph/committed", () => listener(changes));
+          subscribers.add(subscriber);
+          nativeSubscriptions.push(() => {
+            subscribers.delete(subscriber);
+          });
+        },
+      } satisfies StoreLake;
+    });
+  }
 }
 
 export function constructStore(
   database: string,
   clock: Clock,
   publish: (event: GraphEvent) => void,
+  report: (error: unknown) => void,
 ): Graph {
   return new Graph(
     database,
     () => nodeId(randomInt),
     () => clock.now(),
     publish,
+    report,
   );
 }
 
 export function registerStoreEvents(context: Context, events: Events): void {
-  context.register(events.operations());
+  context.register(eventOperation(events));
   context.registerEvent(nodesChanged);
   context.subscribe((event) => {
     const ids = new Set<string>();

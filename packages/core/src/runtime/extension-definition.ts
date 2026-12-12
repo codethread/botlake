@@ -3,7 +3,11 @@ import type * as Scope from "effect/Scope";
 
 import { activateNativeSelectionAsLegacy } from "../compat-r1.ts";
 import { Fault } from "../core/json.ts";
+import type { NamedQuery } from "../core/query.ts";
+import type { Mutation } from "../core/store.ts";
 import type { Extension } from "./context.ts";
+import type { EventData, EventHandle, EventInput } from "./event-delivery.ts";
+import type { ReadTx, Settled, Tx } from "./transaction.ts";
 
 const definitionKey = Symbol.for("@botlake/core/definition/v1");
 const selectionKey = Symbol.for("@botlake/core/selection/v1");
@@ -31,8 +35,30 @@ type Requirement = AnyDefinition | LegacySelection | Optional<AnyDefinition>;
 
 type Lifecycle = Effect.Effect<void, Fault, Scope.Scope>;
 
+export interface StoreLake {
+  /** Read without taking a SQLite write lock. */
+  read<A>(body: (tx: ReadTx) => A & Settled<A>): Effect.Effect<A, Fault>;
+  /** Write under this extension's authority. A throw rolls back before it reaches the caller. */
+  write<A>(body: (tx: Tx) => A & Settled<A>): Effect.Effect<A, Fault>;
+  /** Participate synchronously in a caller's transaction under this extension's authority. */
+  join<A>(tx: Tx, body: (tx: Tx) => A & Settled<A>): A;
+  guard(check: (change: Mutation, tx: ReadTx) => undefined): void;
+  query(name: string, query: NamedQuery): void;
+  event(event: EventHandle): void;
+  emit<H extends EventHandle<"afterCommit">>(event: H, data: NoInfer<EventInput<H>>): void;
+  on<H extends EventHandle<"afterCommit">>(
+    event: H,
+    listener: (data: EventData<H>) => Effect.Effect<void, Fault>,
+  ): void;
+  onEmit<H extends EventHandle<"transactional">>(
+    event: H,
+    listener: (data: EventData<H>, tx: Tx) => undefined,
+  ): void;
+  onCommit(listener: (changes: readonly Mutation[]) => Effect.Effect<void, Fault>): void;
+}
+
 /** The extension's handle during registration. Data work belongs in onStart. */
-export interface Lake<Options = undefined> {
+export interface Lake<Options = undefined> extends StoreLake {
   readonly id: string;
   readonly workspace: string;
   readonly options: Options;

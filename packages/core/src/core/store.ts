@@ -2,8 +2,11 @@ import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { isPromise } from "node:util/types";
 
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 
 import {
   canonical,
@@ -16,7 +19,7 @@ import {
   type Attributes,
 } from "./json.ts";
 import { dependencyAttributes, noteAttributes, noteRelations } from "./node-model.ts";
-import { compileQuery, type Predicate } from "./query.ts";
+import { compileQuery, type Predicate as QueryPredicate } from "./query.ts";
 import { sql } from "./sql.ts";
 import { inputs, rows, type Patch } from "./store-codecs.ts";
 
@@ -205,11 +208,16 @@ export interface GraphEvent {
 export type Guard = (changes: readonly Mutation[], authority: symbol | undefined) => void;
 
 export interface Selection {
-  where?: Predicate | undefined;
+  where?: QueryPredicate | undefined;
   params?: Attributes | undefined;
   ready?: boolean | undefined;
   includeArchived?: boolean | undefined;
 }
+
+/** Internal callback boundaries; these capabilities are not part of the R1 Graph interface. */
+export const guardSynchronous = Symbol("guardSynchronous");
+export const dispatchHooks = Symbol("dispatchHooks");
+export const requireOpenTransaction = Symbol("requireOpenTransaction");
 
 export class Graph {
   readonly db: Database;
@@ -219,6 +227,7 @@ export class Graph {
   private changes: Mutation[] = [];
   private commitActions: (() => void)[] = [];
   private writing = false;
+  private refused: { readonly error: unknown } | undefined;
   private currentAuthority: symbol | undefined;
   private readonly permissions = new WeakMap<Mutation, symbol>();
   private readonly referenceAuthority = Symbol("reference observations");
@@ -228,6 +237,7 @@ export class Graph {
     private readonly nextId: () => string,
     private readonly now: () => number = () => DateTime.toEpochMillis(DateTime.nowUnsafe()),
     private readonly publish: (event: GraphEvent) => void = () => {},
+    private readonly report?: (error: unknown) => void,
   ) {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     this.db = new Database(path, { create: true, strict: true });
@@ -330,8 +340,38 @@ export class Graph {
     else action();
   }
 
+  [guardSynchronous]<A>(value: A): A {
+    const pending = isPromise(value) ? value : undefined;
+    if (pending === undefined && !Predicate.isPromiseLike(value) && !Effect.isEffect(value))
+      return value;
+    const refusal = new Fault("transaction", "Graph callbacks must be synchronous");
+    // A callback can already have started a real promise. Do not start an arbitrary thenable.
+    if (pending !== undefined) {
+      void pending.catch((error: unknown) => {
+        this.report?.(error);
+      });
+    }
+    throw refusal;
+  }
+
+  [dispatchHooks](deliver: () => void): void {
+    try {
+      deliver();
+    } catch (error) {
+      // A hook refuses the transaction, not just the caller's `emit` expression.
+      this.refused ??= { error };
+      throw error;
+    }
+  }
+
+  [requireOpenTransaction](): void {
+    if (!this.db.inTransaction)
+      throw new Fault("transaction", "SQLite ended the active graph transaction");
+  }
+
   atomic<T>(work: () => T, authority?: symbol): T {
     const outer = !this.writing;
+    if (!outer) this[requireOpenTransaction]();
     const start = this.changes.length;
     const actionStart = this.commitActions.length;
     const previousAuthority = this.currentAuthority;
@@ -341,13 +381,18 @@ export class Graph {
     try {
       result = this.db
         .transaction(() => {
-          const value = work();
-          if (value instanceof Promise)
-            throw new Fault("transaction", "Graph transactions must be synchronous");
-          if (outer)
-            for (const change of this.changes)
-              for (const guard of this.guards) guard([change], this.permissions.get(change));
-          return value;
+          try {
+            const value = this[guardSynchronous](work());
+            if (outer) {
+              for (const change of this.changes)
+                for (const guard of this.guards) guard([change], this.permissions.get(change));
+              this.checkRefusal();
+            }
+            return value;
+          } finally {
+            // OR ROLLBACK and triggers can end the SQL transaction without a control statement.
+            this[requireOpenTransaction]();
+          }
         })
         .immediate();
     } catch (error) {
@@ -357,6 +402,7 @@ export class Graph {
       this.commitActions.length = actionStart;
       throw error;
     } finally {
+      if (outer) this.refused = undefined;
       this.writing = !outer;
       this.currentAuthority = previousAuthority;
     }
@@ -1073,6 +1119,10 @@ export class Graph {
   }
 
   // -- Private helpers --
+
+  private checkRefusal(): void {
+    if (this.refused !== undefined) throw this.refused.error;
+  }
 
   private timestamp(): string {
     return DateTime.formatIso(DateTime.makeUnsafe(this.now()));

@@ -113,7 +113,6 @@ packages/core/src/runtime/bins.ts
 packages/core/src/runtime/cli.ts
 packages/core/src/runtime/context.ts
 packages/core/src/runtime/eval.ts
-packages/core/src/runtime/events.ts
 packages/core/src/runtime/host.ts
 packages/core/src/runtime/ops.ts
 packages/core/src/runtime/priming.ts

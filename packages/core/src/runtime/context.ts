@@ -7,6 +7,7 @@ import type { Scheduler } from "../wakes/scheduler.ts";
 import type { Bin } from "./bins.ts";
 import type { Command } from "./cli.ts";
 import type { Clock } from "./clock.ts";
+import type { EventDefinition as NativeEvent } from "./event-delivery.ts";
 import type { EventDefinition, EventFrame, EventHandler, EventPhase } from "./events.ts";
 import type { ProcessFact, ProcessSpec } from "./peer-custody.ts";
 
@@ -116,6 +117,17 @@ export interface Context {
   emit<S extends z.ZodType, P extends EventPhase>(
     event: EventDefinition<S, P>,
     data: z.input<S>,
+  ): void;
+  registerEvent<S extends NativeEvent["schema"], P extends EventPhase>(
+    event: NativeEvent<S, P>,
+  ): void;
+  on<S extends NativeEvent["schema"], P extends EventPhase>(
+    event: NativeEvent<S, P>,
+    handler: EventHandler<S["Type"], P>,
+  ): () => void;
+  emit<S extends NativeEvent["schema"], P extends EventPhase>(
+    event: NativeEvent<S, P>,
+    data: NoInfer<S["Type"]>,
   ): void;
   bin(name: string, bin: Bin): void;
 }
