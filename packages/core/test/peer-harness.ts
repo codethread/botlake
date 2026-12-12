@@ -1,3 +1,5 @@
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as ManagedRuntime from "effect/ManagedRuntime";
@@ -7,7 +9,6 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { projectPeerCustody } from "../src/compat-r1.ts";
 import {
-  makeForeignGrace,
   makeForeignOwner,
   startForeignMethod,
   startForeignStream,
@@ -27,7 +28,14 @@ export function peerHarness(socket: string, workspace: string) {
 
 export async function foreignHarness(reason: Error) {
   const runtime = ManagedRuntime.make(TestClock.layer());
-  const { remainingGrace } = await runtime.runPromise(makeForeignGrace);
+  // The protocol fixture supplies its own clock; production owners must supply their deadline.
+  let deadline: bigint | undefined;
+  const remainingGrace = Clock.monotonicTimeNanos.pipe(
+    Effect.map((now) => {
+      deadline ??= now + 2_000_000_000n;
+      return Duration.nanos(deadline > now ? deadline - now : 0n);
+    }),
+  );
   const reports: unknown[] = [];
   const firstReport = Promise.withResolvers<void>();
   const options = (label: string) => ({

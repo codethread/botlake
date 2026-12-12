@@ -223,7 +223,7 @@ function runPeer<A>(work: Effect.Effect<A, PeerFault>, signal?: AbortSignal): Pr
   return runSignalledLakeEffect(Effect.mapError(work, peerAsFault), signal);
 }
 
-// R1 removal: drop legacy event registration/handler shapes and root defineEvent projection.
+// R1 removal: drop legacy event registration/handler shapes and the Zod overload of root defineEvent.
 export type EventPhase = "transactional" | "afterCommit";
 
 /** An inert, typed event handle. Its owner registers it during extension activation. */
@@ -243,19 +243,12 @@ export type EventHandler<T, P extends EventPhase> = P extends "transactional"
   ? (data: T) => undefined
   : (data: T) => void | Promise<void>;
 
-/** Declare a payload contract without registering listeners or activating an extension. */
-export function defineEvent<S extends z.ZodType, P extends EventPhase>(
-  definition: EventDefinition<S, P>,
-): EventDefinition<S, P> {
-  return definition;
-}
-
 /** Authoritative local nodes whose current snapshots should be read again. */
-export const nodesChanged = defineEvent({
+export const nodesChanged = {
   name: "nodes.changed",
   phase: "afterCommit",
   schema: z.object({ ids: z.array(z.string()) }),
-});
+} satisfies EventDefinition;
 
 const inputSchema = z.discriminatedUnion("command", [
   z.strictObject({ command: z.literal("list") }),

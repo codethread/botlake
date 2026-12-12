@@ -80,8 +80,9 @@ test("standalone unary calls survive silence and preserve typed restart outcomes
     await Bun.write(
       join(workspace, "slow.ts"),
       `import {defineOp} from "@botlake/core";
+import {setTimeout as delay} from "node:timers/promises";
 import {z} from "zod";
-export default {name:"slow",activate(ctx){ctx.register(defineOp({name:"slow",input:z.compile(z.object({ms:z.number(),value:z.string()})),output:z.compile(z.string()),cli:{description:"slow unary"},async handler(input){await Bun.write(${JSON.stringify(marker)},input.value);await Bun.sleep(input.ms);return input.value;}}));}};`,
+export default {name:"slow",activate(ctx){ctx.register(defineOp({name:"slow",input:z.compile(z.object({ms:z.number(),value:z.string()})),output:z.compile(z.string()),cli:{description:"slow unary"},async handler(input,_ctx,call){await Bun.write(${JSON.stringify(marker)},input.value);await delay(input.ms,undefined,{signal:call.signal});return input.value;}}));}};`,
     );
     const sibling = await host.workspace("restart-sibling", ["@botlake/extension-batteries"]);
     await host.botlake(["lake", "start", "--workspace", workspace]);
@@ -151,6 +152,57 @@ export default {name:"slow",activate(ctx){ctx.register(defineOp({name:"slow",inp
     await host.close();
   }
 }, 60000);
+
+test("restart abandons a cancellation-deaf unary without starting a replacement", async () => {
+  const host = await system();
+  try {
+    const workspace = await host.workspace("restart-deaf", ["./deaf.ts"]);
+    const trace = join(host.dir, "restart-deaf.log");
+    await Bun.write(
+      join(workspace, "deaf.ts"),
+      `import { appendFileSync } from "node:fs";
+import { defineOp } from "@botlake/core";
+import { z } from "zod";
+const note = (step) => appendFileSync(${JSON.stringify(trace)}, step + "\\n");
+export default { name: "deaf", activate(ctx) {
+  note("activated");
+  ctx.register(defineOp({ name: "deaf-handler", input: z.null(), output: z.null(),
+    cli: { description: "Park regardless of cancellation" }, handler() {
+      note("entered");
+      return new Promise(() => {});
+    }
+  }));
+}};`,
+    );
+    await host.botlake(["lake", "start", "--workspace", workspace]);
+    const status = z.object({ pid: z.number() });
+    const old = status.parse(await host.botlake(["lake", "status", "--workspace", workspace]));
+    const client = host.bl("restart-deaf", "deaf-handler", null, false);
+    const enteredBy = performance.now() + 5_000;
+    const recorded = Bun.file(trace);
+    while (!(await recorded.text()).includes("entered") && performance.now() < enteredBy)
+      await Bun.sleep(10);
+    expect(await recorded.text()).toBe("activated\nentered\n");
+
+    const began = performance.now();
+    const failure = await host.botlake(["lake", "restart", "--workspace", workspace], false);
+    expect(performance.now() - began).toBeLessThan(10_000);
+    expect(failure).toContain("Shutdown abandoned unary invocation deaf-handler");
+    expect(failure).not.toContain("shutdown timed out");
+    await client;
+    expect(await recorded.text()).toBe("activated\nentered\n");
+    expect(await host.botlake(["lake", "list"])).toEqual([]);
+    expect(() => process.kill(old.pid, 0)).toThrow();
+
+    await host.botlake(["lake", "start", "--workspace", workspace]);
+    const replacement = status.parse(
+      await host.botlake(["lake", "status", "--workspace", workspace]),
+    );
+    expect(replacement.pid).not.toBe(old.pid);
+  } finally {
+    await host.close();
+  }
+}, 60_000);
 
 test("real bl streams items and reports a typed terminal when restart interrupts it", async () => {
   const host = await system();
@@ -293,15 +345,19 @@ test("incompatible runner wire versions fail before publication and release the 
   }
 }, 60000);
 
-test("an overdue resource stop is force killed and releases its lease", async () => {
+test("the host watchdog kills a blocked runner and releases its lease", async () => {
   const host = await system();
   const secondHome = join(host.dir, "forced-second-home");
   let second: Supervisor | undefined;
   try {
     const workspace = await host.workspace("forced-stop", ["./stuck.ts"]);
+    // Core bounds an unsettled Promise itself. Block the disposable runner's event loop
+    // so this still proves the supervisor's hard timeout and lease release.
     await Bun.write(
       join(workspace, "stuck.ts"),
-      `export default {name:"stuck",activate(ctx){ctx.resource({start(){},stop(){return new Promise(()=>{});}});}};`,
+      `export default {name:"stuck",activate(ctx){ctx.resource({start(){},stop(){
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+      }});}};`,
     );
     await host.botlake(["lake", "start", "--workspace", workspace]);
     const status = z

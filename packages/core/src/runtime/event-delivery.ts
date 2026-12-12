@@ -57,7 +57,12 @@ const decodeJson = Schema.decodeUnknownSync(jsonSchema);
 /** Native event definitions are inert and retain their identity across both author APIs. */
 export function defineEvent<S extends Codec, P extends EventPhase>(
   definition: EventDefinition<S, P>,
-): EventDefinition<S, P> {
+): EventDefinition<S, P>;
+/** Deprecated compatibility overload. Use an Effect Schema codec for new events. */
+export function defineEvent<S extends LegacyEvent["schema"], P extends EventPhase>(
+  definition: LegacyEvent<S, P>,
+): LegacyEvent<S, P>;
+export function defineEvent(definition: EventHandle): EventHandle {
   return definition;
 }
 

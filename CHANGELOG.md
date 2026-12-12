@@ -4,6 +4,10 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+Core closes admission and revokes all owners before waiting for shutdown. A stuck wake, startup action, or resource no longer prevents later owners from getting cleanup. Core waits up to two seconds for wake deliveries, startup work, and admitted unary handlers, and stops waiting for cleanup after three seconds total. Shutdown errors name abandoned work; an unfinished wake keeps its persisted retry time and can run the next time the lake starts. Restart fails within the shutdown bound if a unary handler ignores cancellation and remains running. The error names the abandoned operation; no replacement starts. The old runner has been reaped when the command returns, so you can start the lake again after correcting the handler.
+
+`@botlake/core` exports `Tx`, `ReadTx`, and `NativeEventDefinition`. The root `defineEvent` accepts Effect Schema codecs as well as existing Zod schemas; the existing Zod `EventDefinition` type is unchanged.
+
 Native extensions register unary operations with `lake.op` and `lake.commands`. Effect Schema decodes JSON input and encodes the validated result. Handlers receive request facts through the `Call` parameter. CLI-visible operations derive argv, help and schema from the same declarations; `cli: false` keeps an operation JSON-only. Existing raw operations, Standard Schema validators and legacy streams still work.
 
 Native extension handles can read without taking a SQLite write lock, write under their own authority, and join a caller's synchronous transaction. A guard's `Fault` is catchable in Effect code after rollback. Native transactional hooks write as the subscriber, not the emitter. A hook refusal rolls back the enclosing transaction even if the emitter catches it. Native and legacy after-commit listeners share ordered delivery. A legacy transactional hook that returns a Promise now fails with code `transaction` instead of `event`.

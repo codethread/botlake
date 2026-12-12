@@ -108,7 +108,6 @@ extensions/workflow/src/index.ts
 extensions/workflow/src/node-model.ts
 
 # packages/core
-packages/core/src/index.ts
 packages/core/src/runtime/context.ts
 packages/core/src/runtime/eval.ts
 packages/core/src/runtime/host.ts

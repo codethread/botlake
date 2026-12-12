@@ -5,13 +5,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  defineEvent as legacyEvent,
+  defineEvent,
   defineExtension,
   Fault,
   isStream,
   q,
   Runtime,
   type Lake,
+  type Tx,
 } from "@botlake/core";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -22,23 +23,12 @@ import type * as Scope from "effect/Scope";
 import { z } from "zod";
 
 import { rejected } from "../../../../tests/blackbox/assert.ts";
-// 456 moves this constructor to the package entry; the R1 root defineEvent is still Zod here.
-import { defineEvent } from "../../src/runtime/event-delivery.ts";
-import type { Tx } from "../../src/runtime/transaction.ts";
 import { hiddenHook } from "./deferred-hook.js";
+import { legacyAnnounced } from "./legacy-event.ts";
+import { announced } from "./native-event.ts";
 
-const announced = defineEvent({
-  name: "probe.announced",
-  phase: "afterCommit",
-  schema: Schema.String,
-});
-const legacyAnnounced = legacyEvent({
-  name: "probe.legacy-announced",
-  phase: "afterCommit",
-  schema: z.string(),
-});
 const hook = defineEvent({ name: "probe.hook", phase: "transactional", schema: Schema.String });
-const legacyHook = legacyEvent({
+const legacyHook = defineEvent({
   name: "probe.legacy-hook",
   phase: "transactional",
   schema: z.string(),

@@ -51,7 +51,10 @@ export { defineOp, runtimeExtension } from "./compat-r1.ts";
 export type { Call } from "./runtime/operations.ts";
 export { brief, priming } from "./runtime/operation-primers.ts";
 export type { PrimerCallback } from "./runtime/operation-primers.ts";
-export { defineEvent } from "./runtime/events.ts";
+export {
+  defineEvent,
+  type EventDefinition as NativeEventDefinition,
+} from "./runtime/event-delivery.ts";
 export type { EventDefinition, EventHandler, EventPhase } from "./runtime/events.ts";
 export type { EventFrame } from "./runtime/events.ts";
 
@@ -78,3 +81,4 @@ export type {
 } from "./runtime/workspace-config.ts";
 export { defineExtension, optional } from "./runtime/extension-definition.ts";
 export type { Definition, Lake, Optional } from "./runtime/extension-definition.ts";
+export type { ReadTx, Tx } from "./runtime/transaction.ts";

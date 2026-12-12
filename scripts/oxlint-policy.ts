@@ -104,7 +104,7 @@ const noForbiddenImports = {
               specifier.type === "ImportNamespaceSpecifier" ||
               (specifier.type === "ImportSpecifier" &&
                 specifier.imported.type === "Identifier" &&
-                ["runtimeExtension", "defineOp", "defineEvent"].includes(specifier.imported.name))
+                ["runtimeExtension", "defineOp"].includes(specifier.imported.name))
             )
               context.report({
                 node: specifier,
@@ -120,7 +120,7 @@ const noForbiddenImports = {
           for (const specifier of node.specifiers) {
             const name =
               specifier.local.type === "Identifier" ? specifier.local.name : specifier.local.value;
-            if (["runtimeExtension", "defineOp", "defineEvent"].includes(name))
+            if (["runtimeExtension", "defineOp"].includes(name))
               context.report({
                 node: specifier,
                 message: "The Promise authoring API is for legacy files.",

@@ -9,7 +9,12 @@ import { createActivationHost } from "./activation-host.ts";
 import type { Clock } from "./clock.ts";
 import { parseArgs, type Command } from "./command-line.ts";
 import type { Context, Invocation, Op, Peers, Processes, Extension } from "./context.ts";
-import { isStream, runLakeEffect, runSignalledLakeEffect } from "./effect-bridge.ts";
+import {
+  isStream,
+  runLakeEffect,
+  runLakeObserver,
+  runSignalledLakeEffect,
+} from "./effect-bridge.ts";
 import { Bins } from "./executables.ts";
 import { operationPrimer, validatePriming } from "./operation-primers.ts";
 import { selectPeerCustody } from "./peer-custody-construction.ts";
@@ -35,6 +40,12 @@ const unavailable: Processes = {
 
 export { isStream } from "./effect-bridge.ts";
 
+interface UnaryWork {
+  readonly name: string;
+  readonly requestId: string;
+  readonly settled: Promise<void>;
+}
+
 export class Runtime {
   readonly graph: Graph;
   readonly scheduler: Scheduler;
@@ -43,9 +54,12 @@ export class Runtime {
   private readonly invocationEnv = new AsyncLocalStorage<Context["env"]>();
   private readonly registrations: ReturnType<typeof createRegistrations>;
   private readonly activation: ReturnType<typeof createActivationHost>;
-  private startup: AbortController | undefined;
+  private startRequested = false;
+  private readonly stopInvocations = new AbortController();
+  private readonly unaryWork = new Set<UnaryWork>();
+  private readonly stopEvents = new AbortController();
   private shutdown: Promise<void> | undefined;
-  private eventQueue = Promise.resolve();
+  private eventQueue: Promise<void> | undefined;
   private phase: "registering" | "starting" | "ready" | "stopping" | "stopped" = "registering";
 
   constructor(options: {
@@ -90,7 +104,18 @@ export class Runtime {
       clock,
       report,
       enqueue: (action) => {
-        this.eventQueue = this.eventQueue.then(() => runLakeEffect(action));
+        const signal = this.stopEvents.signal;
+        if (signal.aborted) return;
+        const pending = (this.eventQueue ?? Promise.resolve()).then(() => {
+          if (signal.aborted) return;
+          return runLakeObserver(action, signal, (cause) => {
+            report(new Error("Store event delivery failed", { cause }));
+          });
+        });
+        this.eventQueue = pending;
+        void pending.then(() => {
+          if (this.eventQueue === pending) this.eventQueue = undefined;
+        });
       },
       collecting: () => {
         this.collecting();
@@ -141,17 +166,45 @@ export class Runtime {
       startScheduler: (scope) => {
         this.scheduler.start(scope);
       },
-      stopScheduler: () => this.scheduler.stop(),
+      scheduler: {
+        name: "wake scheduler",
+        revoke: () => {
+          this.scheduler.revoke();
+        },
+        join: () => this.scheduler.stop(),
+        abandon: () => this.scheduler.abandon(),
+      },
       stopping: () => {
         this.phase = "stopping";
         this.registrations.revokeStoreObservers();
       },
-      closeStore: async () => {
+      invocations: {
+        name: "unary invocations",
+        revoke: () => {
+          this.stopInvocations.abort(
+            new Fault("drained", "Lake invocation was interrupted by drain"),
+          );
+        },
+        join: () => {
+          if (this.unaryWork.size === 0) return;
+          return Promise.all([...this.unaryWork].map(({ settled }) => settled)).then(() => {});
+        },
+        abandon: () => {
+          const pending = [...this.unaryWork];
+          this.unaryWork.clear();
+          return pending.map(
+            ({ name, requestId }) =>
+              new Error(`Shutdown abandoned unary invocation ${name} (${requestId})`),
+          );
+        },
+      },
+      drainEvents: () => this.drainEvents(),
+      closeStore: () => {
+        this.stopEvents.abort();
+        this.registrations.events.close();
         try {
-          await this.drain();
-        } finally {
-          this.registrations.events.close();
           this.graph.close();
+        } finally {
           this.phase = "stopped";
         }
       },
@@ -165,10 +218,9 @@ export class Runtime {
 
   async start(extensions: Extension[]): Promise<void> {
     this.collecting();
-    if (this.startup !== undefined)
-      throw new Fault("lifecycle", "Runtime startup already requested");
-    this.startup = new AbortController();
-    await runLakeEffect(this.activation.start([...extensions]), this.startup.signal);
+    if (this.startRequested) throw new Fault("lifecycle", "Runtime startup already requested");
+    this.startRequested = true;
+    await runLakeEffect(this.activation.start([...extensions]));
   }
 
   discovery(
@@ -314,10 +366,14 @@ export class Runtime {
       throw new Fault("deadline", "Deadline must be positive");
 
     const controller = new AbortController();
-    const signal =
+    const callerSignal =
       options.signal === undefined
         ? controller.signal
         : AbortSignal.any([controller.signal, options.signal]);
+    // Legacy streams still finish or disconnect through their existing iterator path.
+    const signal = op.stream
+      ? callerSignal
+      : AbortSignal.any([callerSignal, this.stopInvocations.signal]);
     const deadline = timeout === null ? null : began + timeout;
 
     let rejectAbort: (() => void) | undefined;
@@ -367,21 +423,25 @@ export class Runtime {
                 )
               : input;
           signal.throwIfAborted();
-          return this.invocationEnv.run(env, () =>
-            op.invoke(payload, this.context, {
-              ...this.createInvocation(options, deadline, signal),
-              output: {
-                format: options.outputFormat ?? "auto",
-                text(value) {
-                  options.onText?.();
-                  return value;
-                },
+          const call: Invocation = {
+            ...this.createInvocation(options, deadline, signal),
+            output: {
+              format: options.outputFormat ?? "auto",
+              text(value) {
+                if (!op.stream) signal.throwIfAborted();
+                options.onText?.();
+                return value;
               },
-            }),
+            },
+          };
+          const invoke = () => op.invoke(payload, this.context, call);
+          return this.invocationEnv.run(env, () =>
+            op.stream ? invoke() : this.runUnary(name, call.requestId, invoke),
           );
         })(),
         expired,
       ]);
+      if (!op.stream) signal.throwIfAborted();
       withinDeadline();
 
       if (isStream(result)) {
@@ -422,11 +482,11 @@ export class Runtime {
 
   async drain(): Promise<void> {
     await this.scheduler.drain();
-    for (;;) {
-      const pending = this.eventQueue;
-      await pending;
-      if (pending === this.eventQueue) return;
-    }
+    await this.drainEvents();
+  }
+
+  private drainEvents(): void | Promise<void> {
+    return this.eventQueue?.then(() => this.drainEvents());
   }
 
   stop(): Promise<void> {
@@ -434,12 +494,25 @@ export class Runtime {
     if (this.shutdown !== undefined) return this.shutdown;
     const done = Promise.withResolvers<void>();
     this.shutdown = done.promise;
-    const startup = this.phase === "ready" ? undefined : this.startup;
-    void runLakeEffect(this.activation.stop(startup)).then(done.resolve, done.reject);
+    void runLakeEffect(this.activation.stop()).then(done.resolve, done.reject);
     return this.shutdown;
   }
 
   // -- Private helpers --
+
+  private async runUnary(name: string, requestId: string, invoke: () => Promise<unknown>) {
+    // Admission precedes calling user code, which may synchronously reenter Runtime.stop().
+    // Caller cancellation races only the reply; this record belongs to actual settlement.
+    const done = Promise.withResolvers<void>();
+    const work = { name, requestId, settled: done.promise };
+    this.unaryWork.add(work);
+    try {
+      return await invoke();
+    } finally {
+      this.unaryWork.delete(work);
+      done.resolve();
+    }
+  }
 
   private stopAfterDefect(): void {
     void this.stop().catch((error: unknown) => {

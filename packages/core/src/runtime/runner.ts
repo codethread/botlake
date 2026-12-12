@@ -86,11 +86,14 @@ async function stop(_reason: "restart" | "stop", finishMs: number): Promise<void
   while (controllers.size > 0 && performance.now() < deadline) {
     await Bun.sleep(Math.min(10, deadline - performance.now()));
   }
+  // The supervisor allows 10 s: at most finishMs (normally 5 s) for admitted requests,
+  // then Core has its own 3 s budget. Revoke Core owners first; the transport still
+  // owns legacy streams and disconnects.
+  const stopping = runtime?.stop();
   for (const controller of controllers.values()) {
     controller.abort(new Fault("drained", "Lake invocation was interrupted by drain"));
   }
-  await server?.stop(true);
-  await runtime?.stop();
+  await Promise.all([stopping, server?.stop(true)]);
   phase = "stopped";
   send({ v: lakeWireVersion, kind: "stopped", generation: launch.generation });
   void output.end();

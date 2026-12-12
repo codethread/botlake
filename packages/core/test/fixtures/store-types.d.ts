@@ -1,7 +1,5 @@
-import type { Lake } from "@botlake/core";
+import type { Lake, ReadTx, Tx } from "@botlake/core";
 import type * as Effect from "effect/Effect";
-
-import type { ReadTx, Tx } from "../../src/runtime/transaction.ts";
 
 declare const lake: Lake;
 type Reject<T extends false> = T;

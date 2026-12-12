@@ -36,7 +36,9 @@ export type Wake = {
 
 export class Scheduler {
   private readonly handlers = new Map<string, (wake: Wake) => Promise<void> | void>();
-  private readonly inFlight = new Set<string>();
+  private readonly inFlight = new Map<string, Wake>();
+  private abandoned = false;
+  private revoked = false;
   private readonly changed = Latch.makeUnsafe();
   private active = false;
   private tickRequested = false;
@@ -143,7 +145,7 @@ export class Scheduler {
   }
 
   start(owner?: Scope.Scope): void {
-    if (this.running !== undefined) return;
+    if (this.running !== undefined || this.revoked) return;
     this.validate();
     this.active = true;
     const scopeForRun = owner === undefined ? Scope.make() : Scope.fork(owner);
@@ -166,6 +168,23 @@ export class Scheduler {
     // Legacy callers join only deliveries already tracked when they request the drain.
     const pending = this.deliveries === undefined ? [] : [...this.deliveries];
     return runLakeEffect(Effect.asVoid(Fiber.awaitAll(pending)));
+  }
+
+  /** Fence dispatch before joining; other owners still need their synchronous revocation. */
+  revoke(): void {
+    this.revoked = true;
+    this.active = false;
+  }
+
+  /** Leave every unfinished generation pending; a late Promise has no settlement authority. */
+  abandon(): Error[] {
+    this.abandoned = true;
+    const unfinished = [...this.inFlight.values()].map(
+      ({ key, handler, generation }) =>
+        new Error(`Shutdown abandoned wake ${key} (${handler}, generation ${generation})`),
+    );
+    for (const fiber of this.deliveries ?? []) fiber.interruptUnsafe();
+    return unfinished;
   }
 
   stop(): Promise<void> {
@@ -225,7 +244,7 @@ export class Scheduler {
         if (!this.active || wake.at > now) break;
         const identity = wakeIdentity(wake);
         if (this.inFlight.has(identity)) continue;
-        this.inFlight.add(identity);
+        this.inFlight.set(identity, wake);
         // FiberSet.run enters the legacy callback before tracking its pending settlement.
         yield* FiberSet.run(
           deliveries,
@@ -285,6 +304,7 @@ export class Scheduler {
   }
 
   private complete(wake: Wake): void {
+    if (this.abandoned) return;
     // History describes this attempt even if its handler replaced or cancelled the row.
     this.graph.atomic(() => {
       this.graph.db
@@ -305,6 +325,7 @@ export class Scheduler {
 
   private recordFailure(wake: Wake, cause: unknown) {
     return Effect.sync(() => {
+      if (this.abandoned) return "done" as const;
       this.graph.db
         .query(sql`
           INSERT INTO wake_history (key, generation, status, at, error)

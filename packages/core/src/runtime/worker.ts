@@ -35,12 +35,13 @@ const controllers = new Map<string, AbortController>();
 
 port.on("message", (raw: unknown) => {
   if (raw === "stop") {
+    const stopping = runtime.stop();
     for (const controller of controllers.values())
       controller.abort(new Fault("cancelled", "Worker stopped"));
 
     void (async () => {
       try {
-        await runtime.stop();
+        await stopping;
         port.postMessage({ stopped: true });
       } catch (error) {
         port.postMessage({ stopped: true, stop_error: errorFrame(error) });

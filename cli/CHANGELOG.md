@@ -25,6 +25,10 @@ All notable changes to Botlake CLI are documented in this file.
   - **Breaking:** Scripts that change the lake's launch environment on restart must now pass --replace-env. This replaces it with the caller's entire environment.
   - **Adoption (required):** Upgrade both the CLI and the running supervisor before relying on environment preservation. A new CLI with an old supervisor can clear the lake's launch environment on restart. An old CLI still sends its entire caller environment, even to a new supervisor. Compare cli\_version from botlake --version and botlakeVersion from botlake status with the release that includes this fix.
 
+- Bound lake shutdown when work is stuck (unrelea)
+
+  After the runner's window for admitted requests, Core uses a three-second shutdown budget. A stuck wake, resource, or unary request no longer prevents other owners from getting cleanup. Restart fails within the shutdown bound if a unary handler ignores cancellation and remains running. The error names the abandoned operation; no replacement starts. The old runner has been reaped when the command returns. An unfinished wake remains pending for the next start.
+
 - Report lake wake driver failures to the supervisor (unrelea)
 
   An unexpected failure in the durable wake driver exits the affected lake runner with a diagnostic. The supervisor can replace that runner and redeliver from the existing wake rows; a handler failure still records a retry without stopping the lake.

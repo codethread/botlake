@@ -1,14 +1,11 @@
 import * as Cause from "effect/Cause";
-import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
-import * as Duration from "effect/Duration";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-
-const graceNanos = 2_000_000_000n;
 
 interface ForeignOwnerOptions {
   readonly label: string;
@@ -22,18 +19,6 @@ interface ForeignCleanupFailure {
   readonly cause: unknown;
   readonly kind: "abandoned" | "close-failed";
 }
-
-/** Share one budget across all foreign work stopped in the same revocation wave. */
-export const makeForeignGrace = Effect.sync(() => {
-  let deadline: bigint | undefined;
-  const remainingGrace = Clock.monotonicTimeNanos.pipe(
-    Effect.map((now) => {
-      deadline ??= now + graceNanos;
-      return Duration.nanos(deadline > now ? deadline - now : 0n);
-    }),
-  );
-  return { remainingGrace };
-});
 
 type ForeignOwner = Effect.Success<ReturnType<typeof makeForeignOwner>>;
 

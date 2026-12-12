@@ -65,9 +65,9 @@ try {
     [
       "bun",
       "test",
-      // This case intentionally edits installed Core; it is not a released-peer test.
+      // The wire-version case edits installed Core; released peers lack the unary shutdown bound.
       "--test-name-pattern",
-      "^(?!incompatible runner wire versions)",
+      "^(?!incompatible runner wire versions|restart abandons a cancellation-deaf unary without starting a replacement$)",
       ...(legacyGoAdmin ? ["go-admin-compat"] : cases).map(
         (file) => `tests/blackbox/${file}.test.ts`,
       ),
