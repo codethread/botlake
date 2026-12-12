@@ -5,6 +5,8 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { fixtureEnv } from "../../fixtures/home.ts";
+
 test("lake eval reports the failed process-group stop as a JSON CLI error", async () => {
   const home = await realpath(await mkdtemp(join(tmpdir(), "eval-wait-")));
   try {
@@ -56,7 +58,7 @@ await import(${JSON.stringify(main)});`,
       ],
       {
         cwd: home,
-        env: { BL_HOME: home, TMPDIR: home, BL_ERROR_FORMAT: "plain" },
+        env: fixtureEnv(home, { TMPDIR: home, BL_ERROR_FORMAT: "plain" }),
         signal: AbortSignal.timeout(3_000),
         killSignal: "SIGKILL",
         stdout: "pipe",

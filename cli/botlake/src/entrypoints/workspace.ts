@@ -4,6 +4,8 @@ import { isAbsolute, join } from "node:path";
 import { loadNative } from "../adapters/native.ts";
 import { homeConfig, pwdConfig, readConfig, workspaceConfig } from "./config.ts";
 
+const socket = "botlake.sock";
+
 /** Explicit targets can be published names; only Git discovery needs the addon. */
 export function selectWorkspace(explicit = ""): string {
   if (explicit !== "") return explicit;
@@ -27,6 +29,6 @@ export function callerCwd(): string {
   return process.cwd();
 }
 
-export function socketPath(): string {
-  return join(readConfig(homeConfig), "botlake.sock");
+export function socketPath(home = readConfig(homeConfig)): string {
+  return join(home, socket);
 }

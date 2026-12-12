@@ -144,6 +144,7 @@ export const makeHarness = <A>(overrides?: Layer.Layer<A>) =>
         pid: 7,
         runtimeVersion: "1.0.0-test",
         botlakeVersion: "0.0.0-test",
+        home: "/supervisor-home",
         supervisorBuildId: "test",
       }),
       Layer.succeed(SupervisorIds, () => (++id).toString(16).padStart(32, "0")),

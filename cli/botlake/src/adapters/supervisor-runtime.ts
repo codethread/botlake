@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { realpathSync } from "node:fs";
 
 import * as Layer from "effect/Layer";
 
@@ -23,8 +24,14 @@ export const supervisorMemoryLayer = Layer.succeed(SupervisorMemory, () => {
   return { rss, heapTotal, heapUsed, external, arrayBuffers };
 });
 
-export function supervisorFactsLayer(botlakeVersion: string, supervisorBuildId: string) {
+export function supervisorFactsLayer(
+  home: string,
+  botlakeVersion: string,
+  supervisorBuildId: string,
+) {
   return Layer.sync(SupervisorFacts, () => ({
+    // The application layer is built after the listener home has been created.
+    home: realpathSync(home),
     addonPath: addonPath(),
     pid: process.pid,
     runtimeVersion: Bun.version,

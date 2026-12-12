@@ -5,6 +5,8 @@ import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { fixtureEnv } from "../../fixtures/home.ts";
+
 const tmp = tmpdir();
 const compiledProbe = process.env["BOTLAKE_START_PROBE"];
 const fixture =
@@ -23,7 +25,7 @@ async function probe(
 ) {
   await mkdir(tmp, { recursive: true });
   const home = await mkdtemp(join(tmp, "start-"));
-  const env = { TMPDIR: tmp, BL_HOME: home };
+  const env = fixtureEnv(home, { TMPDIR: tmp });
   const tracePath = join(home, "trace");
   await writeFile(tracePath, "");
   const live = Bun.spawn([process.execPath, "-e", "await Bun.sleep(15000)"], {
@@ -295,7 +297,7 @@ test.each(["1", "0", ""])(
       const child = Bun.spawn(
         [process.execPath, join(import.meta.dir, "../../../src/entrypoints/main.ts"), "start"],
         {
-          env: { TMPDIR: tmp, BL_HOME: home, BUN_FEATURE_FLAG_NO_ORPHANS: value },
+          env: fixtureEnv(home, { TMPDIR: tmp, BUN_FEATURE_FLAG_NO_ORPHANS: value }),
           stdout: "pipe",
           stderr: "pipe",
         },

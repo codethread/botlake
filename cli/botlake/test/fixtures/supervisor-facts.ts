@@ -18,6 +18,7 @@ export const fixtureSupervisorFacts = Layer.mergeAll(
     pid: process.pid,
     runtimeVersion: Bun.version,
     botlakeVersion: "test",
+    home: "/supervisor-home",
     supervisorBuildId: "test",
   }),
   Layer.succeed(CapturedJobs, { run: () => Effect.die(new Error("unexpected install")) }),

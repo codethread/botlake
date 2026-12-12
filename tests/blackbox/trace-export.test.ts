@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
+import { fixtureEnv } from "../../cli/botlake/test/fixtures/home.ts";
 import { requestLine, system, type System } from "./fixtures/system.ts";
 
 const inspectReply = z.object({
@@ -63,11 +64,12 @@ test.each(["transport", "timeout"] as const)(
       if (category === "transport") await collector.stop(true);
       try {
         const home = join(host.dir, category);
-        const daemon = await host.startSupervisor({
-          ...host.env,
-          BL_HOME: home,
-          BL_OTLP_ENDPOINT: endpoint,
-        });
+        const daemon = await host.startSupervisor(
+          fixtureEnv(home, {
+            ...host.env,
+            BL_OTLP_ENDPOINT: endpoint,
+          }),
+        );
         const degraded = await exercise(workspace, home, () => daemon.stop(), category);
         if (category === "timeout")
           expect(receivedPost, "Stalled collector did not receive a complete trace POST").toBe(
@@ -103,11 +105,12 @@ async function healthyControl(host: System, workspace: string) {
   });
   try {
     const home = join(host.dir, "control");
-    const daemon = await host.startSupervisor({
-      ...host.env,
-      BL_HOME: home,
-      BL_OTLP_ENDPOINT: `http://127.0.0.1:${collector.port}/v1/traces`,
-    });
+    const daemon = await host.startSupervisor(
+      fixtureEnv(home, {
+        ...host.env,
+        BL_OTLP_ENDPOINT: `http://127.0.0.1:${collector.port}/v1/traces`,
+      }),
+    );
     const run = await exercise(workspace, home, () => daemon.stop(), "healthy");
     expect(run.tracing).toMatchObject({ enabled: true, failedHttpAttempts: 0, lastFailure: null });
     expect(invocationSpans, "Healthy collector received no invocation spans").toBeGreaterThan(0);

@@ -3,6 +3,12 @@ import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import {
+  assertFixtureHome,
+  disruptsSupervisor,
+  fixtureEnv,
+  type FixtureEnv,
+} from "../../../cli/botlake/test/fixtures/home.ts";
 import { builtCli, executables, type Executables } from "./executables.ts";
 
 export const source = resolve(import.meta.dir, "../../..");
@@ -34,14 +40,14 @@ export interface System {
   /** Used for both `start` and admin commands; also the `botlake` found through PATH. */
   botlakeBin: string;
   blBin: string;
-  env: Env;
+  env: FixtureEnv;
   packages: Record<string, string>;
   workspace(name: string, extensions: string[]): Promise<string>;
   botlake(args: string[], ok?: boolean): Promise<unknown>;
   bl(workspace: string, op: string, input: unknown, ok?: boolean): Promise<unknown>;
   cli(args: string[], ok?: boolean): Promise<unknown>;
   /** Starts another supervisor, for tests that need a second home. */
-  startSupervisor(env: Env): Promise<Supervisor>;
+  startSupervisor(env: FixtureEnv): Promise<Supervisor>;
   /** Send exactly these bytes, optionally end the write half, and read UTF-8 through peer EOF. */
   wire(bytes: string | Uint8Array, halfClose?: boolean, timeoutMs?: number): Promise<string>;
   stopSupervisor(issueStop?: () => Promise<void>): Promise<void>;
@@ -86,9 +92,9 @@ function watchdog(ms: number | undefined) {
 
 export async function startFixtureSupervisor(
   botlakeBin: string,
-  env: Env,
+  env: FixtureEnv,
   logPath: string,
-  stopCli: (signal: AbortSignal) => Promise<unknown>,
+  adminCli: (args: string[], signal: AbortSignal) => Promise<unknown>,
 ): Promise<Supervisor> {
   // Keep diagnostics without waiting for stderr EOF from any descendants.
   const stderr = Bun.file(logPath);
@@ -130,7 +136,8 @@ export async function startFixtureSupervisor(
     const admin = new AbortController();
     const stopAndWait = async () => {
       if (running()) {
-        if (issueStop === undefined) await stopCli(admin.signal);
+        assertFixtureHome(await adminCli(["status"], admin.signal), env.BL_HOME, daemon.pid);
+        if (issueStop === undefined) await adminCli(["stop"], admin.signal);
         else await issueStop();
       }
       await daemon.exited;
@@ -261,26 +268,28 @@ async function setup(dir: string, bins: Executables, options: FixtureOptions): P
   const packages = options.packages ?? (await packWorkspacePackages());
   const engine = join(dir, "engine");
   await install(engine, { "@botlake/core": packages["@botlake/core"] }, commandTimeoutMs);
-  const env = {
+  const userHome = join(dir, "home");
+  await mkdir(userHome);
+  const env = fixtureEnv(home, {
     ...process.env,
+    HOME: userHome,
     BL_ACTOR: "fixture",
     // Tests opt into session audience explicitly; inheriting it puts a plain-text startup warning in the supervisor log.
     BL_AUDIENCE: undefined,
     BL_WORKSPACE: undefined,
     BL_OTLP_ENDPOINT: undefined,
-    BL_HOME: home,
     BL_CORE: join(engine, "node_modules/@botlake/core"),
     BL_BIN: blBin,
     PATH: `${bin}:${process.env["PATH"] ?? ""}`,
-  };
+  });
 
   let supervisorCount = 0;
-  const startSupervisor = (supervisorEnv: Env) =>
+  const startSupervisor = (supervisorEnv: FixtureEnv) =>
     startFixtureSupervisor(
       botlakeBin,
       supervisorEnv,
       join(dir, `supervisor-${++supervisorCount}.stderr`),
-      (signal) => run(botlakeBin, ["stop"], true, supervisorEnv, signal),
+      (args, signal) => run(botlakeBin, args, true, supervisorEnv, signal),
     );
 
   async function run(
@@ -348,7 +357,11 @@ async function setup(dir: string, bins: Executables, options: FixtureOptions): P
       await install(path, { ...packages, zod: "^4.6.7" }, commandTimeoutMs);
       return path;
     },
-    botlake: (args, ok) => run(botlakeBin, args, ok),
+    async botlake(args, ok) {
+      if (disruptsSupervisor(args))
+        assertFixtureHome(await run(botlakeBin, ["status"]), home, supervisor.pid);
+      return run(botlakeBin, args, ok);
+    },
     bl: (workspace, op, input, ok) =>
       run(blBin, ["--workspace", workspace, "--input", JSON.stringify(input), op], ok),
     cli: (args, ok) => run(blBin, args, ok),

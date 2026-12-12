@@ -25,6 +25,19 @@ test("compiled Bun bridge contains the selected native build and translates Rust
       expect(result.status, result.stderr).toBe(0);
       expect(Number(result.stdout.trim())).toBeGreaterThan(0);
       if (mode === "release") {
+        const account = (accountEnv: Record<string, string>) => {
+          const output = spawnSync(bin, ["account-home"], {
+            cwd: "/",
+            env: accountEnv,
+            encoding: "utf8",
+          });
+          expect(output.status, output.stderr).toBe(0);
+          return output.stdout;
+        };
+        const withHome = account(env);
+        expect(withHome).toMatch(/^\//u);
+        expect(withHome).not.toBe(home);
+        expect(withHome).toBe(account({ PATH: env.PATH, TMPDIR: tmp }));
         // The loader, not Bun, extracted it: one private copy and no scratch file.
         const own = `botlake-${process.geteuid?.()}`;
         expect(await readdir(tmp)).toEqual([own]);

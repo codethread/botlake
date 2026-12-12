@@ -13,9 +13,11 @@ cc -std=c11 -Wall -Wextra -Werror cli/botlake/test/fixtures/lake-host/exec-probe
 
 # Pass an unrelated fd through the watchdog, leaving it inheritable in the test supervisor.
 exec 9</dev/null
-BL_HOME="$scratch/home" NODE_PATH="$scratch/addon" bun -e '
+NODE_PATH="$scratch/addon" bun -e '
+  import { fixtureEnv } from "./cli/botlake/test/fixtures/home.ts";
   const [probe, entry, scratch] = process.argv.slice(1);
   const suite = Bun.spawn([probe, "--empty-mask", process.execPath, entry, scratch], {
+    env: fixtureEnv(`${scratch}/home`, process.env),
     stdio: ["inherit", "inherit", "inherit", "ignore", "ignore", "ignore", "ignore", "ignore", "ignore", 9],
     timeout: 30_000,
     killSignal: "SIGKILL",

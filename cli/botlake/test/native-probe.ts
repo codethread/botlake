@@ -9,6 +9,10 @@ const before = performance.now();
 const native = loadNative();
 const loadMs = performance.now() - before;
 const [mode, dir] = process.argv.slice(2);
+if (mode === "account-home") {
+  process.stdout.write(native.accountHome());
+  process.exit(0);
+}
 if (dir === undefined) throw new Error("expected probe mode and scratch directory");
 const repo = join(realpathSync(dir), "repo with λ");
 const common = join(repo, ".git");

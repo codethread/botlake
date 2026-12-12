@@ -8,6 +8,7 @@ import { basename, join } from "node:path";
 
 import { z } from "zod";
 
+import { assertFixtureHome, fixtureEnv } from "../../cli/botlake/test/fixtures/home.ts";
 import { builtCli, executables } from "./fixtures/executables.ts";
 import { source, startFixtureSupervisor } from "./fixtures/system.ts";
 
@@ -57,14 +58,13 @@ test("real lake copies survive a refused source replacement and offline target-o
   const repo = join(dir, "botlake");
   const consumer = join(dir, "linked-consumer");
   const bin = join(dir, "bin");
-  const env = {
+  const env = fixtureEnv(home, {
     HOME: home,
-    BL_HOME: home,
     BL_ACTOR: "fixture",
     TMPDIR: dir,
     PATH: `${bin}:/usr/bin:/bin`,
     GIT_CONFIG_NOSYSTEM: "1",
-  };
+  });
   const git = (cwd: string, ...args: string[]) => command(["git", ...args], cwd, env);
   const install = (cwd: string, ...args: string[]) =>
     command(["bun", "install", "--offline", "--ignore-scripts", ...args], cwd, env);
@@ -136,8 +136,12 @@ test("real lake copies survive a refused source replacement and offline target-o
     expect(databaseId(consumer)).toEqual({ lake_id: saved["linked-consumer"].id });
 
     const logPath = join(dir, "supervisor.stderr");
-    const supervisor = await startFixtureSupervisor(botlake, env, logPath, (signal) =>
-      command([botlake, "stop"], dir, env, signal),
+    const supervisor = await startFixtureSupervisor(
+      botlake,
+      env,
+      logPath,
+      async (args, signal): Promise<unknown> =>
+        JSON.parse(await command([botlake, ...args], dir, env, signal)),
     );
     let failed: { cause: unknown } | undefined;
     try {
@@ -213,6 +217,7 @@ test("real lake copies survive a refused source replacement and offline target-o
       const bad = await git(repo, "rev-parse", "HEAD");
       expect(await git(repo, "diff", "--name-only", good, bad, "--", "bun.lock")).toBe("bun.lock");
       await preflight(consumer);
+      assertFixtureHome(await admin("status"), home, supervisor.pid);
       await assert.rejects(
         command([botlake, "lake", "restart", "--workspace", consumer], dir, env),
         {

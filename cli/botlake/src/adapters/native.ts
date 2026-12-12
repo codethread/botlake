@@ -44,6 +44,7 @@ export interface Native {
   resolveContext(cwd: string, workspace: string, worktree: string, common: string): Context;
   defaultWorkspace(cwd: string, workspaceEnv: string): string;
   timeoutMs(duration: string): number;
+  accountHome(): string;
   /** null means busy. The caller owns a successful descriptor and releases it with close. */
   tryLock(path: string): Promise<number | null>;
   nativeDiagnostics(): NativeDiagnostics;
@@ -70,6 +71,7 @@ const operations = {
   resolveContext: true,
   defaultWorkspace: true,
   timeoutMs: true,
+  accountHome: true,
   tryLock: true,
   nativeDiagnostics: true,
   openCustody: true,

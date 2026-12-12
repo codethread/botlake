@@ -470,7 +470,12 @@ await Bun.spawn(["tmux","-S",plan.socket,"wait-for","-S","finished"]).exited;`,
   return Bun.file(stdout).text();
 }
 
-async function exec(command: string[], cwd: string, env = host.env, stdin = ""): Promise<string> {
+async function exec(
+  command: string[],
+  cwd: string,
+  env: Record<string, string | undefined> = host.env,
+  stdin = "",
+): Promise<string> {
   const child = Bun.spawn(command, {
     cwd,
     env,

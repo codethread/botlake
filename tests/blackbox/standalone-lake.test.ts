@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
+import { assertFixtureHome, fixtureEnv } from "../../cli/botlake/test/fixtures/home.ts";
 import { compatBinEnv, releasedCoreVersion, type Supervisor, system } from "./fixtures/system.ts";
 
 async function run(
@@ -369,7 +370,7 @@ test("the host watchdog kills a blocked runner and releases its lease", async ()
     expect(() => process.kill(status.pid, 0)).toThrow();
 
     await mkdir(secondHome);
-    const secondEnv = { ...host.env, BL_HOME: secondHome };
+    const secondEnv = fixtureEnv(secondHome, host.env);
     second = await host.startSupervisor(secondEnv);
     expect(
       (await run(host.botlakeBin, ["lake", "start", "--workspace", workspace], secondEnv)).code,
@@ -429,7 +430,7 @@ test("failed and competing starts do not publish or retain the database lease", 
     ]);
 
     await mkdir(secondHome);
-    const secondEnv = { ...host.env, BL_HOME: secondHome };
+    const secondEnv = fixtureEnv(secondHome, host.env);
     second = await host.startSupervisor(secondEnv);
     const alias = join(host.dir, "first-alias");
     await symlink(first, alias);
@@ -441,6 +442,9 @@ test("failed and competing starts do not publish or retain the database lease", 
     expect(
       (await run(host.botlakeBin, ["lake", "start", "--workspace", alias], secondEnv)).code,
     ).toBe(0);
+    const secondStatus = await run(host.botlakeBin, ["status"], secondEnv);
+    expect(secondStatus.code).toBe(0);
+    assertFixtureHome(JSON.parse(secondStatus.stdout), secondHome, second.pid);
     expect(
       (await run(host.botlakeBin, ["lake", "stop", "--workspace", alias], secondEnv)).code,
     ).toBe(0);

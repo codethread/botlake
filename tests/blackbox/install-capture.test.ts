@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { fixtureEnv } from "../../cli/botlake/test/fixtures/home.ts";
 import { buildRust, compileNativeBun } from "../../scripts/build-cli.ts";
 
 const fixture = fileURLToPath(
@@ -28,7 +29,7 @@ test("compiled install adapter drains one bounded pipe without leaking inherited
     await compileNativeBun("test/install-capture-probe.ts", bin, addon);
     const result = spawnSync(bin, [dir], {
       cwd: dir,
-      env: { PATH: "/usr/bin:/bin", HOME: home, BL_HOME: blHome, TMPDIR: dir },
+      env: fixtureEnv(blHome, { PATH: "/usr/bin:/bin", HOME: home, TMPDIR: dir }),
       encoding: "utf8",
       timeout: 20_000,
     });

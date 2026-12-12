@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { fixtureEnv } from "../../fixtures/home.ts";
 import { expectProtocol } from "../../wire/protocol.ts";
 
 const main = fileURLToPath(new URL("../../../src/entrypoints/main.ts", import.meta.url));
@@ -44,7 +45,7 @@ async function run(home: string, options: Options) {
   const spawnOptions = {
     cwd: home,
     env: {
-      BL_HOME: options.noHome === true ? undefined : home,
+      ...(options.noHome === true ? {} : fixtureEnv(home, {})),
       BL_ERROR_FORMAT: options.mode,
       NO_COLOR: options.noColor,
       PWD: options.logicalCwd === true ? join(home, "logical") : undefined,
@@ -278,7 +279,7 @@ test("a pending dial is cancelled at one second without starting the request dea
       console.log("elapsed " + Math.round(performance.now() - start));
     `;
     const child = Bun.spawn([process.execPath, "-e", program], {
-      env: { BL_HOME: home },
+      env: fixtureEnv(home, {}),
       stdout: "pipe",
       stderr: "pipe",
       signal: AbortSignal.timeout(3_000),

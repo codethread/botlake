@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
+import { fixtureEnv } from "../cli/botlake/test/fixtures/home.ts";
 import { install, system } from "../tests/blackbox/fixtures/system.ts";
 import { writeWorkflowExtension } from "../tests/blackbox/fixtures/workflows.ts";
 
@@ -193,7 +194,7 @@ async function auditOfflineHelp(): Promise<void> {
   const commands = [["--help"], ...paths.map((path) => [...path, "--help"])];
   for (const args of commands) {
     const process = Bun.spawn([host.botlakeBin, ...args], {
-      env: { ...host.env, BL_HOME: join(host.dir, "offline") },
+      env: fixtureEnv(join(host.dir, "offline"), host.env),
       stdout: "pipe",
       stderr: "pipe",
     });

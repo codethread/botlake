@@ -1,12 +1,17 @@
 import { randomBytes } from "node:crypto";
+import { realpath } from "node:fs/promises";
+import { isAbsolute, join } from "node:path";
 import { getSystemErrorMessage } from "node:util";
 
 import { makeNet } from "@effect/platform-bun/BunSocket";
 import { Effect, Result, Schema } from "effect";
 import * as Socket from "effect/socket/Socket";
 
+import { loadNative } from "../adapters/native.ts";
 import { encodeRequest } from "../domain/wire/client.ts";
 import { decoder } from "../domain/wire/envelope.ts";
+import { homeConfig, managedRunConfig, readConfig } from "./config.ts";
+import { managedDefaultRefusal, servingHomeRefusal } from "./disruption-policy.ts";
 import { asFailure, printReply, readReply, replyFailure } from "./output.ts";
 import { callerCwd, socketPath } from "./workspace.ts";
 
@@ -91,12 +96,70 @@ export async function relay(
   }
 }
 
+/** Check the responding home before any destructive operation; this is not a restart lock. */
+export async function relayDisruption(
+  operation: "stop" | "restart-host" | "lake-stop" | "lake-restart",
+  allowDefaultHome: boolean,
+  workspace = "",
+  payload: Exclude<Schema.Json, null> = {},
+): Promise<void> {
+  const selected = readConfig(homeConfig);
+  const path = socketPath(selected);
+  const cwd = callerCwd();
+  const reply = readReply(await send(path, "status", "", {}, cwd));
+  if (!reply.ok) throw replyFailure(reply.error);
+  const { home } = Result.getOrThrow(readStatusHome(reply.result));
+  if (home !== undefined && !isAbsolute(home)) {
+    throw new Error("Refusing to stop or restart: status reported a non-absolute supervisor home.");
+  }
+  const selectedHome = await realpath(selected);
+  const addressRefusal = servingHomeRefusal({
+    selectedHome,
+    servingHome: home === undefined ? undefined : await realpath(home),
+    allowDefaultHome,
+  });
+  if (addressRefusal !== undefined) throw new Error(addressRefusal);
+  if (!allowDefaultHome && readConfig(managedRunConfig)) {
+    const defaultRefusal = managedDefaultRefusal(selectedHome, await accountDefaultHome());
+    if (defaultRefusal !== undefined) throw new Error(defaultRefusal);
+  }
+  printReply(await send(path, operation, workspace, payload, cwd));
+}
+
 /** Go's `Dial`: one request, then every byte of the response until the supervisor closes. */
-export async function call(
+export function call(
   operation: string,
   workspace = "",
   payload: Exclude<Schema.Json, null> = {},
   cwd = callerCwd(),
+): Promise<Uint8Array> {
+  return send(socketPath(), operation, workspace, payload, cwd);
+}
+
+const readStatusHome = decoder(
+  Schema.StructWithRest(Schema.Struct({ home: Schema.optionalKey(Schema.String) }), [
+    Schema.Record(Schema.String, Schema.Unknown),
+  ]),
+);
+
+async function accountDefaultHome(): Promise<string | undefined> {
+  // Bun's node:os.userInfo().homedir uses the caller's HOME; use the OS account record instead.
+  const path = join(loadNative().accountHome(), ".botlake");
+  try {
+    return await realpath(path);
+  } catch (error) {
+    // A non-existent default directory cannot be the serving home of a live supervisor.
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+function send(
+  path: string,
+  operation: string,
+  workspace: string,
+  payload: Exclude<Schema.Json, null>,
+  cwd: string,
 ): Promise<Uint8Array> {
   const request = encodeRequest({
     operation,
@@ -106,7 +169,7 @@ export async function call(
     payload,
   });
   const timeout = requestTimeout + (operation === "lake-install-start" ? installTimeout : 0);
-  return Effect.runPromise(exchange(socketPath(), request, timeout));
+  return Effect.runPromise(exchange(path, request, timeout));
 }
 
 const readMember = decoder(

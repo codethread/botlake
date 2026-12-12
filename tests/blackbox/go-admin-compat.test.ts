@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 
+import { assertFixtureHome, disruptsSupervisor } from "../../cli/botlake/test/fixtures/home.ts";
 import { system, type System } from "./fixtures/system.ts";
 
 // Only the explicit legacy peer proof provides the released admin binary.
@@ -89,6 +90,8 @@ if (goAdmin !== undefined) {
 }
 
 async function runAdmin(host: System, admin: string, args: string[]): Promise<string> {
+  if (disruptsSupervisor(args))
+    assertFixtureHome(JSON.parse(await runAdmin(host, admin, ["status"])), host.home);
   const child = Bun.spawn([admin, ...args], {
     cwd: host.dir,
     env: host.env,

@@ -86,6 +86,7 @@ run = ["bun run format:check", "cargo fmt --manifest-path cli/Cargo.toml --all -
 [tasks.lint]
 description = "Check lint, package dependencies, the @types/bun pin and Rust Clippy"
 run = [
+  "bash scripts/check-home-env.sh",
   "bun run lint",
   "bun run -- knip --no-progress",
   "bun scripts/check-bun-types.ts",

@@ -62,7 +62,7 @@ export async function start(): Promise<number> {
       nativeLeaseLayer,
       nodeHttpTransportLayer,
       supervisorEnvLayer(process.env),
-      supervisorFactsLayer(cliVersion, cliBuildId),
+      supervisorFactsLayer(home, cliVersion, cliBuildId),
       supervisorIdsLayer,
       supervisorMemoryLayer,
       inspectNativeLayer,

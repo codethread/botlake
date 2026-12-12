@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
+import { assertFixtureHome, fixtureEnv } from "../../cli/botlake/test/fixtures/home.ts";
 import { buildRust } from "../../scripts/build-cli.ts";
 import { source, system } from "./fixtures/system.ts";
 
@@ -109,6 +110,9 @@ test("compiled admin commands leave the supervisor graph unevaluated", async () 
     const diagnostics = new Response(daemon.stderr).text();
     try {
       expect((await ready.read()).value).toBe('{"ready":true}\n');
+      const status = await run(probe, ["status"], offline, host.dir, offEnv);
+      expect(status.code).toBe(0);
+      assertFixtureHome(JSON.parse(status.stdout), offline, daemon.pid);
       expect((await run(probe, ["stop"], offline, host.dir, offEnv)).code).toBe(0);
       expect(await daemon.exited).toBe(0);
       expect(await diagnostics).not.toContain(exporter);
@@ -122,13 +126,12 @@ test("compiled admin commands leave the supervisor graph unevaluated", async () 
     expect(enabled.stderr).toContain(exporter);
 
     function probeEnv(home: string, overrides: Record<string, string | undefined>) {
-      return {
-        BL_HOME: home,
+      return fixtureEnv(home, {
         HOME: host.dir,
         TMPDIR: host.dir,
         PATH: "/usr/bin:/bin",
         ...overrides,
-      };
+      });
     }
 
     async function run(

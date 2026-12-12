@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 
+import { assertFixtureHome, fixtureEnv } from "../cli/botlake/test/fixtures/home.ts";
 import { buildCli } from "./build-cli.ts";
 import { archiveName, publicPackages, registry } from "./release/packages.ts";
 
@@ -327,14 +328,13 @@ export const workAutoBot = createWorkAutoBot({agents, work});
   }
 
   const core = join(installedRoot, "@botlake/core");
-  const env = {
+  const env = fixtureEnv(home, {
     ...process.env,
     BL_ACTOR: "release-verifier",
     BL_CORE: core,
-    BL_HOME: home,
     BL_WORKSPACE: undefined,
     PATH: `${bin}:${process.env["PATH"] ?? ""}`,
-  };
+  });
   const started = Bun.spawn([join(bin, "botlake"), "start"], {
     cwd: workspace,
     env,
@@ -453,7 +453,16 @@ export const workAutoBot = createWorkAutoBot({agents, work});
   );
   assert.match(uiHelp, /clients|open/u);
   await realpath(join(config, "world.db"));
+  const verifyHome = () => {
+    assertFixtureHome(
+      JSON.parse(run(join(bin, "botlake"), ["status"], workspace, env)),
+      home,
+      started.pid,
+    );
+  };
+  verifyHome();
   run(join(bin, "botlake"), ["lake", "stop", "--workspace", workspace], workspace, env);
+  verifyHome();
   run(join(bin, "botlake"), ["stop"], workspace, env);
   await supervisor.exited;
   supervisor = undefined;

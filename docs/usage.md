@@ -99,6 +99,8 @@ After editing `lake.ts` or configured modules, use `botlake lake restart --works
 
 Before relying on this default, check that both `botlake --version` (installed CLI) and `botlake status` (running supervisor) report versions with the fix in the [CLI changelog](../cli/CHANGELOG.md). A new CLI can clear the lake’s launch environment on an old supervisor. An old CLI still sends its caller’s environment, even to a new supervisor. Upgrading the CLI does not upgrade the running supervisor.
 
+Managed runs cannot restart a lake on the account's default supervisor. For operator guidance, see `botlake lake restart --help`.
+
 If the replacement fails to start, the lake stays stopped. Restore the definition and dependency installation, then run `botlake lake start --workspace /absolute/workspace`.
 
 To diagnose a failure, run `botlake inspect` (CLI 0.4.0 or later). It shows the state, last exit and recent transitions of up to 64 of the supervisor's current lakes. Logs from the three most recent unintentional lake exits are kept in `BL_HOME/lake-crashes/`.

@@ -3,7 +3,7 @@
  *
  *   bun scripts/installed-cli-smoke.ts /absolute/installed/bin
  *
- * Imports only built-ins, so no checkout is needed: copy it beside the binaries to run elsewhere.
+ * The fixture home helper uses only built-ins; no workspace install is needed.
  * Needs Bun, registry access for `botlake init` and a non-root user. Uses its own HOME, BL_HOME and
  * TMPDIR under one temporary directory, and signals only the processes it spawned.
  */
@@ -22,6 +22,8 @@ import {
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 
+import { assertFixtureHome, fixtureEnv } from "../cli/botlake/test/fixtures/home.ts";
+
 const [installed] = process.argv.slice(2);
 assert.ok(
   installed !== undefined && isAbsolute(installed),
@@ -33,13 +35,12 @@ const root = await realpath(await mkdtemp(join(tmpdir(), "bls-")));
 const prefix = join(root, "prefix/bin");
 const botlake = join(prefix, "botlake");
 const bl = join(prefix, "bl");
-const env = {
+const env = fixtureEnv(join(root, "h"), {
   HOME: join(root, "home"),
   // Homebrew's service PATH, with a private prefix holding only what the formula installs.
   PATH: `${prefix}:${join(root, "prefix/sbin")}:/usr/bin:/bin:/usr/sbin:/sbin`,
   TMPDIR: join(root, "tmp"),
-  BL_HOME: join(root, "h"),
-};
+});
 
 const live = new Set<Bun.Subprocess>();
 let interrupted = false as boolean;
@@ -110,6 +111,11 @@ async function serve(name: string, cwd: string, serviceEnv = env) {
   }
   clearTimeout(timer);
   const stop = async () => {
+    assertFixtureHome(
+      JSON.parse(await ok([botlake, "status"], "/", serviceEnv)),
+      serviceEnv.BL_HOME,
+      child.pid,
+    );
     await ok([botlake, "stop"], "/", serviceEnv);
     assert.equal(await bounded(child, 30_000), 0, readFileSync(log, "utf8"));
   };
@@ -133,6 +139,7 @@ async function lifecycle(): Promise<void> {
   assert.partialDeepStrictEqual(nodes, { total: 1 });
   const code = 'return await api.call("node", {command: "list"});';
   assert.deepEqual(await json([botlake, "lake", "eval", "--workspace", "smoke", code]), nodes);
+  assertFixtureHome(await json([botlake, "status"]), env.BL_HOME, supervisor.child.pid);
   await ok([botlake, "lake", "restart", "--workspace", "smoke"]);
   assert.deepEqual(await node({ command: "list" }), nodes);
   await supervisor.stop();
@@ -169,7 +176,7 @@ async function poisonedCwd(version: unknown): Promise<void> {
 async function readOnlyTmpdir(): Promise<string> {
   const readOnly = join(root, "read-only");
   await mkdir(readOnly, { mode: 0o500 });
-  const restricted = { ...env, TMPDIR: readOnly, BL_HOME: join(root, "r") };
+  const restricted = fixtureEnv(join(root, "r"), { ...env, TMPDIR: readOnly });
   const supervisor = await serve("read-only", "/", restricted);
   if (supervisor.ready) {
     await supervisor.stop();

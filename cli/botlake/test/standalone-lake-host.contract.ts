@@ -1,4 +1,3 @@
-// Run via standalone-lake-host-contract.sh; ordinary bun test needs neither Cargo nor a C compiler.
 import assert from "node:assert/strict";
 import {
   closeSync,
@@ -22,6 +21,8 @@ import { loadNative } from "../src/adapters/native.ts";
 import { standaloneLakeHostLayer } from "../src/adapters/standalone-lake-host.ts";
 import { supervisorEnvLayer } from "../src/adapters/supervisor-env.ts";
 import { LakeHost, type HostedMember } from "../src/ports/lake-host.ts";
+// Run via standalone-lake-host-contract.sh; ordinary bun test needs neither Cargo nor a C compiler.
+import { fixtureEnv } from "./fixtures/home.ts";
 import { hostAdapters } from "./fixtures/host-adapters.ts";
 
 const fixtures = join(import.meta.dirname, "fixtures/lake-host");
@@ -508,7 +509,7 @@ if (arg === "--parent") {
     const workspace = join(scratch, name, "workspace");
     const entry = makeWorkspace(workspace, runner);
     mkdirSync(home, { recursive: true });
-    process.env["BL_HOME"] = home;
+    Object.assign(process.env, fixtureEnv(home, {}));
     await check(home, workspace, entry);
     console.log(`ok - ${name}`);
   }

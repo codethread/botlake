@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
 import type { bin as binHandler } from "./bin.ts";
-import { relay } from "./client.ts";
+import { relay, relayDisruption } from "./client.ts";
 import { audienceConfig, callerEnv, errorFormatConfig, readConfig } from "./config.ts";
 import { fileEffects } from "./file-services.ts";
 import { audienceWarning } from "./output.ts";
@@ -44,6 +44,14 @@ const attempt = Effect.fn("cli.attempt")((run: () => Promise<void>) =>
     readConfig(errorFormatConfig);
     await run();
   }),
+);
+
+const allowDefaultHome = Flag.Boolean("allow-default-home").pipe(
+  Flag.withDescription(
+    "Operator override for a managed run targeting the account default home, or an older supervisor " +
+      "that does not report its home. A reported home mismatch is never allowed.",
+  ),
+  Flag.withDefault(false),
 );
 
 const optional = (flag: Flag.Flag<string>) =>
@@ -128,8 +136,8 @@ lake runs in its own runner process. ${home}`),
 const status = admin(
   "status",
   "Show supervisor and active-lake status",
-  `Show the running botlakeVersion, supervisorBuildId, protocolVersion and registered members
-({path,name,coreVersion,lakeWireVersion}). Each member reports its own loaded Core version and
+  `Show the running supervisor's real home path, botlakeVersion, supervisorBuildId, protocolVersion and registered
+members ({path,name,coreVersion,lakeWireVersion}). Each member reports its own loaded Core version and
 lake wire protocol version. protocolVersion describes CLI-supervisor
 communication. activeProcesses maps canonical lake paths to nonterminal supervisor-owned
 processes ({handle, owner, key}), including custody retained for stopped lakes. owner/key are
@@ -138,13 +146,18 @@ omitted; terminal evidence is excluded. This is an in-memory snapshot, not a res
 activity can start afterwards. ${home}`,
 );
 
-const stop = admin(
+const hostDisruption = (name: "stop" | "restart-host", short: string, description: string) =>
+  Command.make(name, { allowDefaultHome }, (input) =>
+    attempt(() => relayDisruption(name, input.allowDefaultHome)),
+  ).pipe(Command.withShortDescription(short), describe(description));
+
+const stop = hostDisruption(
   "stop",
   "Stop the supervisor and its lakes",
   `Stop the supervisor and its managed lakes. ${home}`,
 );
 
-const restartHost = admin(
+const restartHost = hostDisruption(
   "restart-host",
   "Restart all active lakes",
   `Stop every active lake, then restore each from its workspace configuration. The name is kept
@@ -247,6 +260,7 @@ ${selection}`),
       "restart",
       {
         workspace,
+        allowDefaultHome,
         replaceEnv: Flag.Boolean("replace-env").pipe(
           Flag.withDescription("Replace the lake's launch environment with the caller's"),
           Flag.withDefault(false),
@@ -256,7 +270,12 @@ ${selection}`),
         attempt(() => {
           const target = selectWorkspace(input.workspace);
           warnAudience();
-          return relay("lake-restart", target, input.replaceEnv ? { env: callerEnv() } : {});
+          return relayDisruption(
+            "lake-restart",
+            input.allowDefaultHome,
+            target,
+            input.replaceEnv ? { env: callerEnv() } : {},
+          );
         }),
     ).pipe(
       Command.withShortDescription("Reload its configuration and restart it"),
@@ -266,10 +285,15 @@ Use lake start if the lake is not running.
 
 ${selection}`),
     ),
-    lakeRequest(
-      "stop",
-      "Stop a workspace lake",
-      "Stop the selected lake without stopping the supervisor.",
+    Command.make("stop", { workspace, allowDefaultHome }, (input) =>
+      attempt(() =>
+        relayDisruption("lake-stop", input.allowDefaultHome, selectWorkspace(input.workspace)),
+      ),
+    ).pipe(
+      Command.withShortDescription("Stop a workspace lake"),
+      describe(`Stop the selected lake without stopping the supervisor.
+
+${selection}`),
     ),
     lakeRequest(
       "status",

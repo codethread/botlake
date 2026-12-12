@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { listenForClients } from "../../cli/botlake/test/fakes/listener-fixture.ts";
+import { fixtureEnv } from "../../cli/botlake/test/fixtures/home.ts";
 import { botlakeCall, botlakeServices } from "../../packages/core/src/compat-r1.ts";
 import { builtCli } from "./fixtures/executables.ts";
 
@@ -73,7 +74,7 @@ test("Unix listener replies to Rust bl and Core clients without waiting for requ
     try {
       const child = Bun.spawn([bl, "--workspace", workspace, "--input", "{}", "rust-ping"], {
         cwd: home,
-        env: { HOME: home, BL_HOME: home, PWD: home },
+        env: fixtureEnv(home, { HOME: home, PWD: home }),
         signal,
         killSignal: "SIGKILL",
         stdout: "pipe",

@@ -1,6 +1,7 @@
 #[cfg(not(panic = "unwind"))]
 compile_error!("botlake-node requires panic=unwind to contain panics at the JavaScript boundary");
 
+mod account;
 mod bridge;
 mod bytes;
 pub mod capture;
@@ -44,6 +45,11 @@ pub fn resolve_context(
 pub fn default_workspace(cwd: String, workspace: String) -> Result<String> {
     botlake_context::default_workspace(&cwd, &workspace)
         .map_err(|e| Error::from_reason(format!("{e:#}")))
+}
+
+#[napi(catch_unwind)]
+pub fn account_home() -> Result<String> {
+    account::home().map_err(|e| Error::from_reason(format!("cannot locate the account home: {e}")))
 }
 
 #[napi(catch_unwind)]

@@ -13,6 +13,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { fixtureEnv } from "../../fixtures/home.ts";
+
 const entry = fileURLToPath(new URL("../../../src/entrypoints/main.ts", import.meta.url));
 
 async function temporary(fn: (root: string) => Promise<void>): Promise<void> {
@@ -27,7 +29,7 @@ async function temporary(fn: (root: string) => Promise<void>): Promise<void> {
 async function runInit(root: string, args: string[], env: Record<string, string> = {}) {
   const child = Bun.spawn([process.execPath, "--no-env-file", entry, "init", ...args], {
     cwd: root,
-    env: { HOME: root, BL_HOME: join(root, "home"), PATH: "/usr/bin:/bin", ...env },
+    env: fixtureEnv(join(root, "home"), { HOME: root, PATH: "/usr/bin:/bin", ...env }),
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",

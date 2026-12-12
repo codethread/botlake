@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 
 import { z } from "zod";
 
+import { fixtureEnv } from "../../cli/botlake/test/fixtures/home.ts";
 import { builtCli, executables } from "./fixtures/executables.ts";
 import { install, requestLine, system } from "./fixtures/system.ts";
 
@@ -509,7 +510,7 @@ function runOffline(
   const cwd = dirname(binary);
   const result = Bun.spawnSync([binary, ...args], {
     cwd,
-    env: { BL_HOME: join(cwd, "offline"), HOME: cwd, ...env },
+    env: fixtureEnv(join(cwd, "offline"), { HOME: cwd, ...env }),
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -758,7 +759,7 @@ export default {name:"payloads",activate(ctx){
       workspace: "not-running",
       payload: { name: "echo", argv: [":stdin"], payloads: { stdin: "attached" }, is_tty: false },
     });
-    const unavailable = { BL_HOME: join(host.dir, "absent") };
+    const unavailable = fixtureEnv(join(host.dir, "absent"), {});
     expect((await runCli(host, ["--help"], "", unavailable)).stdout).toContain("--identity");
     expect((await runCli(host, ["--identity", "offline", "--help"], "", unavailable)).code).toBe(0);
     const blankIdentity = await runCli(

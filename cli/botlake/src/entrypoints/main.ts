@@ -8,6 +8,7 @@ import * as Layer from "effect/Layer";
 
 import { filesystemLayer } from "../adapters/filesystem.ts";
 import { botlake, HandlerFailure } from "./cli.ts";
+import { checkHomeVariables } from "./config.ts";
 import { printFailure } from "./output.ts";
 
 // botlake declares its own --version; wizard and log-level have no use here.
@@ -29,7 +30,11 @@ const report = Effect.fn("main.report")((error: unknown) =>
 // Not BunRuntime.runMain: its signal handlers would interrupt `start` and `lake eval`, which own
 // SIGINT and SIGTERM themselves.
 const main = Effect.fn("main.run")(() =>
-  Command.run(botlake, { version: "" }).pipe(Effect.provide(cli), Effect.catch(report)),
+  checkHomeVariables.pipe(
+    Effect.andThen(Command.run(botlake, { version: "" })),
+    Effect.provide(cli),
+    Effect.catch(report),
+  ),
 );
 
 await Effect.runPromise(main());

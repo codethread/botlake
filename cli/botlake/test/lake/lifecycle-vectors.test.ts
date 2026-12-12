@@ -269,6 +269,7 @@ describe("wire projections", () => {
     pid: 1,
     botlakeVersion: "0.3.4",
     runtimeVersion: "1.0.0-test",
+    home: "/supervisor-home",
     supervisorBuildId: "@parity:build",
     addonPath: "/addon.node",
   };

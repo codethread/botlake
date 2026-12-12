@@ -1,7 +1,7 @@
 {
-  "status-empty": "{\"ok\":true,\"result\":{\"activeProcesses\":{},\"botlakeVersion\":\"0.3.4\",\"hostError\":\"\",\"hostPid\":0,\"hostReady\":true,\"lakePids\":{},\"members\":[],\"pid\":1,\"protocolVersion\":1,\"supervisorBuildId\":\"@parity:build\"}}",
+  "status-empty": "{\"ok\":true,\"result\":{\"activeProcesses\":{},\"botlakeVersion\":\"0.3.4\",\"home\":\"/supervisor-home\",\"hostError\":\"\",\"hostPid\":0,\"hostReady\":true,\"lakePids\":{},\"members\":[],\"pid\":1,\"protocolVersion\":1,\"supervisorBuildId\":\"@parity:build\"}}",
   "lake-start": "{\"ok\":true,\"result\":{\"path\":\"@parity:root/wire\",\"name\":\"wire\",\"coreVersion\":\"0.7.6\",\"lakeWireVersion\":1}}",
-  "status": "{\"ok\":true,\"result\":{\"activeProcesses\":{},\"botlakeVersion\":\"0.3.4\",\"hostError\":\"\",\"hostPid\":0,\"hostReady\":true,\"lakePids\":{\"@parity:root/wire\":2},\"members\":[{\"path\":\"@parity:root/wire\",\"name\":\"wire\",\"coreVersion\":\"0.7.6\",\"lakeWireVersion\":1}],\"pid\":1,\"protocolVersion\":1,\"supervisorBuildId\":\"@parity:build\"}}",
+  "status": "{\"ok\":true,\"result\":{\"activeProcesses\":{},\"botlakeVersion\":\"0.3.4\",\"home\":\"/supervisor-home\",\"hostError\":\"\",\"hostPid\":0,\"hostReady\":true,\"lakePids\":{\"@parity:root/wire\":2},\"members\":[{\"path\":\"@parity:root/wire\",\"name\":\"wire\",\"coreVersion\":\"0.7.6\",\"lakeWireVersion\":1}],\"pid\":1,\"protocolVersion\":1,\"supervisorBuildId\":\"@parity:build\"}}",
   "lake-list": "{\"ok\":true,\"result\":[{\"path\":\"@parity:root/wire\",\"name\":\"wire\",\"coreVersion\":\"0.7.6\",\"lakeWireVersion\":1}]}",
   "lake-resolve": "{\"ok\":true,\"result\":{\"path\":\"@parity:root/wire\",\"name\":\"wire\",\"coreVersion\":\"0.7.6\",\"lakeWireVersion\":1}}",
   "lake-status": "{\"ok\":true,\"result\":{\"coreVersion\":\"0.7.6\",\"lakeWireVersion\":1,\"name\":\"wire\",\"path\":\"@parity:root/wire\",\"pid\":2,\"ready\":true}}",

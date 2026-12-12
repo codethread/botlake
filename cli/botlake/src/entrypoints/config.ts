@@ -28,11 +28,28 @@ const defined = (name: string) =>
 const invalid = (message: string) =>
   new Config.ConfigError(new Schema.SchemaError(new SchemaIssue.InvalidValue({ message })));
 
+/** Reject known misspellings even when empty or overridden, before dispatch. */
+const homeLookalikes = ["BOTLAKE_HOME", "BOTLAKE_DIR", "BL_DIR"];
+export const checkHomeVariables = Config.all(homeLookalikes.map((name) => defined(name)))
+  .pipe(
+    Config.mapEffect((present) => {
+      const name = homeLookalikes.find((_, index) => present[index] === true);
+      return name === undefined
+        ? Effect.void
+        : Effect.fail(invalid(`$${name} is not recognized; unset it and use $BL_HOME instead`));
+    }),
+  )
+  .parse(provider);
+
+const defaultHomeConfig = text("HOME").pipe(
+  Config.map((home) => (home === "" ? "" : join(home, ".botlake"))),
+);
+
 /** The supervisor home: BL_HOME, else ~/.botlake. */
-export const homeConfig = Config.all([text("BL_HOME"), text("HOME")]).pipe(
+export const homeConfig = Config.all([text("BL_HOME"), defaultHomeConfig]).pipe(
   Config.mapEffect(([home, userHome]) => {
     if (home !== "") return Effect.succeed(home);
-    if (userHome !== "") return Effect.succeed(join(userHome, ".botlake"));
+    if (userHome !== "") return Effect.succeed(userHome);
     return Effect.fail(invalid("$HOME is not defined"));
   }),
 );
@@ -45,6 +62,7 @@ export const errorFormatConfig = Config.Literals(
 export const workspaceConfig = text("BL_WORKSPACE");
 export const pwdConfig = text("PWD");
 export const noColorConfig = defined("NO_COLOR");
+export const managedRunConfig = defined("BL_RUN_REFERENCE");
 export const audienceConfig = defined("BL_AUDIENCE");
 export const noOrphansConfig = defined("BUN_FEATURE_FLAG_NO_ORPHANS");
 

@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
+import { assertFixtureHome, fixtureEnv } from "../../cli/botlake/test/fixtures/home.ts";
 import { builtCli } from "./fixtures/executables.ts";
 
 // Fill through a separate open file description. The supervisor inherits a BLOCKING writer.
@@ -68,7 +69,7 @@ test.each(["closed", "stalled"])(
     const binary = join(await builtCli(), "botlake");
     const home = await mkdtemp(join(tmpdir(), "log-pipe-"));
     const fifo = join(home, "stderr");
-    const env = { BL_HOME: home, BL_AUDIENCE: "test" };
+    const env = fixtureEnv(home, { BL_AUDIENCE: "test" });
     async function admin(command: string): Promise<unknown> {
       const child = Bun.spawn([binary, command], { env, stdout: "pipe", stderr: "inherit" });
       const [output, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
@@ -91,7 +92,9 @@ test.each(["closed", "stalled"])(
           expect(new TextDecoder().decode(ready.value)).toBe('{"ready":true}\n');
           expect(await malformed(home)).toMatchObject({ ok: false, error: { code: "botlake" } });
           await checkLogging(mode, () => admin("inspect"));
-          expect(await admin("status")).not.toHaveProperty("logging");
+          const status = await admin("status");
+          expect(status).not.toHaveProperty("logging");
+          assertFixtureHome(status, home, child.pid);
           await admin("stop");
           expect(await child.exited).toBe(0);
         } finally {

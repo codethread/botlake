@@ -191,6 +191,7 @@ test("inspect limits invocation and custody samples without losing totals or exp
       pid: 7,
       runtimeVersion: "1.0.0-test",
       botlakeVersion: "test",
+      home: "/supervisor-home",
       supervisorBuildId: "test",
       addonPath: "/addon.node",
     },

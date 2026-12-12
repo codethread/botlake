@@ -7,6 +7,8 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
+import { fixtureEnv } from "../../fixtures/home.ts";
+
 const probe = join(import.meta.dir, "probe.ts");
 const core = fileURLToPath(new URL("../../../../../packages/core/", import.meta.url));
 const zod = fileURLToPath(new URL("../../../../../node_modules/zod/", import.meta.url));
@@ -67,7 +69,7 @@ test.each([
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
-      env: { ...process.env, BL_HOME: home },
+      env: fixtureEnv(home, process.env),
       timeout: 8_000,
       killSignal: "SIGKILL",
     });

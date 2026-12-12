@@ -8,6 +8,7 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
+import { fixtureEnv } from "../../cli/botlake/test/fixtures/home.ts";
 import { executables } from "../../tests/blackbox/fixtures/executables.ts";
 import { systemWithExecutables } from "../../tests/blackbox/fixtures/system.ts";
 import { Invalid, spawn } from "./process.ts";
@@ -68,15 +69,14 @@ export async function openLake(root: string, scratch: string): Promise<Lake> {
     const tmp = join(scratch, "hook-tmp");
     const cwd = join(workspace, "src");
     await Promise.all([mkdir(home), mkdir(tmp), mkdir(cwd)]);
-    const env = {
+    const env = fixtureEnv(host.home, {
       PATH: required(host.env, "PATH"),
       HOME: home,
       // Mail keeps each session's lake verdict under the temporary directory.
       TMPDIR: tmp,
-      BL_HOME: required(host.env, "BL_HOME"),
       BL_CORE: required(host.env, "BL_CORE"),
       BL_BIN: bins.bl,
-    };
+    });
     await spawn(["git", "init", "-q", workspace], { cwd: scratch, env, watchdogMs: 30_000 });
     await host.botlake(["lake", "start", "--workspace", workspace]);
     const sendCommand = (to: string, subject: string) => [

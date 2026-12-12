@@ -1,7 +1,3 @@
-// From the repo root (also runnable in a non-root Linux arm64 --init container):
-// qlock exec --lock /tmp/agent-cpu.lock -w 900 -- bun cli/botlake/test/contract/custody/run.ts
-// Requires pinned Bun and Rust, cc and mkfifo; allow at least 512 PIDs and 1024 fds.
-// Use a short TMPDIR (e.g. /tmp) if the diagnostics socket would exceed sun_path.
 import assert from "node:assert/strict";
 import { closeSync, constants, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
@@ -10,6 +6,11 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { buildRust, compileNativeBun } from "../../../../../scripts/build-cli.ts";
+// From the repo root (also runnable in a non-root Linux arm64 --init container):
+// qlock exec --lock /tmp/agent-cpu.lock -w 900 -- bun cli/botlake/test/contract/custody/run.ts
+// Requires pinned Bun and Rust, cc and mkfifo; allow at least 512 PIDs and 1024 fds.
+// Use a short TMPDIR (e.g. /tmp) if the diagnostics socket would exceed sun_path.
+import { fixtureEnv } from "../../fixtures/home.ts";
 import { gatePath, isObject, outputRoot, until } from "./support.ts";
 
 assert.ok(
@@ -71,15 +72,14 @@ async function verify(
   const home = join(scratch, `${mode}-home`);
   const tmp = join(home, "tmp");
   await mkdir(tmp, { recursive: true });
-  const env = {
+  const env = fixtureEnv(join(home, ".botlake"), {
     PATH: "/usr/bin:/bin",
     HOME: home,
-    BL_HOME: join(home, ".botlake"),
     TMPDIR: tmp,
     CUSTODY_CONTRACT_OMITTED: "ambient; must not leak",
     // In particular, BUN_FEATURE_FLAG_NO_ORPHANS is not inherited.
     ...extraEnv,
-  };
+  });
   for (const reader of ["closed", "stalled"] as const)
     // Place the real supervisor socket directly under scratch, not under the suite home.
     await verifyDiagnostics(
@@ -161,7 +161,7 @@ async function verifyDiagnostics(
     else fillPipe(fifo);
     const child = Bun.spawn([...command, "diagnostics", dir, fixture], {
       cwd: dir,
-      env: { ...env, BL_HOME: dir },
+      env: fixtureEnv(dir, env),
       stdin: "ignore",
       stdout: "pipe",
       stderr,

@@ -149,6 +149,7 @@ export function hostStatus(registry: Registry): Json {
 
 /** What the supervisor knows about itself, reported by `status` and `inspect`. */
 export interface SupervisorFacts {
+  readonly home: string;
   readonly pid: number;
   readonly runtimeVersion: string;
   readonly botlakeVersion: string;
@@ -161,6 +162,7 @@ export function status(registry: Registry, facts: SupervisorFacts, custody: Cust
   const members = published(registry);
   return {
     pid: facts.pid,
+    home: facts.home,
     botlakeVersion: facts.botlakeVersion,
     supervisorBuildId: facts.supervisorBuildId,
     protocolVersion,

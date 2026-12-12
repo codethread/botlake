@@ -22,6 +22,10 @@ All notable changes to Botlake CLI are documented in this file.
 
 ### Fixed
 
+- Prevent accidental stops against the default supervisor (unrelea)
+
+  botlake rejects misnamed home variables such as BOTLAKE_HOME and tells you to use BL_HOME. Before stopping or restarting, it refuses a mismatch between the selected home and the home reported in status. An operator who has verified the target can pass --allow-default-home for a supervisor too old to report its home, or for the OS account’s default supervisor from a managed run. The flag never overrides a reported mismatch. botlake status adds the canonical serving home to its protocol-v1 result.
+
 - Honor streaming operation deadlines (unrelea)
 
   A connected caller gets the deadline error even when a stream is stuck producing its next item. Items already delivered are preserved, and the caller does not wait for cleanup.
