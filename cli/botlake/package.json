@@ -9,6 +9,6 @@
   },
   "devDependencies": {
     "@botlake/core": "workspace:*",
-    "@types/bun": "1.4.4"
+    "@types/bun": "1.4.5"
   }
 }
