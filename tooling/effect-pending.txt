@@ -109,11 +109,6 @@ extensions/workflow/src/node-model.ts
 
 # packages/core
 packages/core/src/runtime/context.ts
-packages/core/src/runtime/eval.ts
-packages/core/src/runtime/host.ts
-packages/core/src/runtime/protocol.ts
-packages/core/src/runtime/runner.ts
-packages/core/src/runtime/worker.ts
 
 # packages/native-session
 packages/native-session/src/index.ts

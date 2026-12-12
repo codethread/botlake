@@ -148,12 +148,13 @@ export function operationRegistrars(register: (op: NativeOperation) => void): Op
   return {
     op(operation) {
       const input = operation.cli === false ? undefined : cliInput(operation.name, operation.input);
+      const prepare = executor(operation);
       register(
         normalized(
           operation,
           input === undefined ? undefined : deriveCommand(operation.name, operation, input),
           operation.stream === true,
-          executor(operation),
+          (payload) => Effect.succeed(prepare(payload)),
           input === undefined
             ? undefined
             : () => ({
@@ -168,7 +169,7 @@ export function operationRegistrars(register: (op: NativeOperation) => void): Op
         const label = `${operation.name} ${key}`;
         const input = cliInput(label, leaf.input);
         const command = deriveCommand(label, leaf, input);
-        return [key, { input, command, leaf, run: executor(leaf) }] as const;
+        return [key, { input, command, leaf, prepare: executor(leaf) }] as const;
       });
       const byName = new Map(entries);
       register({
@@ -179,14 +180,14 @@ export function operationRegistrars(register: (op: NativeOperation) => void): Op
             commands: Object.fromEntries(entries.map(([key, entry]) => [key, entry.command])),
           },
           entries.some(([, { leaf }]) => leaf.stream === true),
-          (input, call) =>
+          (input) =>
             objectInput(input).pipe(
               Effect.mapError(schemaFault("input")),
               Effect.flatMap(({ command, ...payload }) => {
                 const entry = byName.get(command);
                 return entry === undefined
                   ? Effect.fail(new Fault("validation", `Unknown command: ${command}`))
-                  : entry.run(payload, call);
+                  : Effect.succeed(entry.prepare(payload));
               }),
             ),
           () => ({
@@ -219,23 +220,27 @@ export function operationRegistrars(register: (op: NativeOperation) => void): Op
 
 // -- Private helpers --
 
-export const executeNative = Symbol("execute native operation");
+export const prepareNative = Symbol("prepare native operation");
 export interface NativeOperation extends Omit<Op, "invoke"> {
   readonly streamCommands?: ReadonlySet<string>;
-  [executeNative]: Execute;
+  [prepareNative]: Prepare;
 }
 export type RegisteredOperation = Op | NativeOperation;
 
 type Answer =
   | { readonly kind: "unary"; readonly value: Schema.Json }
   | { readonly kind: "stream"; readonly items: Stream.Stream<Schema.Json, Fault> };
-type Execute = (input: unknown, call: Call) => Effect.Effect<Answer, Fault>;
+export interface NativeInvocation {
+  readonly stream: boolean;
+  run(call: Call): Effect.Effect<Answer, Fault>;
+}
+type Prepare = (input: unknown) => Effect.Effect<NativeInvocation, Fault>;
 
 function normalized(
   help: OpHelp,
   cli: Command | undefined,
   stream: boolean,
-  execute: Execute,
+  prepare: Prepare,
   jsonSchema: Op["jsonSchema"],
 ): NativeOperation {
   return {
@@ -247,11 +252,11 @@ function normalized(
     dependencies: [],
     stream,
     deadline: "standard",
-    [executeNative](input, call) {
+    [prepareNative](input) {
       const parse = cli === undefined ? wireJson : wireObject;
       return parse(input).pipe(
         Effect.mapError(schemaFault("input")),
-        Effect.flatMap((payload) => execute(payload, call)),
+        Effect.flatMap((payload) => prepare(payload)),
       );
     },
   };
@@ -271,7 +276,7 @@ export function nativeFailure(cause: Cause.Cause<unknown>): unknown {
   return isFault(defect) ? new Error(defect.message, { cause: defect }) : defect;
 }
 
-function executor(leaf: RegisteredLeaf): Execute {
+function executor(leaf: RegisteredLeaf) {
   const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(leaf.input));
   const encode = Schema.encodeUnknownEffect(Schema.toCodecJson(leaf.output ?? Schema.Json));
   const empty = isEmptyStruct(leaf.input);
@@ -286,31 +291,34 @@ function executor(leaf: RegisteredLeaf): Execute {
           : Effect.fail(new Fault("validation", "output must contain only JSON data properties")),
       ),
     );
-  return (input, call) => {
-    if (empty && (!Predicate.isObject(input) || Reflect.ownKeys(input).length > 0))
-      return Effect.fail(
-        new Fault("validation", "input schema validation failed", "Expected an empty object"),
+  return (input: unknown): NativeInvocation => ({
+    stream: leaf.stream === true,
+    run(call) {
+      if (empty && (!Predicate.isObject(input) || Reflect.ownKeys(input).length > 0))
+        return Effect.fail(
+          new Fault("validation", "input schema validation failed", "Expected an empty object"),
+        );
+      return decode(input, jsonOptions).pipe(
+        Effect.mapError(schemaFault("input")),
+        Effect.flatMap((decoded) => {
+          const work = leaf.handler(decoded, call);
+          return Effect.isEffect(work)
+            ? work
+            : Effect.die(new TypeError("Operation handler must return an Effect"));
+        }),
+        Effect.flatMap((value): Effect.Effect<Answer, Fault> => {
+          if (leaf.stream !== true)
+            return Effect.map(item(value), (encoded) => ({ kind: "unary", value: encoded }));
+          if (!isOperationStream(value))
+            return Effect.die(new TypeError("Streaming operation handler must return a Stream"));
+          return Effect.succeed({
+            kind: "stream",
+            items: value.pipe(Stream.mapEffect(item)),
+          });
+        }),
       );
-    return decode(input, jsonOptions).pipe(
-      Effect.mapError(schemaFault("input")),
-      Effect.flatMap((decoded) => {
-        const work = leaf.handler(decoded, call);
-        return Effect.isEffect(work)
-          ? work
-          : Effect.die(new TypeError("Operation handler must return an Effect"));
-      }),
-      Effect.flatMap((value): Effect.Effect<Answer, Fault> => {
-        if (leaf.stream !== true)
-          return Effect.map(item(value), (encoded) => ({ kind: "unary", value: encoded }));
-        if (!isOperationStream(value))
-          return Effect.die(new TypeError("Streaming operation handler must return a Stream"));
-        return Effect.succeed({
-          kind: "stream",
-          items: value.pipe(Stream.mapEffect(item)),
-        });
-      }),
-    );
-  };
+    },
+  });
 }
 
 // The handler declaration supplies the error and environment types erased at registration.

@@ -49,9 +49,9 @@ export type RelayStep = {
   /** Why the relay ended without a terminal frame; the caller then sees end-of-file. */
   readonly anomaly: string | undefined;
 } &
-  /** The opener first, then any immediate terminal when admission drained before the reply. */
+  /** A stream opener is a separate frame, even when the member is already draining. */
   (
-    | { readonly opened: true; readonly frames: readonly [Uint8Array, ...Uint8Array[]] }
+    | { readonly opened: true; readonly frames: readonly [Uint8Array] }
     | { readonly opened?: never; readonly frames: readonly Uint8Array[] }
   );
 
@@ -69,10 +69,8 @@ export function notAdmitted(workspace: string, reason: DrainReason): Uint8Array 
 export function relay(state: RelayState, input: RelayInput): RelayStep {
   if (state.phase === "done") return emit(state);
   switch (input.type) {
-    case "drain": {
-      const draining = { ...state, drain: input.reason };
-      return state.phase === "streaming" ? interrupted(draining) : emit(draining);
-    }
+    case "drain":
+      return emit({ ...state, drain: input.reason });
     case "end":
       return lost(state, input.error ?? "response ended without a terminal frame");
     case "unavailable":
@@ -107,25 +105,29 @@ function translate(state: RelayState, line: Uint8Array): RelayStep {
     case "stream": {
       if (streaming) return abandon(state, "lake returned a duplicate stream opener");
       const opened = { ...state, phase: "streaming" as const };
-      const opener = streamOpener(state.requestId);
-      if (state.drain === undefined)
-        return { state: opened, frames: [opener], anomaly: undefined, opened: true };
-      const stopped = interrupted(opened);
-      return { ...stopped, frames: [opener, ...stopped.frames], opened: true };
+      return {
+        state: opened,
+        frames: [streamOpener(state.requestId)],
+        anomaly: undefined,
+        opened: true,
+      };
     }
     case "item":
       if (!streaming || lake.value === undefined)
         return abandon(state, "lake returned an item outside a stream");
-      return emit(state, streamItem(lake.value));
+      return state.drain === undefined ? emit(state, streamItem(lake.value)) : emit(state);
     case "end":
       if (!streaming) return abandon(state, "lake ended a stream before opening it");
-      return finish(state, streamEnd(state.requestId));
+      return state.drain === undefined
+        ? finish(state, streamEnd(state.requestId))
+        : interrupted(state, state.drain);
     case "error": {
       if (lake.error === undefined) return abandon(state, "lake returned an empty error");
+      if (streaming && state.drain !== undefined) return interrupted(state, state.drain);
       if (errorCode(lake.error) === "drained") {
         if (state.drain === undefined)
           return abandon(state, "lake reported drain without a lifecycle transition");
-        return interrupted(state);
+        return interrupted(state, state.drain);
       }
       return finish(
         state,
@@ -139,12 +141,12 @@ function translate(state: RelayState, line: Uint8Array): RelayStep {
 
 /** The upstream failed. A drain explains it; otherwise the caller gets end-of-file. */
 function lost(state: RelayState, reason: string): RelayStep {
-  return state.drain === undefined ? abandon(state, reason) : interrupted(state);
+  return state.drain === undefined ? abandon(state, reason) : interrupted(state, state.drain);
 }
 
 /** The drain interrupted an admitted call: one `uncertain` terminal, after any opener. */
-function interrupted(state: RelayState): RelayStep {
-  const error = lifecycleError(state.workspace, state.drain ?? "stop", "uncertain");
+function interrupted(state: RelayState, reason: DrainReason): RelayStep {
+  const error = lifecycleError(state.workspace, reason, "uncertain");
   return finish(
     state,
     state.phase === "streaming" ? streamFailure(state.requestId, error) : failureFrame(error),

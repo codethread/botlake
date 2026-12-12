@@ -4,6 +4,8 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+Standalone and pooled lakes dispatch wire-v1 operations through the same invocation runtime. In a pool, separate connections can reuse the same caller request ID without sharing results or cancellation.
+
 Native operations and subcommands can declare `stream: true` and return an Effect `Stream`. Core validates and encodes each item on demand. The deadline covers the whole call, and native finalizers can read the first cancellation reason through `Call.reason`. A legacy streaming `Runtime.invoke` caller now receives its deadline fault without waiting for a producer stuck in `next()`; Core bounds and reports the outstanding cleanup separately.
 
 Lakes that select Mail–Agents notify the registered identity that started a managed run when it settles as failed. The notice includes the substatus and links to the served task when present. Provider diagnostics stay in `bl agent show RUN_ID --show-error`. Claude runs that exit without their JSON envelope now report whether an exit code was observed and include available stderr.

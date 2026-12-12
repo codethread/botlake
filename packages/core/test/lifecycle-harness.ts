@@ -61,8 +61,13 @@ export function lifecycleHarness(holdScheduler = true) {
     },
     invocations: {
       name: "unary invocations",
-      revoke() {
-        order.push("invocations revoked");
+      prepareShutdown() {
+        return {
+          abortForeign() {},
+          publishAndInterrupt() {
+            order.push("invocations revoked");
+          },
+        };
       },
       join: Effect.void,
       abandon() {

@@ -149,6 +149,8 @@ function boundaryOverride(row: string): NonNullable<OxlintConfig["overrides"]>[n
   if (path === undefined || role === undefined || extra !== undefined)
     throw new Error(`Invalid boundary: ${row}`);
   validatePath(path);
+  if (role === "core-bun-unix-http" && path === "packages/core/src/runtime/bun-unix-http.ts")
+    return { files: [path], rules: {} };
   if (
     (role === "zod-abi" && path === "plugins/paseo/shared/lookup.ts") ||
     (role === "core-r1-zod" && path === "packages/core/src/compat-r1.ts")

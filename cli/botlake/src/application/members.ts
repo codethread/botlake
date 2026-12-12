@@ -45,7 +45,7 @@ import {
 } from "../domain/lake/registry.ts";
 import type { DrainReason } from "../domain/wire/client.ts";
 import { exitReplyGraceMs, LakeHost, type HostedMember } from "../ports/lake-host.ts";
-import { SupervisorIds } from "../ports/supervisor-runtime.ts";
+import { CoreStreamRevocation, SupervisorIds } from "../ports/supervisor-runtime.ts";
 import { traceIds } from "../ports/tracing.ts";
 import { WorkspaceCustodies } from "../ports/workspace-custodies.ts";
 import { inspectIdentity, inspectPath, inspectionSampleLimit } from "./inspection-limits.ts";
@@ -103,6 +103,8 @@ export type LifecycleRequest = Extract<
   { readonly type: "START" | "STOP" | "RESTART" }
 >;
 
+type DrainNotice = (reason: DrainReason, expired: Effect.Effect<void>) => void;
+
 export interface MemberOperations {
   readonly registry: () => Registry;
   /** Runs `effect` holding the lifecycle lock. */
@@ -121,11 +123,7 @@ export interface MemberOperations {
    * no longer the one resolved. `onDrain` is told, before the drain line is written, that the
    * member stopped admitting.
    */
-  readonly admit: (
-    found: Member,
-    requestId: string,
-    onDrain: (reason: DrainReason) => void,
-  ) => Admission | undefined;
+  readonly admit: (found: Member, requestId: string, onDrain: DrainNotice) => Admission | undefined;
   readonly settled: (found: Member, invocationId: string) => void;
   /** Refuses later starts and recoveries, and lets exits remove their members. */
   readonly beginShutdown: () => void;
@@ -149,6 +147,7 @@ interface Generation {
   /** Closing it discards the process and awaits its exit and cleanup. */
   readonly scope: Scope.Closeable;
   readonly timers: Fiber.Fiber<void>[];
+  readonly relayExpiry: Deferred.Deferred<void>;
   exitFed: boolean;
 }
 
@@ -173,7 +172,7 @@ interface Runtime {
    * machine's state, not an event: this map and the invocation inspection are the only record, and
    * releasing the generation drops it.
    */
-  readonly relays: Map<string, (reason: DrainReason) => void>;
+  readonly relays: Map<string, DrainNotice>;
 }
 
 export const Members = Context.Service<MemberOperations>("botlake/Members");
@@ -197,6 +196,7 @@ const makeMembers = Effect.gen(function* () {
   const host = yield* LakeHost;
   const custody = yield* WorkspaceCustodies;
   const randomId = yield* SupervisorIds;
+  const supportsEarlyStreamRevocation = yield* CoreStreamRevocation;
   const failure = yield* SupervisorFailure;
   const fatal = (cause: Cause.Cause<unknown>) => {
     Deferred.doneUnsafe(failure, Effect.succeed(cause));
@@ -395,9 +395,23 @@ const makeMembers = Effect.gen(function* () {
       case "withdraw":
         log("info", "lake withdrawn", { ...fields, ...correlation });
         break;
-      case "closeAdmission":
-        for (const onDrain of runtime.relays.values()) onDrain(command.reason);
+      case "closeAdmission": {
+        const generation = live(runtime, command.generation);
+        if (generation === undefined || runtime.relays.size === 0) break;
+        const coreVersion = registry.members.get(path)?.context.prepared?.coreVersion;
+        if (!supportsEarlyStreamRevocation(coreVersion)) {
+          for (const onDrain of runtime.relays.values()) onDrain(command.reason, Effect.void);
+          break;
+        }
+        const awaitExpiry = Deferred.await(generation.relayExpiry);
+        for (const onDrain of runtime.relays.values()) onDrain(command.reason, awaitExpiry);
         break;
+      }
+      case "expireRelays": {
+        const generation = live(runtime, command.generation);
+        if (generation !== undefined) Deferred.doneUnsafe(generation.relayExpiry, Effect.void);
+        break;
+      }
       case "drain": {
         const generation = live(runtime, command.generation);
         if (generation === undefined) return;
@@ -499,6 +513,7 @@ const makeMembers = Effect.gen(function* () {
       hosted,
       scope,
       timers: [],
+      relayExpiry: Deferred.makeUnsafe<void>(),
       exitFed: false,
     };
     runtime.current = generation;

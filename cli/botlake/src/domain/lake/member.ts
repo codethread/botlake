@@ -31,7 +31,7 @@ export interface ExitStatus {
   readonly signal: string | null;
 }
 
-type Deadline = "startup" | "stop";
+type Deadline = "startup" | "drain" | "stop";
 
 /** The lifecycle request a settle answers. A recovery has no caller, so its outcome is logged. */
 export type Operation = "start" | "restart" | "recovery" | "stop";
@@ -84,7 +84,13 @@ export type MemberCommand =
   /** The member is no longer visible. */
   | { readonly type: "withdraw"; readonly path: string }
   /** Admission is closed. Tell the generation's in-flight relays before the drain is written. */
-  | { readonly type: "closeAdmission"; readonly generation: string; readonly reason: DrainReason }
+  | {
+      readonly type: "closeAdmission";
+      readonly generation: string;
+      readonly reason: DrainReason;
+    }
+  /** End upstream stream exchanges still waiting for the runner to revoke them. */
+  | { readonly type: "expireRelays"; readonly generation: string }
   /** Write the drain control line, then close the control channel. */
   | {
       readonly type: "drain";
@@ -189,6 +195,16 @@ const closeAdmission = command(({ context }) => ({
   type: "closeAdmission",
   generation: context.generation,
   reason: context.drain ?? "stop",
+}));
+const armDrain = command(({ context }) => ({
+  type: "arm",
+  generation: context.generation,
+  deadline: "drain",
+  ms: drainFinishMs,
+}));
+const expireRelays = command(({ context }) => ({
+  type: "expireRelays",
+  generation: context.generation,
 }));
 const writeDrain = command(({ context }) => ({
   type: "drain",
@@ -296,7 +312,7 @@ const readyReply = {
   EXIT: startupExit("ready"),
 } as const;
 /** Admission closes before the drain line is written. */
-const drainCommands = [closeAdmission, writeDrain, armStop] as const;
+const drainCommands = [closeAdmission, armDrain, writeDrain, armStop] as const;
 /** After the drain line: the first reply-channel verdict, then the exit. */
 const stopVerdict = {
   REPLY: [
@@ -328,12 +344,11 @@ const stopVerdict = {
     },
   ],
 } as const;
+const drainDeadline = { guard: deadlineIs("drain"), actions: expireRelays } as const;
 const stopTimeout = {
-  DEADLINE: {
-    guard: deadlineIs("stop"),
-    target: "forcingStop",
-    actions: [failWith(() => "lake shutdown timed out"), kill],
-  },
+  guard: deadlineIs("stop"),
+  target: "forcingStop",
+  actions: [failWith(() => "lake shutdown timed out"), kill],
 } as const;
 
 const machine = machineSetup.createMachine({
@@ -502,7 +517,7 @@ const machine = machineSetup.createMachine({
       ],
       on: {
         ...stopVerdict,
-        ...stopTimeout,
+        DEADLINE: [drainDeadline, stopTimeout],
         EXIT: { actions: recordExit },
       },
     },
@@ -514,6 +529,7 @@ const machine = machineSetup.createMachine({
       tags: ["published"],
       always: { guard: ({ context }: Args) => context.exit !== undefined, target: "settlingStop" },
       on: {
+        DEADLINE: drainDeadline,
         EXIT: { target: "settlingStop", actions: recordExit },
       },
     },
@@ -522,6 +538,7 @@ const machine = machineSetup.createMachine({
       tags: ["published"],
       always: { guard: ({ context }: Args) => context.exit !== undefined, target: "settlingStop" },
       on: {
+        DEADLINE: drainDeadline,
         EXIT: { target: "settlingStop", actions: recordExit },
       },
     },

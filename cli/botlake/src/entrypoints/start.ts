@@ -24,6 +24,7 @@ import { standaloneLakeHostLayer } from "../adapters/standalone-lake-host.ts";
 import { stderrLogging } from "../adapters/stderr-logging.ts";
 import { supervisorEnvLayer } from "../adapters/supervisor-env.ts";
 import {
+  coreStreamRevocationLayer,
   inspectNativeLayer,
   supervisorFactsLayer,
   supervisorIdsLayer,
@@ -57,6 +58,7 @@ export async function start(): Promise<number> {
     const home = readConfig(homeConfig);
     readConfig(errorFormatConfig);
     const adapters = Layer.mergeAll(
+      coreStreamRevocationLayer,
       nativeCustodyLayer(home),
       nativeJobsLayer,
       nativeLeaseLayer,

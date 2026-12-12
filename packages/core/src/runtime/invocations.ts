@@ -15,25 +15,36 @@ import { failureValue, isStream } from "./effect-bridge.ts";
 import {
   disconnected,
   invocationIterable,
-  legacyInvocationSignal,
+  invocationSignal,
   legacyStream,
   type LegacyEnvironment,
 } from "./invocation-interop.ts";
-import { executeNative, nativeFailure, type Call, type RegisteredOperation } from "./operations.ts";
+import { nativeFailure, type Call, type NativeInvocation } from "./operations.ts";
 
-const invocationDrained = new Fault("drained", "Lake invocation was interrupted by drain");
+export const invocationDrained = new Fault("drained", "Lake invocation was interrupted by drain");
 const end: IteratorReturnResult<undefined> = { done: true, value: undefined };
 
 type Reason = NonNullable<Call["reason"]>;
 type Reply<A> = Deferred.Deferred<A, unknown>;
-interface Request {
-  readonly op: RegisteredOperation;
+
+export type InvocationAnswer =
+  | { readonly kind: "unary"; readonly value: unknown }
+  | {
+      readonly kind: "stream";
+      readonly next: Effect.Effect<IteratorResult<unknown>, unknown>;
+      readonly asIterable: () => AsyncIterable<unknown>;
+    };
+type Request = {
+  readonly name: string;
+  readonly hosted: boolean;
   readonly invocation: Omit<Invocation, "signal">;
   readonly signal: AbortSignal | undefined;
   readonly env: Context["env"];
-  readonly input: Effect.Effect<unknown, unknown>;
   readonly onText: (() => void) | undefined;
-}
+} & (
+  | { readonly kind: "native"; readonly plan: Effect.Effect<NativeInvocation, unknown> }
+  | { readonly kind: "legacy"; readonly op: Op; readonly payload: Effect.Effect<unknown, unknown> }
+);
 
 /** Request state is local to this admission, not keyed by the caller's request id. */
 export function createInvocations(
@@ -46,6 +57,10 @@ export function createInvocations(
   const scope = Scope.makeUnsafe();
   let fibers: FiberSet.FiberSet<void>;
   const active = new Set<ReturnType<typeof newRequest>>();
+  let closingStreams = false;
+
+  const recordShutdown = (request: ReturnType<typeof newRequest>) =>
+    request.record("shutdown", invocationDrained);
 
   return {
     start: Scope.provide(scope)(FiberSet.make<void>()).pipe(
@@ -61,14 +76,22 @@ export function createInvocations(
       active.add(lifetime);
       return lifetime.run;
     },
-    revoke() {
-      // R1 streams keep their host-managed terminal (including a successful event-stream end).
+    prepareShutdown(selection: "streams" | "all") {
+      closingStreams = true;
+      // Record every affected reason before any finalizer can run on this stack.
       const revocations = [...active].flatMap((request) => {
-        if (!request.stopsWithLake) return [];
-        const revoke = request.record("shutdown", invocationDrained);
+        if (!request.stopsWithLake || (selection === "streams" && !request.stream)) return [];
+        const revoke = recordShutdown(request);
         return revoke === undefined ? [] : [revoke];
       });
-      for (const revoke of revocations) revoke();
+      return {
+        abortForeign() {
+          for (const revoke of revocations) revoke.abortForeign?.();
+        },
+        publishAndInterrupt() {
+          for (const revoke of revocations) revoke.publishAndInterrupt();
+        },
+      };
     },
     join: Effect.suspend(() =>
       Effect.forEach(
@@ -91,25 +114,37 @@ export function createInvocations(
     },
   };
 
-  function newRequest({ op, invocation, signal, env, input, onText }: Request) {
+  function newRequest(request: Request) {
+    const { name, hosted, invocation, signal, env, onText } = request;
     const { deadline, requestId } = invocation;
-    const late = new Fault("deadline", `Op deadline exceeded: ${op.name}`);
-    const native = executeNative in op;
-    const stopsWithLake = native || !op.stream;
-    const label = `${op.stream ? "stream" : "unary"} invocation ${op.name} (${requestId})`;
+    const late = new Fault("deadline", `Op deadline exceeded: ${name}`);
+    const native = request.kind === "native";
+    const legacyStreamDeclared = !native && request.op.stream;
+    // Embedded R1 streams can complete normally when a resource stops (e.g. events).
+    const stopsWithLake = hosted || !legacyStreamDeclared;
+    let nativeStream = false;
+    const label = () =>
+      `${nativeStream || legacyStreamDeclared ? "stream" : "unary"} invocation ${name} (${requestId})`;
     const terminal = Deferred.makeUnsafe<never, unknown>();
     const settled = Deferred.makeUnsafe<void>();
     let stopped: { reason: Reason; error: Error; signalReason: unknown } | undefined;
-    let interrupt: (() => void) | undefined;
+    let interruptNative: (() => void) | undefined;
+    let abortForeign: (() => void) | undefined;
     let disarm: (() => void) | undefined;
     let finished = false;
     let handedOff = false;
     let waiting: Reply<IteratorResult<unknown>> | undefined;
-    const opened = Deferred.makeUnsafe<unknown, unknown>();
+    const opened = Deferred.makeUnsafe<InvocationAnswer, unknown>();
     const lifetime = {
       record,
       stopsWithLake,
-      label,
+      get stream() {
+        // A legacy declaration only says it *may* return a stream.
+        return native ? nativeStream : handedOff;
+      },
+      get label() {
+        return label();
+      },
       run: Effect.suspend(start),
       settled: Deferred.await(settled),
     };
@@ -122,9 +157,9 @@ export function createInvocations(
         disarm = clock.arm(deadline, expire);
         checkTime();
       }
-      const work = Effect.withFiber((fiber) => {
+      const work = Effect.withFiber((fiber): Effect.Effect<InvocationAnswer | void, unknown> => {
         if (native)
-          interrupt = () => {
+          interruptNative = () => {
             fiber.interruptUnsafe();
           };
         if (stopped !== undefined) return Effect.interrupt;
@@ -133,14 +168,14 @@ export function createInvocations(
           output: {
             format: invocation.output.format,
             text(value: string) {
-              if (native || !op.stream) check();
+              if (!legacyStreamDeclared) check();
               onText?.();
               return value;
             },
           },
         };
-        return executeNative in op
-          ? runNative(op, {
+        return native
+          ? runNative(request.plan, {
               ...facts,
               env: env.bl,
               get reason() {
@@ -149,7 +184,7 @@ export function createInvocations(
                 return stopped?.reason;
               },
             })
-          : runLegacy(op, facts);
+          : runLegacy(request.op, request.payload, facts);
       });
       return FiberSet.run(
         fibers,
@@ -157,27 +192,24 @@ export function createInvocations(
       ).pipe(Effect.andThen(observe(opened)));
     }
 
-    function settle(exit: Exit.Exit<unknown, unknown>) {
+    function settle(exit: Exit.Exit<InvocationAnswer | void, unknown>) {
       return Effect.sync(() => {
         if (Exit.isSuccess(exit)) {
           if (waiting !== undefined) reply(waiting, Effect.succeed(end));
-          reply(opened, Effect.succeed(exit.value));
+          if (exit.value !== undefined) reply(opened, Effect.succeed(exit.value));
         } else {
           const error = native ? nativeFailure(exit.cause) : failureValue(exit.cause);
           if (waiting !== undefined) reply(waiting, Effect.fail(error));
           reply(opened, Effect.fail(error));
           if (native && stopped !== undefined && !Cause.hasInterruptsOnly(exit.cause))
-            report(new Error(`Failure after revocation of ${label}`, { cause: error }));
+            report(new Error(`Failure after revocation of ${label()}`, { cause: error }));
         }
-        if (handedOff) active.delete(lifetime);
-        else finish();
+        if (!handedOff) finish();
+        else if (!hosted) active.delete(lifetime);
       });
     }
 
-    function runNative(
-      operation: Extract<RegisteredOperation, { [executeNative]: unknown }>,
-      call: Call,
-    ) {
+    function runNative(prepare: Effect.Effect<NativeInvocation, unknown>, call: Call) {
       return Effect.scoped(
         Effect.gen(function* () {
           const live = Effect.suspend(() => {
@@ -187,11 +219,14 @@ export function createInvocations(
           function fence<A, E, R>(work: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
             return Effect.onExit(work, () => Effect.sync(checkTime));
           }
-          const payload = yield* input.pipe(fence);
+          const plan = yield* prepare.pipe(fence);
+          nativeStream = plan.stream;
+          // An argv read can resolve its leaf after drain began.
+          if (nativeStream && closingStreams) revokeLateStream();
           yield* live;
-          const answer = yield* operation[executeNative](payload, call).pipe(fence);
+          const answer = yield* plan.run(call).pipe(fence);
           yield* live;
-          if (answer.kind === "unary") return answer.value;
+          if (answer.kind === "unary") return answer;
           const demand = yield* Queue.unbounded<Reply<IteratorResult<unknown>>>();
           const next = Effect.suspend(() => {
             if (stopped !== undefined) return Effect.fail(stopped.error);
@@ -202,11 +237,14 @@ export function createInvocations(
           });
           reply(
             opened,
-            Effect.succeed(
-              invocationIterable(next, () => {
-                cancel("disconnect", new Fault("cancelled", "Stream closed"));
-              }),
-            ),
+            Effect.succeed({
+              kind: "stream",
+              next,
+              asIterable: () =>
+                invocationIterable(next, () => {
+                  cancel("disconnect", new Fault("cancelled", "Stream closed"));
+                }),
+            }),
           );
           waiting = yield* Queue.take(demand);
           const pull = yield* Stream.toPull(answer.items).pipe(fence);
@@ -227,10 +265,16 @@ export function createInvocations(
       );
     }
 
-    function runLegacy(operation: Op, facts: Omit<Invocation, "signal">) {
-      const foreign = legacyInvocationSignal(() => stopped?.signalReason);
-      interrupt = () => {
+    function runLegacy(
+      operation: Op,
+      input: Effect.Effect<unknown, unknown>,
+      facts: Omit<Invocation, "signal">,
+    ) {
+      const foreign = invocationSignal(() => stopped?.signalReason);
+      abortForeign = () => {
         foreign.revoke();
+        // The foreign adapter owns its separately bounded iterator cleanup.
+        if (handedOff) finish();
       };
       const call = { ...facts, signal: foreign.signal };
       return input.pipe(
@@ -244,7 +288,12 @@ export function createInvocations(
         }),
         Effect.map((result) => {
           check();
-          if (!isStream(result)) return result;
+          if (!isStream(result)) return { kind: "unary", value: result } as const;
+          if (hosted && closingStreams) {
+            // Do not acquire the iterator or start its producer after admission closed.
+            revokeLateStream();
+            check();
+          }
           const stream = legacyStream(result, {
             enter: (run) => legacy.run(env, run),
             signal: foreign.signal,
@@ -253,13 +302,25 @@ export function createInvocations(
             close: () => {
               cancel("disconnect", new Fault("cancelled", "Stream closed"));
             },
-            label,
+            label: label(),
             report,
           });
           handedOff = true;
-          return stream;
+          return {
+            kind: "stream",
+            next: Effect.tryPromise((_signal) => stream.next()).pipe(
+              Effect.catchTag("UnknownError", ({ cause }) => Effect.fail(cause)),
+            ),
+            asIterable: () => stream,
+          } as const;
         }),
       );
+    }
+
+    function revokeLateStream(): void {
+      const revoke = recordShutdown(lifetime);
+      revoke?.abortForeign?.();
+      revoke?.publishAndInterrupt();
     }
 
     function observe<A>(ticket: Reply<A>) {
@@ -278,22 +339,25 @@ export function createInvocations(
     }
     function disconnect(): void {
       const reason: unknown = signal?.reason;
-      // The wire relay currently closes upstream on drain before the runner revokes requests.
-      // This edge sees disconnect; embedded Runtime.stop records shutdown directly.
       cancel("disconnect", disconnected(reason), reason);
     }
     function record(reason: Reason, error: Error, signalReason: unknown = error) {
       if (finished || stopped !== undefined) return;
       stopped = { reason, error, signalReason };
       detach();
-      return () => {
-        // Publish the answer before interruption can enter user finalizers synchronously.
-        reply(terminal, Effect.fail(error));
-        interrupt?.();
+      return {
+        abortForeign,
+        publishAndInterrupt() {
+          reply(terminal, Effect.fail(error));
+          interruptNative?.();
+        },
       };
     }
     function cancel(reason: Reason, error: Error, signalReason: unknown = error): void {
-      record(reason, error, signalReason)?.();
+      const revoked = record(reason, error, signalReason);
+      // For a caller deadline, publish the answer before notifying the foreign producer.
+      revoked?.publishAndInterrupt();
+      revoked?.abortForeign?.();
     }
     function finish(): void {
       finished = true;

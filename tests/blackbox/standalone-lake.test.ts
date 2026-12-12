@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, realpath, rm, symlink } from "node:fs/promises";
+import { mkdir, readdir, realpath, rm, symlink } from "node:fs/promises";
 import { join } from "node:path";
 
 import { z } from "zod";
@@ -32,6 +32,23 @@ test("standalone lake publishes only after readiness and reports packed provenan
       .parse(await host.botlake(["lake", "status", "--workspace", workspace]));
     expect(status.pid).toBeGreaterThan(0);
     expect(status.pid).not.toBe(process.pid);
+
+    const socket = (await readdir(host.home)).find((file) => /^l-[a-f0-9]+\.sock$/u.test(file));
+    if (socket === undefined) throw new Error("Expected the fixture's live runner socket");
+    const wrongGeneration = await fetch("http://lake/v1/invoke", {
+      unix: join(host.home, socket),
+      method: "POST",
+      body: JSON.stringify({
+        workspace: await realpath(workspace),
+        generation: "not-the-live-generation",
+        request_id: "generation-guard",
+        name: "node",
+        input: { command: "add", title: "Not admitted" },
+      }),
+    });
+    expect(wrongGeneration.status).toBe(400);
+    expect(await wrongGeneration.json()).toMatchObject({ code: "generation" });
+
     expect(
       await host.bl("standalone", "node", { command: "add", title: "Owned by Bun" }),
     ).toMatchObject({

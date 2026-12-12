@@ -443,6 +443,15 @@ describe("drain", () => {
         );
         yield* until(() => (invoked.frames.length === 2 ? true : undefined));
         const restarted = h.call({ operation: "lake-restart", workspace: "alpha", payload: {} });
+        expect(yield* runner.control).toEqual({ kind: "drain", reason: "restart", finishMs: 5000 });
+        expect(exchange.closed).toBe(false);
+        exchange.push(
+          frameLine({
+            kind: "error",
+            invocation_id: id,
+            error: { type: "error", code: "drained", message: "fixture stopped" },
+          }),
+        );
         expect(yield* invoked.finished).toEqual([
           { protocol_version: 1, request_id: "r2", stream: true },
           { n: 1 },
@@ -455,9 +464,44 @@ describe("drain", () => {
           },
         ]);
         expect(exchange.closed).toBe(true);
-        yield* h.answerDrain(runner, "restart");
+        yield* runner.reply(reply({ kind: "stopped", generation: runner.generation }));
+        yield* runner.exit(clean);
         yield* h.handshake(yield* h.nextRunner, "/w/alpha");
         expect((yield* restarted.finished)[0]).toMatchObject({ ok: true });
+      }),
+    ));
+
+  test("the member's drain deadline closes an upstream that has not revoked its stream", () =>
+    run(() =>
+      Effect.gen(function* () {
+        const h = yield* harness;
+        const runner = yield* h.start("/w/alpha");
+        const invoked = h.call({ operation: "invoke", workspace: "alpha", payload: {} });
+        const exchange = yield* h.exchange(0);
+        exchange.push(frameLine({ kind: "stream", invocation_id: exchange.invocationId }));
+        yield* until(() => (invoked.frames.length === 1 ? true : undefined));
+        const stopped = h.call({ operation: "lake-stop", workspace: "alpha", payload: {} });
+        expect(yield* runner.control).toEqual({ kind: "drain", reason: "stop", finishMs: 5000 });
+        yield* TestClock.adjust(4_999);
+        expect(exchange.closed).toBe(false);
+        expect(invoked.done).toBe(false);
+        yield* TestClock.adjust(1);
+        yield* tick;
+        expect(exchange.closed).toBe(true);
+        expect(invoked.done).toBe(true);
+        expect(yield* invoked.finished).toEqual([
+          { protocol_version: 1, request_id: "r2", stream: true },
+          {
+            protocol_version: 1,
+            request_id: "r2",
+            done: true,
+            success: false,
+            error: lifecycle("stop", "uncertain"),
+          },
+        ]);
+        yield* runner.reply(reply({ kind: "stopped", generation: runner.generation }));
+        yield* runner.exit(clean);
+        expect((yield* stopped.finished)[0]).toMatchObject({ ok: true });
       }),
     ));
 

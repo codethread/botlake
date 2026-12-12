@@ -13,6 +13,14 @@
       {
         "commit": "unreleased",
         "category": "fixed",
+        "summary": "Report lake shutdown to open stream handlers",
+        "body": "When a lake stops or restarts, its open native stream handlers see shutdown rather than caller disconnect. The caller still receives a single error with uncertain delivery, and no call is replayed.",
+        "breaking": [],
+        "adoption": []
+      },
+      {
+        "commit": "unreleased",
+        "category": "fixed",
         "summary": "Honor streaming operation deadlines",
         "body": "A connected caller gets the deadline error even when a stream is stuck producing its next item. Items already delivered are preserved, and the caller does not wait for cleanup.",
         "breaking": [],

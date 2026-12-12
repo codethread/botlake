@@ -1,7 +1,10 @@
-import { mkdtemp, mkdir, rm, symlink } from "node:fs/promises";
+import assert from "node:assert/strict";
+import { lstat, mkdtemp, mkdir, realpath, rm, symlink } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+
+import { z } from "zod";
 
 import {
   assertFixtureHome,
@@ -15,6 +18,7 @@ export const source = resolve(import.meta.dir, "../../..");
 
 export const compatBinEnv = "BOTLAKE_TEST_COMPAT_BIN";
 export const releasedCoreVersion = "0.7.5";
+export const releasedSupervisorTag = "v0.4.0";
 const releasedPackages = {
   "@botlake/core": releasedCoreVersion,
   "@botlake/extension-batteries": "0.7.5",
@@ -28,6 +32,8 @@ type FixturePackages = { "@botlake/core": string } & Record<string, string>;
 
 export interface Supervisor {
   pid: number;
+  /** Prove a status reply belongs to the spawned fixture before a disruptive command. */
+  assertTarget(status: unknown): Promise<void>;
   /** Stop through the admin CLI (or a supplied wire request). A signal, nonzero exit or watchdog fails the test. */
   stop(issueStop?: () => Promise<void>): Promise<void>;
   /** Last-resort cleanup after a failed test; a no-op once stopped. */
@@ -95,10 +101,12 @@ export async function startFixtureSupervisor(
   env: FixtureEnv,
   logPath: string,
   adminCli: (args: string[], signal: AbortSignal) => Promise<unknown>,
+  releasedTag?: typeof releasedSupervisorTag,
 ): Promise<Supervisor> {
+  const binary = releasedTag === undefined ? botlakeBin : await realpath(botlakeBin);
   // Keep diagnostics without waiting for stderr EOF from any descendants.
   const stderr = Bun.file(logPath);
-  const daemon = Bun.spawn([botlakeBin, "start"], {
+  const daemon = Bun.spawn([binary, "start"], {
     env,
     stdout: "pipe",
     stderr,
@@ -132,11 +140,31 @@ export async function startFixtureSupervisor(
     reader.releaseLock();
   }
 
+  async function assertTarget(status: unknown): Promise<void> {
+    if (releasedTag === undefined) {
+      assertFixtureHome(status, env.BL_HOME, daemon.pid);
+      return;
+    }
+    // Only the tagged fixture spawned above predates status.home. A conflicting home
+    // is always a failure, even when using an archived release.
+    const reported = z.object({ pid: z.number(), home: z.string().optional() }).parse(status);
+    if (reported.home !== undefined) assertFixtureHome(status, env.BL_HOME, daemon.pid);
+    assert.equal(reported.pid, daemon.pid);
+    assert.ok(running(), "Expected the released fixture supervisor to be running");
+    assert.ok((await lstat(join(env.BL_HOME, "botlake.sock"))).isSocket());
+    const version = Bun.spawnSync([binary, "--version"], { env });
+    assert.ok(version.success, version.stderr.toString());
+    const { cli_version } = z
+      .object({ cli_version: z.string(), protocol_version: z.literal(1) })
+      .parse(JSON.parse(version.stdout.toString()));
+    assert.equal(`v${cli_version}`, releasedTag);
+  }
+
   async function stop(issueStop?: () => Promise<void>): Promise<void> {
     const admin = new AbortController();
     const stopAndWait = async () => {
       if (running()) {
-        assertFixtureHome(await adminCli(["status"], admin.signal), env.BL_HOME, daemon.pid);
+        await assertTarget(await adminCli(["status"], admin.signal));
         if (issueStop === undefined) await adminCli(["stop"], admin.signal);
         else await issueStop();
       }
@@ -166,7 +194,12 @@ export async function startFixtureSupervisor(
   }
 
   let stopping: Promise<void> | undefined;
-  return { pid: daemon.pid, stop: (issueStop) => (stopping ??= stop(issueStop)), kill };
+  return {
+    pid: daemon.pid,
+    assertTarget,
+    stop: (issueStop) => (stopping ??= stop(issueStop)),
+    kill,
+  };
 }
 
 async function within<T>(pending: Promise<T>, ms: number, message: string): Promise<T> {
@@ -200,7 +233,13 @@ export async function systemWithExecutables(
   return createSystem(bins, { commandTimeoutMs });
 }
 
+/** Start the tagged released supervisor against packed candidate Core. */
+export function systemWithReleasedSupervisor(bins: Executables): Promise<System> {
+  return createSystem(bins, { releasedTag: releasedSupervisorTag });
+}
+
 interface FixtureOptions {
+  releasedTag?: typeof releasedSupervisorTag;
   packages?: FixturePackages;
   commandTimeoutMs?: number | undefined;
 }
@@ -290,6 +329,7 @@ async function setup(dir: string, bins: Executables, options: FixtureOptions): P
       supervisorEnv,
       join(dir, `supervisor-${++supervisorCount}.stderr`),
       (args, signal) => run(botlakeBin, args, true, supervisorEnv, signal),
+      options.releasedTag,
     );
 
   async function run(
@@ -359,7 +399,7 @@ async function setup(dir: string, bins: Executables, options: FixtureOptions): P
     },
     async botlake(args, ok) {
       if (disruptsSupervisor(args))
-        assertFixtureHome(await run(botlakeBin, ["status"]), home, supervisor.pid);
+        await supervisor.assertTarget(await run(botlakeBin, ["status"]));
       return run(botlakeBin, args, ok);
     },
     bl: (workspace, op, input, ok) =>

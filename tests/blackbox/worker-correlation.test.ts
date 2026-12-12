@@ -8,7 +8,7 @@ import { connectWire } from "./fixtures/wire-client.ts";
 
 const controlReply = z.object({ ok: z.boolean() });
 
-test("old worker frames cannot end a replacement socket that reuses the request ID", async () => {
+test("pooled calls sharing a request ID stay separate through disconnect and reuse", async () => {
   const host = await system();
   const socket = join(host.dir, "worker-host.sock");
   const worker = Bun.spawn(
@@ -31,6 +31,7 @@ test("old worker frames cannot end a replacement socket that reuses the request 
     return client;
   };
   const release = Bun.file(join(host.dir, "release-worker"));
+  const finishReplacement = Bun.file(join(host.dir, "finish-replacement"));
   try {
     const workspace = await host.workspace("legacy-worker", ["./ops.js"]);
     const parked = Bun.file(join(workspace, "parked"));
@@ -52,6 +53,9 @@ export default { name: "legacy-worker", activate(ctx) {
           if (performance.now() > until) throw new Error("Worker fixture timed out");
           Atomics.wait(latch, 0, 0, 10);
         }
+      }
+      if (name === "replacement") {
+        while (!existsSync(${JSON.stringify(finishReplacement.name)})) await Bun.sleep(10);
       }
       yield name + " second item";
     }
@@ -78,21 +82,35 @@ export default { name: "legacy-worker", activate(ctx) {
     ).toBe(true);
     const replacement = invoke("replacement");
     await replacement.sent;
-    const duplicate = invoke("duplicate");
-    expect(JSON.parse(await duplicate.finished)).toMatchObject({
-      ok: false,
-      error: { code: "request", message: "Duplicate active request ID" },
-    });
-    // The old worker can now send a stale end with the same public id, before ever reading B.
+    // The worker can send a late frame for the departed call before it reads the replacement.
     await Bun.write(release, "go");
+    const opener = { protocol_version: 1, request_id: "reuse", stream: true };
+    const terminal = {
+      protocol_version: 1,
+      request_id: "reuse",
+      done: true,
+      success: true,
+      result: null,
+    };
+    expect(decode(await replacement.twoLines)).toEqual([opener, "replacement"]);
+    // Keep replacement open while another connection completes with the same request ID.
+    const concurrent = invoke("concurrent");
+    expect(decode(await concurrent.finished)).toEqual([
+      opener,
+      "concurrent",
+      "concurrent second item",
+      terminal,
+    ]);
+    await Bun.write(finishReplacement, "go");
     expect(decode(await replacement.finished)).toEqual([
-      { protocol_version: 1, request_id: "reuse", stream: true },
+      opener,
       "replacement",
       "replacement second item",
-      { protocol_version: 1, request_id: "reuse", done: true, success: true, result: null },
+      terminal,
     ]);
   } finally {
     await Bun.write(release, "go");
+    await Bun.write(finishReplacement, "go");
     for (const client of sockets) client.destroy();
     worker.kill("SIGTERM");
     await worker.exited;

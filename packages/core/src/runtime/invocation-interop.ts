@@ -51,12 +51,12 @@ export function legacyObserver(run: () => unknown, report: (error: unknown) => v
   );
 }
 
-/** The R1 handler sees the original cancellation reason on its AbortSignal. */
-export function legacyInvocationSignal(reason: () => unknown) {
+/** AbortSignal edge for a lifetime that publishes its reason before revocation. */
+export function invocationSignal(reason: () => unknown) {
   const controller = new AbortController();
   return {
     signal: controller.signal,
-    revoke() {
+    revoke(this: void) {
       controller.abort(reason());
     },
   };
@@ -125,8 +125,7 @@ export function legacyStream(source: AsyncIterable<unknown>, lifetime: LegacyStr
     },
     next: () => reader.next(),
     return() {
-      // Revoke the facade read; the runner joins this return before writing its terminal.
-      // The abort listener schedules the foreign return separately.
+      // Revoke the facade read; foreign return is scheduled separately from the terminal.
       lifetime.close();
       return reader.return();
     },

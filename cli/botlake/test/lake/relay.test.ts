@@ -121,7 +121,8 @@ describe("frame-ordering table", () => {
   });
 
   test("an opener that arrives after the drain is still written before the terminal", () => {
-    expectProtocol(run([drain(), open]).frames, [opener, uncertainTerminal()]);
+    expectProtocol(run([drain(), open]).frames, [opener]);
+    expectProtocol(run([drain(), open, drained]).frames, [opener, uncertainTerminal()]);
   });
 
   test("upstream loss without a drain fabricates no terminal", () => {

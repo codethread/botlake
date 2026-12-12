@@ -22,8 +22,13 @@ interface LakeLifecycle {
   ready(): void;
   registerNative(this: void, op: NativeOperation): void;
   startScheduler(scope: Scope.Scope): void;
-  readonly scheduler: DrainOwner;
-  readonly invocations: DrainOwner;
+  readonly scheduler: DrainOwner & { revoke(): void };
+  readonly invocations: DrainOwner & {
+    prepareShutdown(selection: "streams" | "all"): {
+      abortForeign(): void;
+      publishAndInterrupt(): void;
+    };
+  };
   stopping(): void;
   readonly drainEvents: Effect.Effect<void>;
   readonly closeEvents: Effect.Effect<void>;
@@ -32,7 +37,6 @@ interface LakeLifecycle {
 
 interface DrainOwner {
   readonly name: string;
-  revoke(): void;
   readonly join: Effect.Effect<void, unknown>;
   abandon(): readonly Error[];
 }
@@ -64,13 +68,28 @@ export function createActivationHost(lake: LakeLifecycle) {
     );
   }
 
-  const close = Effect.fnUntraced(function* (exit: Exit.Exit<unknown, unknown>) {
-    const budget = yield* makeShutdownBudget();
+  const close = Effect.fnUntraced(function* (
+    exit: Exit.Exit<unknown, unknown>,
+    finishAdmitted: Effect.Effect<void> | undefined,
+  ) {
+    const revoke = lake.invocations.prepareShutdown(
+      finishAdmitted === undefined ? "all" : "streams",
+    );
     lake.stopping();
     lake.scheduler.revoke();
+    // AbortSignal listeners see their own reason synchronously. All selected R1 signals
+    // must have that reason before lake hooks or any native stream finalizer can run.
+    revoke.abortForeign();
     const errors = revokeOwners(owners);
-    // Publish revocation for every owner before interrupting or joining even one of them.
-    lake.invocations.revoke();
+    revoke.publishAndInterrupt();
+    // Streams are revoked before the wire grace, but admitted unary work may still finish.
+    if (finishAdmitted !== undefined) yield* finishAdmitted;
+    const budget = yield* makeShutdownBudget();
+    if (finishAdmitted !== undefined) {
+      const remaining = lake.invocations.prepareShutdown("all");
+      remaining.abortForeign();
+      remaining.publishAndInterrupt();
+    }
     const boot = startup;
     startup = undefined;
     Deferred.doneUnsafe(closing, Effect.void);
@@ -112,11 +131,14 @@ export function createActivationHost(lake: LakeLifecycle) {
     }
   });
 
-  function stop(exit: Exit.Exit<unknown, unknown> = startup === undefined ? Exit.void : stopped) {
+  function stop(
+    exit: Exit.Exit<unknown, unknown> = startup === undefined ? Exit.void : stopped,
+    finishAdmitted?: Effect.Effect<void>,
+  ) {
     return Effect.suspend(() => {
       if (stopping) return awaitClosed;
       stopping = true;
-      return Deferred.into(close(exit), closed).pipe(Effect.andThen(awaitClosed));
+      return Deferred.into(close(exit, finishAdmitted), closed).pipe(Effect.andThen(awaitClosed));
     });
   }
 

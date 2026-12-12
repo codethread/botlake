@@ -3,7 +3,9 @@ import { realpathSync } from "node:fs";
 
 import * as Layer from "effect/Layer";
 
+import { supportsEarlyStreamRevocation } from "../domain/lake/stream-revocation.ts";
 import {
+  CoreStreamRevocation,
   InspectNative,
   SupervisorFacts,
   SupervisorIds,
@@ -13,6 +15,10 @@ import { addonPath, loadNative } from "./native.ts";
 
 export const supervisorIdsLayer = Layer.succeed(SupervisorIds, () =>
   randomBytes(16).toString("hex"),
+);
+
+export const coreStreamRevocationLayer = Layer.succeed(CoreStreamRevocation, (version) =>
+  supportsEarlyStreamRevocation(version, (left, right) => Bun.semver.order(left, right)),
 );
 
 export const inspectNativeLayer = Layer.succeed(InspectNative, () =>

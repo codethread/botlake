@@ -345,12 +345,10 @@ export default defineExtension({ name: "fast", activate(lake) {
         success: false,
         error: { code: "lake-stopping", details: { delivery: "uncertain" } },
       });
-      // Until 581 synchronizes the relay and runner, its upstream close looks like disconnect.
-      // The embedded stop test separately pins the actual lake-owner shutdown reason.
       expect((await reasonLog.text()).trim().split("\n")).toEqual([
         "deadline",
         "disconnect",
-        "disconnect",
+        "shutdown",
       ]);
     } finally {
       connected.socket.destroy();

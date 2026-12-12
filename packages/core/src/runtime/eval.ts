@@ -1,85 +1,107 @@
 import { writeFileSync } from "node:fs";
+import { compileFunction } from "node:vm";
 
-import { z } from "zod";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 
-import { botlakeCall, jsonSchema } from "../compat-r1.ts";
-import { Fault, isFault, type Json } from "../core/json.ts";
+import { Fault, jsonSchema, type Json } from "../core/json.ts";
 import { q } from "../core/query.ts";
-import { environmentSchema } from "./protocol.ts";
+import { failureValue, runLakeEffect, runSignalledLakeEffect } from "./effect-bridge.ts";
+import { requestPeer } from "./peer-custody.ts";
+import { environmentSchema, failure } from "./protocol.ts";
 
-const evalOptionsSchema = z.compile(
-  z.strictObject({
-    socket: z.string().min(1),
-    workspace: z.string().min(1),
-    cwd: z.string().min(1),
-    source: z.string(),
-    filename: z.string(),
-    deadline: z.number(),
+const readOptions = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    socket: Schema.NonEmptyString,
+    workspace: Schema.NonEmptyString,
+    cwd: Schema.NonEmptyString,
+    source: Schema.String,
+    filename: Schema.String,
+    deadline: Schema.Finite,
   }),
+  { onExcessProperty: "error" },
 );
-const memberSchema = z.compile(z.object({ path: z.string() }));
-const operationNameSchema = z.compile(z.string().min(1));
+const readMember = Schema.decodeUnknownEffect(Schema.Struct({ path: Schema.String }));
+const readName = Schema.decodeUnknownEffect(Schema.NonEmptyString);
+const readJson = Schema.decodeUnknownEffect(jsonSchema);
 
 interface EvalAPI {
   call(name: string, input: Json, options?: { identity?: string }): Promise<Json>;
 }
 
-try {
-  const result = await run();
-  writeFileSync(3, `${JSON.stringify({ ok: true, result })}\n`);
-  process.exit(0);
-} catch (error) {
-  writeFileSync(
-    3,
-    `${JSON.stringify({
-      ok: false,
-      error: {
-        type: "error",
-        code: isFault(error) ? error.code : "eval",
-        message: error instanceof Error ? error.message : String(error),
-        details: isFault(error) ? error.details : null,
-      },
-    })}\n`,
+const run = Effect.fnUntraced(function* (data: unknown, environment: unknown) {
+  const options = yield* readOptions(data);
+  const env = yield* Schema.decodeUnknownEffect(environmentSchema)(environment);
+  const deadline = new Fault("deadline", "Eval deadline exceeded");
+  const remaining = Clock.currentTimeMillis.pipe(
+    Effect.flatMap((now) =>
+      options.deadline > now ? Effect.succeed(options.deadline - now) : Effect.fail(deadline),
+    ),
   );
-  process.exit(1);
-}
+  const call = (operation: string, workspace: string, payload: Json) =>
+    requestPeer(options.socket, { operation, workspace, cwd: options.cwd, payload }).pipe(
+      Effect.mapError(({ code, message, details }) => new Fault(code, message, details)),
+    );
+  // Trusted caller code, deliberately not a sandbox. The supervisor owns the subprocess
+  // deadline, including synchronous JavaScript which cannot be interrupted by Effect.
+  const evaluate = compileFunction(
+    `"use strict"; return (async () => {\n${options.source}\n})();`,
+    ["api", "q"],
+    { filename: options.filename },
+  );
+  const compute = Effect.gen(function* () {
+    const member = yield* call("lake-resolve", options.workspace, {}).pipe(
+      Effect.flatMap((row) => readMember(row)),
+    );
+    const result = yield* Effect.tryPromise((signal) => {
+      const api: EvalAPI = {
+        call(name, input, callOptions) {
+          return runSignalledLakeEffect(
+            Effect.gen(function* () {
+              return yield* call("invoke", member.path, {
+                name: yield* readName(name),
+                input: yield* readJson(input),
+                ...(callOptions?.identity === undefined ? {} : { identity: callOptions.identity }),
+                cwd: options.cwd,
+                env,
+                is_tty: false,
+                tty_col: null,
+                timeout_ms: yield* remaining,
+              });
+            }),
+            signal,
+          );
+        },
+      };
+      const value: unknown = Reflect.apply(evaluate, undefined, [api, q]);
+      if (!Predicate.isPromiseLike(value)) throw new Fault("eval", "Expected an async evaluation");
+      return value;
+    });
+    if (result === undefined) throw new Fault("eval", "Eval must return a JSON value; use return");
+    return yield* readJson(result);
+  });
+  return yield* Effect.timeoutOrElse(compute, {
+    duration: yield* remaining,
+    orElse: () => Effect.fail(deadline),
+  });
+});
 
-// -- Private helpers --
-
-async function run(): Promise<Json> {
-  const options = evalOptionsSchema.parse(await Bun.stdin.json());
-  const env = environmentSchema.parse(process.env);
-  const remaining = (): number => {
-    const ms = options.deadline - Date.now();
-    if (ms <= 0) throw new Fault("deadline", "Eval deadline exceeded");
-    return ms;
-  };
-  const signal = AbortSignal.timeout(remaining());
-  const call = (operation: string, workspace: string, payload: Json): Promise<Json> =>
-    botlakeCall(options.socket, { operation, workspace, cwd: options.cwd, payload }, signal);
-  const member = memberSchema.parse(await call("lake-resolve", options.workspace, {}));
-  const api: EvalAPI = {
-    call(name, input, callOptions) {
-      return call("invoke", member.path, {
-        name: operationNameSchema.parse(name),
-        input: jsonSchema.parse(input),
-        ...(callOptions?.identity === undefined ? {} : { identity: callOptions.identity }),
-        cwd: options.cwd,
-        env,
-        is_tty: false,
-        tty_col: null,
-        timeout_ms: remaining(),
-      });
-    },
-  };
-  // Trusted caller code, deliberately not a sandbox. Validate only its returned value.
-  // oxlint-disable-next-line typescript/no-unsafe-type-assertion, typescript/no-implied-eval
-  const evaluate = new Function(
-    "api",
-    "q",
-    `"use strict"; return (async () => {\n${options.source}\n})();\n//# sourceURL=${encodeURI(options.filename)}`,
-  ) as (api: EvalAPI, query: typeof q) => Promise<unknown>;
-  const result = await evaluate(api, q);
-  if (result === undefined) throw new Fault("eval", "Eval must return a JSON value; use return");
-  return jsonSchema.parse(result);
-}
+const outcome = await runLakeEffect(
+  Effect.exit(
+    Effect.tryPromise((_signal) => Bun.stdin.json()).pipe(
+      Effect.flatMap((input) => run(input, process.env)),
+    ),
+  ),
+);
+writeFileSync(
+  3,
+  `${JSON.stringify(
+    Exit.isSuccess(outcome)
+      ? { ok: true, result: outcome.value }
+      : { ok: false, error: failure(failureValue(outcome.cause), "eval") },
+  )}\n`,
+);
+process.exit(Exit.isSuccess(outcome) ? 0 : 1);

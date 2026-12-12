@@ -15,6 +15,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { jsonLines } from "../src/adapters/stderr-logging.ts";
 import { supervisorEnvLayer } from "../src/adapters/supervisor-env.ts";
+import { coreStreamRevocationLayer } from "../src/adapters/supervisor-runtime.ts";
 import { Supervisor, supervisorLayer } from "../src/application/supervisor.ts";
 import { CapturedJobs } from "../src/ports/jobs.ts";
 import type { MemberExit } from "../src/ports/lake-host.ts";
@@ -148,6 +149,7 @@ export const makeHarness = <A>(overrides?: Layer.Layer<A>) =>
         supervisorBuildId: "test",
       }),
       Layer.succeed(SupervisorIds, () => (++id).toString(16).padStart(32, "0")),
+      coreStreamRevocationLayer,
       Layer.succeed(InspectNative, () => healthyNative),
       Layer.succeed(SupervisorMemory, () => ({
         rss: 1,

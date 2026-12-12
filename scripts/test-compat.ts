@@ -4,7 +4,12 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
-import { compatBinEnv, releasedCoreVersion, source } from "../tests/blackbox/fixtures/system.ts";
+import {
+  compatBinEnv,
+  releasedCoreVersion,
+  releasedSupervisorTag,
+  source,
+} from "../tests/blackbox/fixtures/system.ts";
 import { buildSupervisor } from "./build-cli.ts";
 
 // CLI and npm releases are independent. npm-v0.7.5 was current when v0.3.4 shipped.
@@ -17,6 +22,7 @@ if (flags.length !== (legacyGoAdmin ? 1 : 0))
 const cases = [
   // Invocations, drain, start/stop/restart, and typed errors.
   "standalone-lake",
+  "drain-compat",
   // Crash recovery and route publication.
   "pool",
   // The lake's process.* requests and handle continuity.
@@ -74,8 +80,48 @@ try {
     ],
     { ...process.env, [compatBinEnv]: stage, BOTLAKE_TEST_GO_ADMIN: goAdmin },
   );
+  if (!legacyGoAdmin) {
+    const releasedSupervisor = await buildReleasedBunSupervisor(stage);
+    await run(["bun", "test", "tests/blackbox/drain-compat.test.ts"], {
+      ...process.env,
+      [compatBinEnv]: stage,
+      BOTLAKE_TEST_RELEASED_SUPERVISOR: releasedSupervisor,
+    });
+  }
 } finally {
   await rm(stage, { recursive: true, force: true });
+}
+
+async function buildReleasedBunSupervisor(destination: string): Promise<string> {
+  const tag = releasedSupervisorTag;
+  const commit = (await capture(["git", "rev-parse", `${tag}^{commit}`])).trim();
+  console.log(`Released Bun supervisor ${tag} (${commit}) with packed candidate Core`);
+  const release = join(destination, "bun-release");
+  await mkdir(release);
+  const archive = join(release, "source.tar");
+  await run([
+    "git",
+    "archive",
+    "--output",
+    archive,
+    commit,
+    "cli",
+    "patches",
+    "scripts/build-cli.ts",
+  ]);
+  await run(["tar", "-xf", archive, "-C", release]);
+  await run([
+    "bun",
+    "install",
+    "--cwd",
+    join(release, "cli/botlake"),
+    "--frozen-lockfile",
+    "--ignore-scripts",
+  ]);
+  await run(["bun", join(release, "scripts/build-cli.ts")]);
+  const bin = join(release, "out");
+  await verifyTag(join(bin, "botlake"), tag);
+  return bin;
 }
 
 async function buildReleasedGoAdmin(destination: string): Promise<string> {

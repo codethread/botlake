@@ -72,11 +72,6 @@ export interface LakeDefinition {
   readonly extensions: readonly Extension[];
 }
 
-interface LakeConfig {
-  readonly name: string;
-  readonly extensions: Extension[];
-}
-
 const extensionShape = Schema.Struct({
   name: Schema.String,
   source: Schema.optional(
@@ -104,12 +99,6 @@ export function createLake(definition: LakeDefinition): LakeDefinition {
   return Object.freeze({ ...definition, extensions: Object.freeze([...definition.extensions]) });
 }
 
-export function loadLakeConfig(
-  workspace: string,
-): Promise<{ config: LakeConfig; info: WorkspaceInfo }> {
-  return runLakeEffect(readLakeDefinition(workspace));
-}
-
 export function loadWorkspace(
   path: string,
 ): Promise<{ config: WorkspaceConfig; extensions: Extension[]; info: WorkspaceInfo }> {
@@ -118,7 +107,7 @@ export function loadWorkspace(
 
 // -- Private helpers --
 
-const readLakeDefinition = Effect.fnUntraced(function* (workspace: string) {
+export const readLakeDefinition = Effect.fnUntraced(function* (workspace: string) {
   const path = resolve(workspace);
   const configPath = join(path, ".botlake/lake.ts");
   const packageJson = join(path, ".botlake/package.json");
@@ -143,7 +132,7 @@ const readLakeDefinition = Effect.fnUntraced(function* (workspace: string) {
   return { config: { name, extensions: definition.extensions }, info };
 });
 
-const readWorkspace = Effect.fnUntraced(function* (directory: string) {
+export const readWorkspace = Effect.fnUntraced(function* (directory: string) {
   const path = resolve(directory);
   const packageJson = join(path, ".botlake/package.json");
   const { botlake } = yield* readJson(packageJson, Schema.Struct({ botlake: Schema.Unknown }));

@@ -8,6 +8,7 @@ import {
   isPublished,
   type MemberEvent,
 } from "../../src/domain/lake/member.ts";
+import { supportsEarlyStreamRevocation } from "../../src/domain/lake/stream-revocation.ts";
 import {
   bytes,
   clean,
@@ -220,7 +221,7 @@ describe("stale facts", () => {
       readyMember(),
     );
     expect(types(restarted)).toEqual([
-      ["closeAdmission", "drain", "arm"],
+      ["closeAdmission", "arm", "drain", "arm"],
       [],
       ["withdraw", "discard", "spawn"],
       [],
@@ -276,16 +277,47 @@ describe("failed recovery is not retried", () => {
 });
 
 describe("admission and drain", () => {
+  test("only Core versions with early revocation can hold the upstream open", () => {
+    const supports = (version: string | undefined) =>
+      supportsEarlyStreamRevocation(version, (left, right) => Bun.semver.order(left, right));
+    for (const version of [
+      undefined,
+      "",
+      "development",
+      "0.7.5",
+      "0.8.0-dev",
+      "0.8.1-not!semver",
+      "0.8.1-",
+      "0.8.1+",
+      "0.8.1-01",
+      "0.08.1",
+      "0.8.1 ",
+    ])
+      expect(supports(version)).toBe(false);
+    for (const version of ["0.8.1-dev", "0.8.1-rc.1", "0.8.1+local", "0.8.1", "0.8.2-rc.1"])
+      expect(supports(version)).toBe(true);
+  });
+
   test("ready admits; the drain closes admission before it is written", () => {
     const idle = readyMember();
     expect(admittance(idle, "g1")).toEqual({ admitted: true });
-    const driven = drive([{ type: "STOP", reason: "stop" }], idle);
+    const driven = drive(
+      [
+        { type: "STOP", reason: "stop" },
+        { type: "DEADLINE", generation: "old", deadline: "drain" },
+        { type: "DEADLINE", generation: "g1", deadline: "drain" },
+      ],
+      idle,
+    );
     expect(driven.steps).toEqual([
       [
         { type: "closeAdmission", generation: "g1", reason: "stop" },
+        { type: "arm", generation: "g1", deadline: "drain", ms: 5000 },
         { type: "drain", generation: "g1", reason: "stop", finishMs: 5000 },
         { type: "arm", generation: "g1", deadline: "stop", ms: 10_000 },
       ],
+      [],
+      [{ type: "expireRelays", generation: "g1" }],
     ]);
     expect(isAdmitting(driven.snapshot)).toBe(false);
     expect(isPublished(driven.snapshot)).toBe(true);
@@ -412,6 +444,7 @@ describe("stop", () => {
     );
     expect(driven.steps[1]?.map((command) => command.type)).toEqual([
       "closeAdmission",
+      "arm",
       "drain",
       "arm",
     ]);

@@ -48,3 +48,8 @@ export const SupervisorMemory = Context.Service<() => MemoryStats>("botlake/Supe
 
 /** Fresh generation and invocation IDs: 32 lowercase hex digits. */
 export const SupervisorIds = Context.Service<() => string>("botlake/SupervisorIds");
+
+/** Whether the prepared runner revokes open streams before the relay closes. Retire at R2. */
+export const CoreStreamRevocation = Context.Service<(coreVersion: string | undefined) => boolean>(
+  "botlake/CoreStreamRevocation",
+);

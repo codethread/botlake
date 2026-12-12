@@ -19,9 +19,9 @@ import {
   unavailablePeer,
   unavailableProcess,
 } from "./invocation-interop.ts";
-import { createInvocations } from "./invocations.ts";
+import { createInvocations, type InvocationAnswer } from "./invocations.ts";
 import { operationPrimer, validatePriming } from "./operation-primers.ts";
-import { executeNative, type RegisteredOperation } from "./operations.ts";
+import { prepareNative, type RegisteredOperation } from "./operations.ts";
 import { selectPeerCustody } from "./peer-custody-construction.ts";
 import {
   createRegistrations,
@@ -43,6 +43,27 @@ const unavailable: Processes = {
 };
 
 export { isStream } from "./effect-bridge.ts";
+
+/** Internal wire admission; the public Runtime facade projects the R1 Promise answer. */
+export const executeInvocation = Symbol("executeInvocation");
+export const startRuntime = Symbol("startRuntime");
+export const stopRuntime = Symbol("stopRuntime");
+
+interface InvocationOptions {
+  identity?: string;
+  argv?: boolean;
+  timeoutMs?: number;
+  requestId?: string;
+  signal?: AbortSignal;
+  payloads?: Record<string, string>;
+  cwd?: string;
+  worktreeRoot?: string;
+  gitCommonDir?: string;
+  env?: Record<string, string | undefined>;
+  terminal?: Invocation["terminal"];
+  outputFormat?: Invocation["output"]["format"];
+  onText?: () => void;
+}
 
 export class Runtime {
   readonly graph: Graph;
@@ -185,14 +206,16 @@ export class Runtime {
   }
 
   start(extensions: Extension[]): Promise<void> {
-    return runLakeEffect(
-      Effect.suspend(() => {
-        this.collecting();
-        if (this.startRequested) throw new Fault("lifecycle", "Runtime startup already requested");
-        this.startRequested = true;
-        return this.invocations.start.pipe(Effect.andThen(this.activation.start([...extensions])));
-      }),
-    );
+    return runLakeEffect(this[startRuntime](extensions));
+  }
+
+  [startRuntime](extensions: Extension[]) {
+    return Effect.suspend(() => {
+      this.collecting();
+      if (this.startRequested) throw new Fault("lifecycle", "Runtime startup already requested");
+      this.startRequested = true;
+      return this.invocations.start.pipe(Effect.andThen(this.activation.start([...extensions])));
+    });
   }
 
   discovery(
@@ -256,7 +279,7 @@ export class Runtime {
             cli:
               name === undefined ? { description: command.description } : discloseCommand(command),
             stream:
-              path[0] !== undefined && executeNative in op
+              path[0] !== undefined && prepareNative in op
                 ? (op.streamCommands?.has(path[0]) ?? op.stream)
                 : op.stream,
             deadline: op.deadline,
@@ -290,77 +313,84 @@ export class Runtime {
       }
     });
   }
-  invoke(
+  invoke(name: string, input: unknown, options: InvocationOptions = {}): Promise<unknown> {
+    return runLakeEffect(this[executeInvocation](name, input, options)).then((answer) =>
+      answer.kind === "unary" ? answer.value : answer.asIterable(),
+    );
+  }
+
+  [executeInvocation](
     name: string,
     input: unknown,
-    options: {
-      identity?: string;
-      argv?: boolean;
-      timeoutMs?: number;
-      requestId?: string;
-      signal?: AbortSignal;
-      payloads?: Record<string, string>;
-      cwd?: string;
-      worktreeRoot?: string;
-      gitCommonDir?: string;
-      env?: Record<string, string | undefined>;
-      terminal?: Invocation["terminal"];
-      outputFormat?: Invocation["output"]["format"];
-      onText?: () => void;
-    } = {},
-  ): Promise<unknown> {
-    return runLakeEffect(
-      Effect.suspend(() => {
-        const began = this.context.clock.now();
-        if (this.phase !== "ready") throw new Fault("lifecycle", "Runtime is not ready");
-        const payloadSlots = Object.keys(options.payloads ?? {});
-        if (payloadSlots.length > 0 && (metaOps.has(name) || options.argv !== true))
-          throw new Fault("payload", `Unused payload: ${payloadSlots.join(", ")}`);
+    options: InvocationOptions,
+    hosted = false,
+  ): Effect.Effect<InvocationAnswer, unknown> {
+    return Effect.suspend((): Effect.Effect<InvocationAnswer, unknown> => {
+      const began = this.context.clock.now();
+      if (this.phase !== "ready") throw new Fault("lifecycle", "Runtime is not ready");
+      const payloadSlots = Object.keys(options.payloads ?? {});
+      if (payloadSlots.length > 0 && (metaOps.has(name) || options.argv !== true))
+        throw new Fault("payload", `Unused payload: ${payloadSlots.join(", ")}`);
 
-        if (metaOps.has(name)) {
-          const path = Array.isArray(input)
-            ? [...parseArgv(input)]
-            : typeof input === "string"
-              ? [input]
-              : [];
-          return Effect.succeed(this.discovery(path[0], name, path.slice(1), options));
-        }
-
-        const args = options.argv === true ? stringArgv(input) : undefined;
-        if (args?.at(-1) === "--help" || args?.at(-1) === "-h") {
-          const path = args.slice(0, -1);
-          if (path.some((part) => part.startsWith("-")) || payloadSlots.length > 0)
-            throw new Fault(
-              "argv",
-              "Use help OP [SUBCOMMAND...] without operation flags or payloads",
-            );
-          return Effect.succeed(this.discovery(name, "help", path, options));
-        }
-
-        const op = requireValue(this.registrations.ops.get(name), `Unknown op: ${name}`);
-        const timeout = options.timeoutMs ?? (op.deadline === "unbounded" ? null : 30_000);
-        if (timeout !== null && (!Number.isFinite(timeout) || timeout <= 0))
-          throw new Fault("deadline", "Deadline must be positive");
-        const deadline = timeout === null ? null : began + timeout;
-        return this.invocations.invoke({
-          op,
-          invocation: this.invocationFacts(options, deadline),
-          env: { lake: this.context.env.lake, bl: { ...options.env } },
-          signal: options.signal,
-          input:
-            args === undefined
-              ? Effect.succeed(input)
-              : Effect.suspend(() =>
-                  parseArgs(
-                    requireValue(op.cli, `Operation ${name} accepts JSON input only`),
-                    args,
-                    options.payloads,
-                  ),
-                ),
-          onText: options.onText,
+      if (metaOps.has(name)) {
+        const path = Array.isArray(input)
+          ? [...parseArgv(input)]
+          : typeof input === "string"
+            ? [input]
+            : [];
+        return Effect.succeed({
+          kind: "unary",
+          value: this.discovery(path[0], name, path.slice(1), options),
         });
-      }),
-    );
+      }
+
+      const args = options.argv === true ? stringArgv(input) : undefined;
+      if (args?.at(-1) === "--help" || args?.at(-1) === "-h") {
+        const path = args.slice(0, -1);
+        if (path.some((part) => part.startsWith("-")) || payloadSlots.length > 0)
+          throw new Fault(
+            "argv",
+            "Use help OP [SUBCOMMAND...] without operation flags or payloads",
+          );
+        return Effect.succeed({
+          kind: "unary",
+          value: this.discovery(name, "help", path, options),
+        });
+      }
+
+      const op = requireValue(this.registrations.ops.get(name), `Unknown op: ${name}`);
+      const timeout = options.timeoutMs ?? (op.deadline === "unbounded" ? null : 30_000);
+      if (timeout !== null && (!Number.isFinite(timeout) || timeout <= 0))
+        throw new Fault("deadline", "Deadline must be positive");
+      const deadline = timeout === null ? null : began + timeout;
+      const payload: Effect.Effect<unknown, unknown> =
+        args === undefined
+          ? Effect.succeed(input)
+          : Effect.suspend(() =>
+              parseArgs(
+                requireValue(op.cli, `Operation ${name} accepts JSON input only`),
+                args,
+                options.payloads,
+              ),
+            );
+      const facts = {
+        name,
+        hosted,
+        invocation: this.invocationFacts(options, deadline),
+        env: { lake: this.context.env.lake, bl: { ...options.env } },
+        signal: options.signal,
+        onText: options.onText,
+      };
+      return this.invocations.invoke(
+        prepareNative in op
+          ? {
+              ...facts,
+              kind: "native",
+              plan: payload.pipe(Effect.flatMap((value) => op[prepareNative](value))),
+            }
+          : { ...facts, kind: "legacy", op, payload },
+      );
+    });
   }
 
   drain(): Promise<void> {
@@ -373,8 +403,14 @@ export class Runtime {
     // Install the shared Promise before shutdown calls synchronous revokers that may reenter.
     const done = Deferred.makeUnsafe<void, AggregateError>();
     this.shutdown = runLakeEffect(Deferred.await(done));
-    void runLakeEffect(Deferred.into(this.activation.stop(), done));
+    void runLakeEffect(Deferred.into(this[stopRuntime](), done));
     return this.shutdown;
+  }
+
+  [stopRuntime](finishAdmitted?: Effect.Effect<void>) {
+    return Effect.suspend(() =>
+      this.phase === "stopped" ? Effect.void : this.activation.stop(undefined, finishAdmitted),
+    );
   }
 
   // -- Private helpers --

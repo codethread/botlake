@@ -6,7 +6,7 @@
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import type * as Exit from "effect/Exit";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Result from "effect/Result";
@@ -64,10 +64,10 @@ export const invoke = Effect.fn("invoke.open")(function* (
   // Nobody is waiting for a caller that has already gone; do not admit or post its call.
   if (reply.hasReadEOF()) return;
   let drain: DrainReason | undefined;
-  const drained = Deferred.makeUnsafe<DrainReason>();
-  const admission = deps.members.admit(target, request.requestId, (reason) => {
+  const drainWindow = Deferred.makeUnsafe<Effect.Effect<void>>();
+  const admission = deps.members.admit(target, request.requestId, (reason, expired) => {
     drain = reason;
-    Deferred.doneUnsafe(drained, Effect.succeed(reason));
+    Deferred.doneUnsafe(drainWindow, Effect.succeed(expired));
   });
   if (admission === undefined) return yield* write(errorFrame("workspace is not running"));
   if (!admission.admitted) return yield* write(notAdmitted(target.path, admission.reason));
@@ -98,12 +98,8 @@ export const invoke = Effect.fn("invoke.open")(function* (
   });
   /** Applies a drain the member announced before `input`, as Go reads its drain reason. */
   const step = Effect.fnUntraced(function* (input: RelayInput) {
-    if (drain !== undefined && state.drain === undefined && input.type !== "drain") {
-      const stopped = relay(state, { type: "drain", reason: drain });
-      state = stopped.state;
-      if (state.phase === "done") diagnostics.phase("terminal");
-      yield* writes(stopped.frames);
-    }
+    if (drain !== undefined && state.drain === undefined)
+      state = relay(state, { type: "drain", reason: drain }).state;
     const awaiting = state.phase === "awaiting";
     const result = relay(state, input);
     state = result.state;
@@ -132,8 +128,13 @@ export const invoke = Effect.fn("invoke.open")(function* (
       generation: target.generation,
       invocationId,
     });
+    const requestScope = yield* Effect.scope;
+    const upstream = yield* Scope.fork(requestScope);
+    const closeUpstream = Scope.close(upstream, Exit.void);
+    const inUpstream = <A, E>(effect: Effect.Effect<A, E, Scope.Scope>) =>
+      Scope.provide(upstream)(relayContext(effect));
     diagnostics.phase("awaiting-response");
-    const posted = yield* Effect.result(relayContext(deps.transport.post(socket, body)));
+    const posted = yield* Effect.result(inUpstream(deps.transport.post(socket, body)));
     diagnostics.phase("relaying");
     if (Result.isFailure(posted)) {
       const error = posted.failure;
@@ -153,7 +154,7 @@ export const invoke = Effect.fn("invoke.open")(function* (
       return yield* writes(result.frames);
     }
 
-    const pull = yield* relayContext(Stream.toPull(posted.success));
+    const pull = yield* inUpstream(Stream.toPull(posted.success));
     const framer = lineFramer(invokeFrameLimit);
     function* framedInputs({ lines, error }: Framed): Generator<RelayInput> {
       let buffered = framer.buffered + lines.reduce((total, line) => total + line.byteLength, 0);
@@ -166,8 +167,9 @@ export const invoke = Effect.fn("invoke.open")(function* (
       if (error !== undefined) yield { type: "end", error: error.message };
     }
     const lakeChunks = Effect.onExit(Effect.result(pull), deps.reportDefect);
-    const drainSignal = Deferred.await(drained).pipe(
-      Effect.map((reason) => ({ drain: reason }) as const),
+    const drainExpired = Deferred.await(drainWindow).pipe(
+      Effect.flatten,
+      Effect.as({ expired: true } as const),
     );
     function* inputs(next: Effect.Success<typeof lakeChunks>): Generator<RelayInput> {
       if (Result.isSuccess(next)) {
@@ -184,32 +186,38 @@ export const invoke = Effect.fn("invoke.open")(function* (
       for (;;) {
         const next = pending.next();
         if (next.done !== true) return next.value;
-        // Only an open stream is interrupted by a drain; a pending unary reply is still read.
+        // A streaming exchange either gets the runner's terminal, or reaches the member's
+        // finish bound (immediately for a runner that needs the relay to close first).
         diagnostics.phase("awaiting-frame");
         const incoming =
           state.phase === "streaming"
-            ? yield* Effect.raceFirst(lakeChunks, drainSignal)
+            ? yield* Effect.raceFirst(lakeChunks, drainExpired)
             : yield* lakeChunks;
         diagnostics.phase("relaying");
-        if ("drain" in incoming) return { type: "drain", reason: incoming.drain } as const;
+        if ("expired" in incoming) return { type: "end", error: undefined } as const;
         pending = inputs(incoming);
       }
     });
-    const tail = Effect.fnUntraced(function* (remaining: readonly Uint8Array[]) {
-      yield* writes(remaining);
+    const tail = Effect.gen(function* () {
       while (state.phase !== "done") {
         const result = yield* step(yield* nextInput);
+        if (result.state.phase === "done") yield* closeUpstream;
         yield* writes(result.frames);
       }
     });
     while (state.phase !== "done") {
       const result = yield* step(yield* nextInput);
       if (result.opened) {
-        const [opener, ...remaining] = result.frames;
+        // Expiry closes the socket even if a downstream write is backpressured.
+        yield* Effect.forkIn(
+          drainExpired.pipe(Effect.andThen(closeUpstream), Effect.onExit(deps.reportDefect)),
+          requestScope,
+        );
+        const [opener] = result.frames;
         yield* write(opener, diagnostics.backpressure);
         // Leave both spans before pulling any more data (even when already buffered).
         continueWith(
-          Effect.raceFirst(Effect.onExit(tail(remaining), deps.reportDefect), callerGone).pipe(
+          Effect.raceFirst(Effect.onExit(tail, deps.reportDefect), callerGone).pipe(
             Effect.catch(() => reportCallerGone),
             Effect.onInterrupt(() => disconnectLog),
             withLogContext(fields),
