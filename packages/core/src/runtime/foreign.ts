@@ -19,6 +19,8 @@ interface ForeignOwnerOptions {
   readonly reason: () => unknown;
   /** The caller can have a terminal before the owner's signal aborts. */
   readonly revocation?: () => { readonly reason: unknown } | undefined;
+  /** Revoke when this signal aborts, for an owner whose stop belongs to someone else. */
+  readonly stop?: AbortSignal;
 }
 
 export interface ForeignCleanupFailure {
@@ -56,6 +58,7 @@ export const makeForeignOwner = Effect.fnUntraced(function* (options: ForeignOwn
     lifetime.stop();
     for (const stop of jobs.keys()) stop();
   }
+  options.stop?.addEventListener("abort", revoke, { once: true });
 
   yield* Scope.addFinalizer(
     scope,

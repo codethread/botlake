@@ -1,20 +1,23 @@
 import { randomUUID } from "node:crypto";
 
 import * as Cause from "effect/Cause";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
 import * as Latch from "effect/Latch";
 import * as References from "effect/References";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
-import { decode, encode, Fault, type Json } from "../core/json.ts";
+import { decode, encode, Fault, isFault, type Json } from "../core/json.ts";
 import { sql } from "../core/sql.ts";
 import type { Graph } from "../core/store.ts";
 import { failureValue, runLakeEffect } from "../runtime/effect-bridge.ts";
 import type { Clock } from "./clock.ts";
+import { encodeWake, type WakeDefinition } from "./definition.ts";
 
 const redeliverMs = 1_000;
 const noRetry = Effect.succeed("done" as const);
@@ -34,8 +37,21 @@ export type Wake = {
   -readonly [K in keyof typeof wakeRow.Type]: K extends "payload" ? Json : (typeof wakeRow.Type)[K];
 };
 
+/** The persisted payload no longer parses: terminal, never retried. */
+const InvalidPayload = Data.TaggedError("InvalidPayload")<{ readonly cause: unknown }>;
+
+type Handler =
+  | { readonly kind: "legacy"; readonly run: (wake: Wake) => Promise<void> | void }
+  | {
+      readonly kind: "native";
+      readonly wake: WakeDefinition<never, unknown>;
+      readonly run: (
+        wake: Wake,
+      ) => Effect.Effect<void, Fault | InstanceType<typeof InvalidPayload>>;
+    };
+
 export class Scheduler {
-  private readonly handlers = new Map<string, (wake: Wake) => Promise<void> | void>();
+  private readonly handlers = new Map<string, Handler>();
   private readonly inFlight = new Map<string, Wake>();
   private abandoned = false;
   private revoked = false;
@@ -52,17 +68,50 @@ export class Scheduler {
     private readonly fatal: (error: Error) => void,
   ) {}
 
-  register(name: string, handler: (wake: Wake) => Promise<void> | void): void {
-    if (this.handlers.has(name)) throw new Fault("collision", `Duplicate wake handler: ${name}`);
+  register(name: string, run: (wake: Wake) => Promise<void> | void): void {
+    this.registerHandler(name, { kind: "legacy", run });
+  }
 
-    this.handlers.set(name, handler);
+  registerWake<P>(
+    wake: WakeDefinition<never, P>,
+    run: (payload: P) => Effect.Effect<void, Fault>,
+  ): void {
+    this.registerHandler(wake.name, {
+      kind: "native",
+      wake,
+      run: ({ payload }) =>
+        Effect.try({
+          try: () => wake.parse(payload),
+          catch: (cause) => new InvalidPayload({ cause }),
+        }).pipe(Effect.flatMap((data) => run(data))),
+    });
   }
 
   schedule(key: string, at: number, handler: string, payload: Json = {}): string {
-    parseWakeTime(at);
     if (!this.handlers.has(handler))
       throw new Fault("dependency", `Unknown wake handler: ${handler}`);
+    return this.persist(key, at, handler, payload);
+  }
 
+  scheduleWake<I>(
+    key: string,
+    at: number,
+    wake: WakeDefinition<I, unknown>,
+    payload: NoInfer<I>,
+  ): void {
+    const handler = this.handlers.get(wake.name);
+    if (handler?.kind !== "native" || handler.wake !== wake)
+      throw new Fault("dependency", `Wake definition is not registered: ${wake.name}`);
+    this.persist(key, at, wake.name, encodeWake(wake, payload));
+  }
+
+  private registerHandler(name: string, handler: Handler): void {
+    if (this.handlers.has(name)) throw new Fault("collision", `Duplicate wake handler: ${name}`);
+    this.handlers.set(name, handler);
+  }
+
+  private persist(key: string, at: number, handler: string, payload: unknown): string {
+    parseWakeTime(at);
     const generation = randomUUID();
     this.graph.atomic(() => {
       this.graph.db
@@ -252,7 +301,7 @@ export class Scheduler {
             Effect.sync(() => {
               this.inFlight.delete(identity);
               // Only a retry can make a fenced generation eligible again.
-              if (Exit.isSuccess(exit) && exit.value === "retry") this.changed.openUnsafe();
+              if (Exit.isFailure(exit) || exit.value === "retry") this.changed.openUnsafe();
             }),
           ).pipe(
             Effect.catchCause((cause) => this.failDriver(`wake ${wake.key}`, cause)),
@@ -281,18 +330,28 @@ export class Scheduler {
       if (handler === undefined)
         throw new Fault("dependency", `Unknown wake handler: ${wake.handler}`);
       const attempt = { ...wake, attempts: wake.attempts + 1 };
-      let pending: void | Promise<void>;
-      try {
-        // No yield between claiming the generation and invoking the legacy handler.
-        pending = handler(attempt);
-      } catch (error) {
-        return this.recordFailure(attempt, error);
-      }
-      return (
-        pending === undefined ? Effect.yieldNow : Effect.tryPromise((_signal) => pending)
-      ).pipe(
-        Effect.matchEffect({
-          onFailure: (error) => this.recordFailure(attempt, error.cause),
+      const work: Effect.Effect<
+        void,
+        Fault | InstanceType<typeof InvalidPayload> | Cause.UnknownError
+      > =
+        handler.kind === "native"
+          ? Effect.suspend(() => handler.run(attempt))
+          : Effect.suspend(() => {
+              // No yield between claiming the generation and invoking the legacy handler.
+              const pending = handler.run(attempt);
+              return pending === undefined
+                ? Effect.yieldNow
+                : Effect.tryPromise((_signal) => pending);
+            });
+      return work.pipe(
+        Effect.matchCauseEffect({
+          onFailure: (cause) => {
+            if (Cause.hasInterruptsOnly(cause)) return Effect.interrupt;
+            const failure = Cause.findError(cause);
+            return Result.isSuccess(failure) && failure.success instanceof InvalidPayload
+              ? this.recordFailure(attempt, { kind: "terminal", cause: failure.success.cause })
+              : this.recordFailure(attempt, { kind: "retry", cause: failureValue(cause) });
+          },
           onSuccess: () =>
             Effect.sync(() => {
               this.complete(attempt);
@@ -307,13 +366,7 @@ export class Scheduler {
     if (this.abandoned) return;
     // History describes this attempt even if its handler replaced or cancelled the row.
     this.graph.atomic(() => {
-      this.graph.db
-        .query(sql`
-          DELETE FROM wakes
-          WHERE key = ?
-            AND generation = ?
-        `)
-        .run(wake.key, wake.generation);
+      this.remove(wake);
       this.graph.db
         .query(sql`
           INSERT INTO wake_history (key, generation, status, at)
@@ -323,15 +376,33 @@ export class Scheduler {
     });
   }
 
-  private recordFailure(wake: Wake, cause: unknown) {
+  private remove(wake: Wake): void {
+    this.graph.db
+      .query(sql`
+        DELETE FROM wakes
+        WHERE key = ?
+          AND generation = ?
+      `)
+      .run(wake.key, wake.generation);
+  }
+
+  private recordFailure(
+    wake: Wake,
+    failure: { readonly kind: "terminal" | "retry"; readonly cause: unknown },
+  ) {
     return Effect.sync(() => {
       if (this.abandoned) return "done" as const;
-      this.graph.db
-        .query(sql`
-          INSERT INTO wake_history (key, generation, status, at, error)
-          VALUES (?, ?, 'failed', ?, ?)
-        `)
-        .run(wake.key, wake.generation, this.clock.now(), String(cause));
+      const { kind, cause } = failure;
+      const error = describe(cause, kind === "terminal");
+      this.graph.atomic(() => {
+        if (kind === "terminal") this.remove(wake);
+        this.graph.db
+          .query(sql`
+            INSERT INTO wake_history (key, generation, status, at, error)
+            VALUES (?, ?, 'failed', ?, ?)
+          `)
+          .run(wake.key, wake.generation, this.clock.now(), error);
+      });
       const { key, generation, handler, attempts } = wake;
       this.report(
         Object.assign(
@@ -344,7 +415,7 @@ export class Scheduler {
           },
         ),
       );
-      return "retry" as const;
+      return kind === "terminal" ? ("done" as const) : ("retry" as const);
     });
   }
 
@@ -367,4 +438,25 @@ export class Scheduler {
 
 function wakeIdentity(wake: Wake): string {
   return `${wake.key}/${wake.generation}`;
+}
+
+/**
+ * A history line for any thrown value, and it never throws: a getter, a revoked proxy or a
+ * circular detail must not stop a terminal row being written. A schema refusal keeps its issues;
+ * the original value stays on the reported error.
+ */
+function describe(cause: unknown, issues: boolean): string {
+  const lines = [
+    () => (issues && isFault(cause) ? `${cause.message}: ${encode(cause.details)}` : String(cause)),
+    () => String(cause),
+    () => Object.prototype.toString.call(cause),
+  ];
+  for (const line of lines) {
+    try {
+      return line();
+    } catch {
+      // Try the next, plainer line.
+    }
+  }
+  return `Unprintable ${typeof cause}`;
 }

@@ -17,8 +17,6 @@ import {
   promiseInvocations,
   type PromiseInvocations,
   stoppedRuntime,
-  unavailablePeer,
-  unavailableProcess,
 } from "./invocation-interop.ts";
 import { createInvocations, invocationDrained, type InvocationAnswer } from "./invocations.ts";
 import { operationPrimer, validatePriming } from "./operation-primers.ts";
@@ -36,14 +34,6 @@ import { bindingOrigins } from "./workspace-config.ts";
 
 const nonBlank = Schema.decodeUnknownSync(Schema.NonEmptyString);
 const parseArgv = Schema.decodeUnknownSync(Schema.Array(Schema.String));
-
-const unavailable: Processes = {
-  launch: unavailableProcess,
-  get: unavailableProcess,
-  listOwned: unavailableProcess,
-  cancel: unavailableProcess,
-  acknowledge: unavailableProcess,
-};
 
 export { isStream } from "./effect-bridge.ts";
 
@@ -89,6 +79,7 @@ export class Runtime {
     clock?: Clock;
     processes?: Processes;
     peers?: Peers;
+    botlakeSocket?: string;
     /** Reports an unexpected driver failure to the owner of an activated runtime. */
     onFatal?: (error: Error) => void;
   }) {
@@ -125,6 +116,7 @@ export class Runtime {
       bins,
       graph: this.graph,
       clock,
+      scheduler: this.scheduler,
       report,
       enqueue: (action) => {
         this.storeDelivery.enqueue(
@@ -151,24 +143,17 @@ export class Runtime {
       },
     });
 
+    const workspace = options.workspace ?? process.cwd();
+    const peerCustody = selectPeerCustody(options, workspace, report);
     const context = {
-      workspace: options.workspace ?? process.cwd(),
+      workspace,
       get env() {
         return invocationEnv.getStore() ?? env;
       },
       graph: this.graph,
       scheduler: this.scheduler,
       clock,
-      ...selectPeerCustody(options, {
-        processes: unavailable,
-        peers: () => ({
-          resolve: unavailablePeer,
-          call: unavailablePeer,
-          watch() {
-            throw new Fault("peer", "Peer routing is unavailable");
-          },
-        }),
-      }),
+      ...peerCustody.legacy,
       ...this.registrations.callbacks,
     } satisfies Context;
     this.context = context;
@@ -178,6 +163,7 @@ export class Runtime {
       context,
       projections,
       report,
+      peerCustody: peerCustody.native,
       resources: this.registrations.resources,
       extensionStore: (name, scope) => this.registrations.extensionStore(name, scope),
       collecting: () => {
@@ -185,6 +171,10 @@ export class Runtime {
       },
       beginStart: () => {
         this.beginStart();
+      },
+      admission: () => {
+        if (this.phase === "registering") return "registering";
+        return this.phase === "stopping" || this.phase === "stopped" ? "closed" : "open";
       },
       ready: () => {
         if (schedulerDefect !== undefined) throw schedulerDefect;

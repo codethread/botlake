@@ -10,6 +10,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { createActivationHost } from "../src/runtime/activation-host.ts";
 import { Bins } from "../src/runtime/executables.ts";
 import { promiseInvocations } from "../src/runtime/invocation-interop.ts";
+import { selectPeerCustody } from "../src/runtime/peer-custody-construction.ts";
 import { createServiceProjection } from "../src/runtime/service-projection.ts";
 import { createRegistrations } from "../src/runtime/store-events-construction.ts";
 
@@ -21,6 +22,7 @@ export function lifecycleHarness(holdScheduler = true) {
     bins: new Bins(),
     graph: runtime.graph,
     clock: runtime.context.clock,
+    scheduler: runtime.scheduler,
     report(error) {
       throw error;
     },
@@ -42,9 +44,13 @@ export function lifecycleHarness(holdScheduler = true) {
         registration.callbacks.resource(resource);
       },
     },
+    peerCustody: selectPeerCustody({}, runtime.context.workspace, (error) => {
+      throw error;
+    }).native,
     resources: registration.resources,
     extensionStore: (name, scope) => registration.extensionStore(name, scope),
     collecting() {},
+    admission: () => "open",
     beginStart() {},
     ready() {},
     registerNative: registration.register,

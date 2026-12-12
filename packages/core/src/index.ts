@@ -83,3 +83,7 @@ export { defineExtension, optional } from "./runtime/extension-definition.ts";
 export type { Definition, Lake, Optional } from "./runtime/extension-definition.ts";
 export type { ReadTx, Tx } from "./runtime/transaction.ts";
 export type { NativeProjection, PromiseProjection } from "./runtime/service-projection.ts";
+export { defineWake, type WakeDefinition } from "./wakes/definition.ts";
+export type { Host, Outcome } from "./runtime/extension-work.ts";
+export { PeerFault } from "./runtime/peer-fault.ts";
+export type { Peers as NativePeers, Processes as NativeProcesses } from "./runtime/peer-custody.ts";

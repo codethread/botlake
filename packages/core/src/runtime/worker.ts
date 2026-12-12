@@ -9,7 +9,6 @@ import type * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
 import * as Stream from "effect/Stream";
 
-import { botlakeServices } from "../compat-r1.ts";
 import { requireValue } from "../core/json.ts";
 import { failureValue, runLakeEffect } from "./effect-bridge.ts";
 import {
@@ -38,7 +37,7 @@ const serve = Effect.fnUntraced(function* (port: MessagePort, launch: unknown) {
     database: resolve(data.workspace, ".botlake/world.db"),
     workspace: data.workspace,
     env: data.env,
-    ...botlakeServices(data.botlakeSocket, data.workspace),
+    botlakeSocket: data.botlakeSocket,
     onFatal(error) {
       Deferred.doneUnsafe(stop, Effect.fail(error));
     },

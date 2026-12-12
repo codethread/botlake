@@ -57,11 +57,11 @@ export interface Processes {
 
 export interface PeerCallOptions {
   /** Explicit caller identity to forward; omitted calls remain anonymous. */
-  identity?: string;
+  identity?: string | undefined;
   /** Abort the request and its transport when the caller stops waiting. */
   signal?: AbortSignal;
   /** Relative request deadline in milliseconds; defaults to 30 seconds. */
-  timeoutMs?: number;
+  timeoutMs?: number | undefined;
 }
 
 export interface Peers {

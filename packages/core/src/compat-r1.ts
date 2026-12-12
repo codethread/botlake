@@ -1,7 +1,6 @@
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
 import { z } from "zod";
 
 import { Fault, type Json } from "./core/json.ts";
@@ -16,18 +15,14 @@ import type {
   Processes,
   RuntimeExtension,
 } from "./runtime/context.ts";
-import {
-  bindLegacyInstance,
-  invokeStandardOp,
-  runLakeEffect,
-  runSignalledLakeEffect,
-  streamAsIterable,
-} from "./runtime/effect-bridge.ts";
+import { bindLegacyInstance, invokeStandardOp, runLakeEffect } from "./runtime/effect-bridge.ts";
 import type { NativeRegistration } from "./runtime/extension-definition.ts";
+import { projectPeerCustody, runPeer } from "./runtime/peer-custody-construction.ts";
 import { createPeerCustody, requestPeer } from "./runtime/peer-custody.ts";
-import type { PeerFault } from "./runtime/peer-fault.ts";
 import type { PeerRequest } from "./runtime/peer-socket.ts";
 import type { Settled } from "./runtime/transaction.ts";
+
+export { projectPeerCustody } from "./runtime/peer-custody-construction.ts";
 
 // R1 removal: drop these five root re-exports and their composition fixtures once
 // old extension callers have moved. The R1 runtime still composes jsonSchema for
@@ -314,38 +309,8 @@ export function botlakeServices(
   return projectPeerCustody(createPeerCustody(socket, workspace));
 }
 
-export function projectPeerCustody({ peers, processes }: ReturnType<typeof createPeerCustody>): {
-  peers: Peers;
-  processes: Processes;
-} {
-  return {
-    peers: {
-      resolve: (target, options) => runPeer(peers.resolve(target, options), options?.signal),
-      call: (target, op, input, options) =>
-        runPeer(peers.call(target, op, input, options), options?.signal),
-      watch: (target, events, signal) =>
-        streamAsIterable(Stream.mapError(peers.watch(target, events), peerAsFault), signal),
-    },
-    processes: {
-      launch: (spec) => runPeer(processes.launch(spec)),
-      get: (handle) => runPeer(processes.get(handle)),
-      listOwned: (owner) => runPeer(processes.listOwned(owner)),
-      cancel: (handle, owner, key) => runPeer(processes.cancel(handle, owner, key)),
-      acknowledge: (handle, owner, key) => runPeer(processes.acknowledge(handle, owner, key)),
-    },
-  };
-}
-
 export function botlakeCall(socket: string, request: PeerRequest, signal: AbortSignal) {
   return runPeer(requestPeer(socket, request), signal);
-}
-
-function peerAsFault({ code, message, details }: PeerFault): Fault {
-  return new Fault(code, message, details);
-}
-
-function runPeer<A>(work: Effect.Effect<A, PeerFault>, signal?: AbortSignal): Promise<A> {
-  return runSignalledLakeEffect(Effect.mapError(work, peerAsFault), signal);
 }
 
 // R1 removal: drop legacy event registration/handler shapes and the Zod overload of root defineEvent.

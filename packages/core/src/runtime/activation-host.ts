@@ -17,7 +17,10 @@ import {
   type Offer,
   type StoreLake,
 } from "./extension-definition.ts";
+import { makeExtensionStop, type Admission, type ExtensionStop } from "./extension-stop.ts";
+import { checkWork, makeExtensionWork, workAccess } from "./extension-work.ts";
 import { operationRegistrars, type NativeOperation } from "./operations.ts";
+import { guardPeerCustody, type PeerCustody } from "./peer-custody-construction.ts";
 import { enterProjectedPromise, type ServiceProjection } from "./service-projection.ts";
 import { makeShutdownBudget } from "./shutdown-budget.ts";
 import type { BindingOrigins } from "./workspace-config.ts";
@@ -25,10 +28,12 @@ import type { BindingOrigins } from "./workspace-config.ts";
 interface LakeLifecycle {
   readonly context: Context;
   readonly projections: ServiceProjection;
+  readonly peerCustody: PeerCustody;
   readonly resources: readonly Resource[];
   extensionStore(name: string, scope: Scope.Scope): Effect.Effect<StoreLake>;
   collecting(this: void): void;
   report(this: void, error: unknown): void;
+  admission(this: void): Admission;
   beginStart(): void;
   ready(): void;
   registerNative(this: void, op: NativeOperation): void;
@@ -57,8 +62,15 @@ type Owner = {
   readonly revocations: readonly (() => void)[];
 } & (
   | { readonly kind: "legacy"; readonly stop: Effect.Effect<void, unknown> }
-  | { readonly kind: "native"; readonly scope: Scope.Closeable }
+  | {
+      readonly kind: "native";
+      readonly scope: Scope.Closeable;
+      readonly stop: ExtensionStop;
+      readonly work: ExtensionWork;
+    }
 );
+
+type ExtensionWork = Effect.Success<ReturnType<typeof makeExtensionWork>>;
 
 /** Holds lake admission, startup and cleanup, and one ordered scope per native extension. */
 export function createActivationHost(lake: LakeLifecycle) {
@@ -96,6 +108,10 @@ export function createActivationHost(lake: LakeLifecycle) {
     revoke.abortForeign();
     lake.projections.revokeTransient();
     const errors = revokeOwners(owners);
+    // After onStopping, and before revoked invocations are interrupted, so no request
+    // finalizer can write through a live Host.
+    const native = owners.flatMap((owner) => (owner.kind === "native" ? [owner] : []));
+    for (const owner of native) owner.stop.stop();
     revoke.publishAndInterrupt();
     // Streams are revoked before the wire grace, but admitted unary work may still finish.
     if (finishAdmitted !== undefined) yield* finishAdmitted;
@@ -116,8 +132,9 @@ export function createActivationHost(lake: LakeLifecycle) {
         drain(lake.invocations),
         drain(lake.projections.drain),
         boot === undefined ? Effect.succeed([]) : budget.drain(starting, awaitStartup(boot)),
+        ...native.map((owner) => drain(owner.work)),
       ],
-      { concurrency: 4 },
+      { concurrency: native.length + 4 },
     );
     for (const failures of drains) errors.push(...failures);
 
@@ -204,13 +221,21 @@ export function createActivationHost(lake: LakeLifecycle) {
     ) {
       const extensionScope = yield* advance(Scope.fork(scope));
       const revocations: Array<() => void> = [];
+      const store = yield* advance(lake.extensionStore(binding.name, extensionScope));
+      const extensionStop = makeExtensionStop(lake.admission);
+      const extensionWork = yield* advance(
+        Scope.provide(extensionScope)(
+          makeExtensionWork(binding.name, extensionStop, store[storeAccess], lake.projections),
+        ),
+      );
       owners.push({
         kind: "native",
         name: binding.name,
         revocations,
         scope: extensionScope,
+        stop: extensionStop,
+        work: extensionWork,
       });
-      const store = yield* advance(lake.extensionStore(binding.name, extensionScope));
       const activation = Scope.provide(extensionScope)(
         Effect.gen(function* () {
           yield* Effect.addFinalizer(() =>
@@ -222,12 +247,20 @@ export function createActivationHost(lake: LakeLifecycle) {
             .activate(
               {
                 ...store,
+                ...guardPeerCustody(lake.peerCustody, extensionStop),
+                background: extensionWork.background,
+                callback: extensionWork.callback,
+                [workAccess]: extensionWork[workAccess],
                 ...operationRegistrars(lake.registerNative),
                 [legacyContextAccess]: () => lake.context,
                 bridge: lake.projections.native,
                 promiseProjection: lake.projections.promise,
                 read: (body) => lake.projections.data(() => store[storeAccess].read(body)),
-                write: (body) => lake.projections.data(() => store[storeAccess].write(body)),
+                write: (body) =>
+                  lake.projections.data(() => {
+                    checkWork();
+                    return store[storeAccess].write(body);
+                  }),
                 checkServiceCaller: lake.projections.checkCaller,
                 on(event, run) {
                   store.on(event, (data) =>
@@ -247,6 +280,20 @@ export function createActivationHost(lake: LakeLifecycle) {
                 },
                 id: lake.context.graph.lakeId,
                 workspace: lake.context.workspace,
+                onWake(wake, run) {
+                  lake.collecting();
+                  // Interruption leaves the claimed generation pending without recording a failure.
+                  const interrupt = extensionStop.stopped.pipe(
+                    Effect.catch(() => Effect.interrupt),
+                  );
+                  lake.context.scheduler.registerWake(wake, (data) => {
+                    const delivery = owned(
+                      `${binding.name}: wake ${wake.name}`,
+                      Effect.suspend(() => run(data)),
+                    );
+                    return Effect.raceFirst(delivery, interrupt);
+                  });
+                },
                 onStart(work) {
                   lake.collecting();
                   starts.push(

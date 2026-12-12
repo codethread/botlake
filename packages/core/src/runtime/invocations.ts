@@ -227,12 +227,12 @@ export function createInvocations(
     function publishNative(exit: Exit.Exit<InvocationAnswer | void, unknown>): void {
       checkTime();
       if (stopped !== undefined) {
-        if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause))
-          report(
-            new Error(`Failure after revocation of ${label()}`, {
-              cause: nativeFailure(exit.cause),
-            }),
-          );
+        if (Exit.isFailure(exit) && !Cause.hasInterruptsOnly(exit.cause)) {
+          const error = nativeFailure(exit.cause);
+          // Work that honoured the shutdown fails with its exact reason; that is not late.
+          if (stopped.reason !== "shutdown" || error !== stopped.signalReason)
+            report(new Error(`Failure after revocation of ${label()}`, { cause: error }));
+        }
         return;
       }
       answered = true;

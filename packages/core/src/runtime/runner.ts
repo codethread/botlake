@@ -6,7 +6,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Stream from "effect/Stream";
 
-import { botlakeServices } from "../compat-r1.ts";
 import { Fault } from "../core/json.ts";
 import { listenUnix } from "./bun-unix-http.ts";
 import { failureValue, runLakeEffect } from "./effect-bridge.ts";
@@ -65,7 +64,7 @@ const serve = Effect.fnUntraced(function* (launch: Launch, port: RunnerPort) {
               database: resolve(launch.workspace, ".botlake/world.db"),
               workspace: launch.workspace,
               env: launch.env,
-              ...botlakeServices(launch.botlakeSocket, launch.workspace),
+              botlakeSocket: launch.botlakeSocket,
               onFatal(error) {
                 Deferred.doneUnsafe(fatal, Effect.fail(error));
               },

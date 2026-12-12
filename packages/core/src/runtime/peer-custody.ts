@@ -106,7 +106,7 @@ export interface Peers {
     op: string,
     input: Json,
     options?: PeerOptions,
-  ): Effect.Effect<Json, PeerFault>;
+  ): Effect.Effect<Schema.Json, PeerFault>;
   /** Live committed notifications. Wait for ready, then refetch. Reconnection belongs to the caller. */
   watch(workspace: string, events: string[]): Stream.Stream<EventFrame, PeerFault>;
 }

@@ -12,6 +12,7 @@ import { Fault } from "../core/json.ts";
 import { nodeId } from "../core/node-id.ts";
 import { decodeNamedQuery, type NamedQuery } from "../core/query.ts";
 import { Graph, type GraphEvent } from "../core/store.ts";
+import type { Scheduler } from "../wakes/scheduler.ts";
 import type { Clock } from "./clock.ts";
 import { validateCommand } from "./command-line.ts";
 import type { Context, Resource } from "./context.ts";
@@ -19,6 +20,7 @@ import { attemptFault, failureValue } from "./effect-bridge.ts";
 import { Events, type EventData, type EventHandle, type EventInput } from "./event-delivery.ts";
 import type { Bins } from "./executables.ts";
 import { storeAccess, type StoreLake } from "./extension-definition.ts";
+import { checkWork } from "./extension-work.ts";
 import { legacyObserver } from "./invocation-interop.ts";
 import { primingRegistration } from "./operation-primers.ts";
 import type { RegisteredOperation } from "./operations.ts";
@@ -50,6 +52,7 @@ export function createRegistrations(options: {
   bins: Bins;
   graph: Graph;
   clock: Clock;
+  scheduler: Scheduler;
   report: (error: unknown) => void;
   enqueue: (action: Effect.Effect<void>) => void;
   collecting: () => void;
@@ -68,16 +71,22 @@ export function createRegistrations(options: {
   primerAdditions(): PrimerAdditions | undefined;
   callbacks: RegistrationCallbacks;
 } {
-  const { bins, clock, collecting, graph, validate, report, enqueue } = options;
+  const { bins, clock, collecting, graph, validate, report, enqueue, scheduler } = options;
   const now = () => clock.now();
   // Legacy emits enter the current Graph transaction through this adapter; a native Tx emits
   // through the same registry. Neither side opens a separate store or publisher.
   const events: Events = new Events(graph, now, report, enqueue, (run) => {
     transactions.inTransaction(run);
   });
-  const transactions = createTransactions(graph, now, (event, data) => {
-    events.emit(event, data);
-  });
+  const transactions = createTransactions(
+    graph,
+    now,
+    (event, data) => {
+      events.emit(event, data);
+    },
+    scheduler,
+  );
+  const hostAuthority = Symbol("lake owner");
   const ops = new Map<string, RegisteredOperation>();
   const queries = new Map<string, NamedQuery>();
   const resources: Resource[] = [];
@@ -184,11 +193,22 @@ export function createRegistrations(options: {
         read: transactions.read,
         write: (body) => transactions.write(authority, body),
         report,
+        emit: (handle, data) => {
+          events.emit(handle, data);
+        },
+        host: {
+          read: transactions.read,
+          write: (body) => transactions.write(hostAuthority, body),
+        },
       };
       return {
         [storeAccess]: access,
         read: (body) => attemptFault(() => access.read(body)),
-        write: (body) => attemptFault(() => access.write(body)),
+        write: (body) =>
+          attemptFault(() => {
+            checkWork();
+            return access.write(body);
+          }),
         join: (tx, body) => transactions.join(authority, tx, body),
         guard(check) {
           collecting();
@@ -200,6 +220,7 @@ export function createRegistrations(options: {
         query: registerQuery,
         event: registerEvent,
         emit: (handle, data) => {
+          checkWork();
           events.emit(handle, data);
         },
         on(handle, listener) {

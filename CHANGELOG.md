@@ -4,6 +4,8 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+Both Core author APIs add durable wakes, lake-owned background work and callbacks, and peer and process access on `lake`. Wakes schedule inside the same transaction as domain changes and survive restart. Both APIs reject invalid payloads at schedule time, and a persisted payload that no longer parses, or whose parser throws any value, is a terminal failure that is never retried. At shutdown, background Effects are interrupted. Callbacks are told to stop through `host.signal` and are waited for within the shutdown budget; an outcome that arrives after the stop is refused and reported. A `Runtime` given both `botlakeSocket` and a `peers` or `processes` client uses the client for that capability in every API.
+
 Selected extensions can share typed, lake-local services through `lake.requires`. Providers can explicitly project Effect methods and streams for Promise callers; callbacks and iterators stay in the caller's scope. Existing callers can use `.instance(ctx)` on a migrated provider's selection, and existing `lake.ts` spread wrappers can delegate its activation once.
 
 Mail–Identity no longer searches the graph once for every sender and recipient when a lake starts. It reads identities and existing links once and writes only where a message differs, so startup with a large mailbox is much less likely to exceed its time budget.

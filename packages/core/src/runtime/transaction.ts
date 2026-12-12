@@ -2,6 +2,8 @@ import type { SQLQueryBindings } from "bun:sqlite";
 
 import { Fault } from "../core/json.ts";
 import { guardSynchronous, requireOpenTransaction, type Graph } from "../core/store.ts";
+import type { WakeDefinition } from "../wakes/definition.ts";
+import type { Scheduler } from "../wakes/scheduler.ts";
 import type { EventHandle, EventInput } from "./event-delivery.ts";
 import { refuseTransactionControl } from "./transaction-sql.ts";
 
@@ -38,6 +40,16 @@ export interface ReadTx {
 export interface Tx extends ReadTx {
   readonly graph: WriteGraph;
   readonly db: { query(sql: string): WriteStatement; run: Graph["db"]["run"] };
+  readonly wakes: {
+    /** Persist a wake, replacing any under the same key. It commits with this transaction. */
+    schedule<I>(
+      key: string,
+      at: number,
+      wake: WakeDefinition<I, unknown>,
+      payload: NoInfer<I>,
+    ): void;
+    cancel(key: string): boolean;
+  };
   emit<H extends EventHandle>(event: H, data: NoInfer<EventInput<H>>): void;
 }
 
@@ -50,7 +62,12 @@ export type Settled<A> = [
 
 type Emit = <H extends EventHandle>(event: H, data: NoInfer<EventInput<H>>) => void;
 
-export function createTransactions(graph: Graph, now: () => number, emit: Emit) {
+export function createTransactions(
+  graph: Graph,
+  now: () => number,
+  emit: Emit,
+  scheduler: Scheduler,
+) {
   let current: Tx | undefined;
 
   function read<A>(body: (tx: ReadTx) => A): A {
@@ -83,6 +100,16 @@ export function createTransactions(graph: Graph, now: () => number, emit: Emit) 
           check();
           refuseTransactionControl(sql, "script");
           return graph.db.run(sql, ...bindings);
+        },
+      },
+      wakes: {
+        schedule(key, at, wake, payload) {
+          check();
+          scheduler.scheduleWake(key, at, wake, payload);
+        },
+        cancel(key) {
+          check();
+          return scheduler.cancel(key);
         },
       },
       emit(event, data) {

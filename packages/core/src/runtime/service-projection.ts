@@ -318,11 +318,12 @@ export function createServiceProjection(
     control: InvocationControl,
     work: Effect.Effect<A, E, R>,
     env = defaults,
+    owner = transient.signal,
   ) {
     return Effect.suspend(() => {
       // Legacy store delivery can still run already-queued observers during shutdown. Their
       // original callback remains valid, but its projection caller is already revoked.
-      const scope = caller(control, env, transient.signal);
+      const scope = caller(control, env, owner);
       return scope.provide(work).pipe(Effect.ensuring(Effect.sync(scope.revoke)));
     });
   }
@@ -355,6 +356,11 @@ export function createServiceProjection(
     checkCaller(this: void) {
       const calling = promiseServiceCaller()?.caller;
       if (calling !== undefined) requireCaller(calling);
+    },
+    /** The current Promise caller's lifetime in this lake, if any. */
+    callerSignal(this: void): AbortSignal | null {
+      const calling = promiseServiceCaller()?.caller;
+      return calling?.lake === lake ? calling.signal : null;
     },
   };
 }

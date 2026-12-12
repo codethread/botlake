@@ -6,9 +6,12 @@ import { selectAsLegacy, type LegacyContextAccess } from "../compat-r1.ts";
 import { Fault, isFault } from "../core/json.ts";
 import type { NamedQuery } from "../core/query.ts";
 import type { Mutation } from "../core/store.ts";
+import type { WakeDefinition } from "../wakes/definition.ts";
 import type { Context, Extension, RuntimeExtension } from "./context.ts";
 import type { EventData, EventHandle, EventInput } from "./event-delivery.ts";
+import type { workAccess, Callback, Host, WorkAccess } from "./extension-work.ts";
 import type { LostWork, OperationLake, OperationRegistrar } from "./operations.ts";
+import type { Peers, Processes } from "./peer-custody.ts";
 import type { NativeProjection, PromiseProjection } from "./service-projection.ts";
 import type { ReadTx, Settled, Tx } from "./transaction.ts";
 
@@ -84,6 +87,13 @@ interface StoreAccess {
   read<A>(this: void, body: (tx: ReadTx) => A & Settled<A>): A;
   write<A>(this: void, body: (tx: Tx) => A & Settled<A>): A;
   report(this: void, error: unknown): void;
+  emit<H extends EventHandle<"afterCommit">>(
+    this: void,
+    event: H,
+    data: NoInfer<EventInput<H>>,
+  ): void;
+  /** Lake-owner access, with none of the extension's authority. */
+  readonly host: Pick<Host, "read" | "write">;
 }
 
 export interface StoreLake extends NativeStore {
@@ -120,6 +130,23 @@ export interface Lake<Options = undefined, Needs = NoRequirements>
   readonly id: string;
   readonly workspace: string;
   readonly options: Options;
+  readonly peers: Peers;
+  readonly processes: Processes;
+  readonly [workAccess]: WorkAccess;
+  /** Handle a durable wake. A handler failure is retried; a payload that fails to parse is not. */
+  onWake<P>(wake: WakeDefinition<never, P>, run: (payload: P) => Effect.Effect<void, Fault>): void;
+  /**
+   * Start transient work the extension owns, not the caller. Interrupted when the lake stops;
+   * a failure is reported. Refused during registration and once the lake starts stopping.
+   */
+  background(label: string, work: Effect.Effect<void, Fault>): Effect.Effect<void, Fault>;
+  /**
+   * Run lake-owner code and record its outcome once, in a transaction. It is never interrupted:
+   * a stop aborts `host.signal`, and an outcome that arrives after it is refused and reported.
+   */
+  callback<A>(
+    spec: Callback<A, A | PromiseLike<A> | Effect.Effect<A, unknown>>,
+  ): Effect.Effect<void, Fault>;
   onStart(work: Lifecycle): void;
   /** Revoke synchronously before drain. Do not return an Effect or a promise. */
   onStopping(revoke: () => undefined): void;

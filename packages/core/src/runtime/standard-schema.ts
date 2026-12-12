@@ -3,7 +3,7 @@ import type { StandardSchemaV1 } from "@standard-schema/spec";
 import { Fault } from "../core/json.ts";
 
 export function standardSchemaFault(
-  phase: "input" | "output",
+  phase: string,
   issues: readonly StandardSchemaV1.Issue[],
 ): Fault {
   return new Fault(

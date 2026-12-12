@@ -10,7 +10,8 @@ import { legacyContextAccess } from "./compat-r1.ts";
 import { Fault } from "./core/json.ts";
 import type { Mutation } from "./core/store.ts";
 import type { Command } from "./runtime/command-line.ts";
-import { isStream } from "./runtime/effect-bridge.ts";
+import type { Processes } from "./runtime/context.ts";
+import { isStream, runSignalledLakeEffect } from "./runtime/effect-bridge.ts";
 import type { EventData, EventHandle } from "./runtime/event-delivery.ts";
 import {
   selectExtension,
@@ -24,6 +25,7 @@ import {
   type Services,
   type RegistrationLake,
 } from "./runtime/extension-definition.ts";
+import { workAccess, type Callback, type Host } from "./runtime/extension-work.ts";
 import {
   awaitForeign,
   foreignFailure,
@@ -45,22 +47,20 @@ import {
   type OpHelp,
   type Spelling,
 } from "./runtime/operations.ts";
+import { projectPeerCustody, type PromisePeers } from "./runtime/peer-custody-construction.ts";
 import { asyncIteratorContext, enterProjectedPromise } from "./runtime/service-projection.ts";
 import { standardSchemaFault } from "./runtime/standard-schema.ts";
 import type { ReadTx, Settled, Tx } from "./runtime/transaction.ts";
+import { makeWake, type WakeDefinition } from "./wakes/definition.ts";
 
 export { withLegacyContext } from "./compat-r1.ts";
 export { Fault, isFault } from "./core/json.ts";
 export { optional } from "./runtime/extension-definition.ts";
+export type { Host, Outcome } from "./runtime/extension-work.ts";
 export type { ReadTx, Tx } from "./runtime/transaction.ts";
 
 export interface Call extends NativeCall {
   /** Aborts with the request's reason before the iterator is closed. */
-  readonly signal: AbortSignal;
-}
-
-export interface Host {
-  /** Aborts when the lake begins to stop, before any resource cleanup. */
   readonly signal: AbortSignal;
 }
 
@@ -123,6 +123,22 @@ export interface Lake<Options = undefined, Needs = NoRequirements> extends Pick<
     listener: (data: EventData<H>) => Action,
   ): void;
   onCommit(listener: (changes: readonly Mutation[]) => Action): void;
+  /** Calls end when the waiting caller leaves or the lake stops. */
+  readonly peers: PromisePeers;
+  readonly processes: Processes;
+  /**
+   * Start work the extension owns, not the caller; resolves once admitted. It is told to stop
+   * through `host.signal` and is never interrupted. A failure is reported.
+   */
+  background(label: string, run: (host: Host) => Action): Promise<void>;
+  /**
+   * Run lake-owner code and record its outcome once, in a transaction. It is told to stop
+   * through `host.signal` and is never interrupted; an outcome after stop is refused and
+   * reported. Resolves after settling; a caller who leaves stops waiting, not the work.
+   */
+  callback<A>(spec: Callback<A, A | PromiseLike<A>>): Promise<void>;
+  /** Handle a durable wake. A handler failure is retried; a payload that fails to parse is not. */
+  onWake<P>(wake: WakeDefinition<never, P>, run: (payload: P) => Action): void;
   /** Start after registration; once start is entered, stop is attempted even if start fails. */
   onStart(start: (host: Host) => Action, stop?: () => Action): void;
   op<I extends StandardSchemaV1, D>(
@@ -182,6 +198,37 @@ export function defineExtension<
   });
 }
 
+/**
+ * The validator must run synchronously. Scheduling checks the caller's input JSON and persists
+ * it unchanged; delivery validates it again and hands the handler the validated value.
+ */
+export function defineWake<I extends StandardSchemaV1>({
+  name,
+  payload,
+}: {
+  readonly name: string;
+  readonly payload: I;
+}): WakeDefinition<StandardSchemaV1.InferInput<I> & Schema.Json, StandardSchemaV1.InferOutput<I>> {
+  return makeWake(name, parse, (input) => {
+    // Snapshot before any user code runs: a validator may mutate its argument or an alias.
+    const snapshot = structuredClone(input);
+    parse(structuredClone(snapshot));
+    return snapshot;
+  });
+
+  function parse(input: unknown): StandardSchemaV1.InferOutput<I> {
+    const result = payload["~standard"].validate(input);
+    if (Predicate.isPromiseLike(result)) {
+      // The throw is the answer; nobody waits for the abandoned validation.
+      void result.then(undefined, () => null);
+      throw new Fault("validation", "Wake schemas must validate synchronously");
+    }
+    if (result.issues !== undefined)
+      throw standardSchemaFault(`Wake ${name} payload`, result.issues);
+    return result.value;
+  }
+}
+
 // -- Private helpers --
 
 interface RegisteredLeaf extends Help, Spelling<string> {
@@ -199,19 +246,20 @@ const activate = Effect.fnUntraced(function* <Options, Needs, Service>(
   requires: Needs,
   register: (lake: Lake<Options, Needs>) => Service,
 ) {
-  const { read, write, report } = native[storeAccess];
-  const drained = new Fault("drained", `Lake stopped ${name}`);
-  const owner = yield* makeForeignOwner(
-    diagnostics({ label: name, reason: () => drained, report }),
-  );
-  native.onStopping(() => {
-    owner.revoke();
-  });
+  const { read, write, emit, report } = native[storeAccess];
+  const work = native[workAccess];
+  const listen = yield* work.listeners;
   let registering = true;
   const check = () => {
-    owner.signal.throwIfAborted();
+    work.stop.check();
     native.checkServiceCaller();
     if (registering) throw new Fault("lifecycle", "Use onStart for data access during startup");
+  };
+  // Lake stop already ends native peer calls; only the waiting caller is added here.
+  const caller = (signal?: AbortSignal) => {
+    const waiting = work.callerSignal() ?? undefined;
+    if (waiting === undefined || signal === undefined) return waiting ?? signal;
+    return AbortSignal.any([waiting, signal]);
   };
   const lake: Lake<Options, Needs> = {
     [legacyContextAccess]: native[legacyContextAccess],
@@ -219,6 +267,7 @@ const activate = Effect.fnUntraced(function* <Options, Needs, Service>(
     id: native.id,
     workspace: native.workspace,
     options,
+    ...projectPeerCustody(native, caller),
     read(body) {
       check();
       return read(body);
@@ -242,16 +291,28 @@ const activate = Effect.fnUntraced(function* <Options, Needs, Service>(
     },
     emit(event, data) {
       check();
-      native.emit(event, data);
+      emit(event, data);
     },
     on(event, listener) {
-      native.on(event, (data) => observe(() => listener(data)));
+      native.on(event, (data) => listen(() => action(() => listener(data))));
     },
     onEmit(event, listener) {
       native.onEmit(event, listener);
     },
     onCommit(listener) {
-      native.onCommit((changes) => observe(() => listener(changes)));
+      native.onCommit((changes) => listen(() => action(() => listener(changes))));
+    },
+    background(label, run) {
+      return runSignalledLakeEffect(
+        work.background(label, (host) => action(() => run(host))),
+        caller(),
+      );
+    },
+    callback(spec) {
+      return runSignalledLakeEffect(native.callback(spec), caller());
+    },
+    onWake(wake, listener) {
+      native.onWake(wake, (data) => listen(() => action(() => listener(data))));
     },
     onStart(start, stop) {
       native.onStart(
@@ -261,7 +322,11 @@ const activate = Effect.fnUntraced(function* <Options, Needs, Service>(
             yield* Effect.addFinalizer(() =>
               Effect.scoped(
                 makeForeignOwner(
-                  diagnostics({ label: `${name} cleanup`, reason: () => drained, report }),
+                  diagnostics({
+                    label: `${name} cleanup`,
+                    reason: () => work.stop.reason,
+                    report,
+                  }),
                 ).pipe(
                   Effect.flatMap((cleanup) => awaitForeign(cleanup, () => action(stop))),
                   Effect.orDie,
@@ -272,12 +337,10 @@ const activate = Effect.fnUntraced(function* <Options, Needs, Service>(
           // Startup's fiber joins its own callback, independently of the extension's stop hook.
           yield* Effect.scoped(
             makeForeignOwner(
-              diagnostics({ label: `${name} start`, reason: () => drained, report }),
+              diagnostics({ label: `${name} start`, reason: () => work.stop.reason, report }),
             ).pipe(
               Effect.flatMap((startup) =>
-                awaitForeign(startup, () =>
-                  enter(() => action(() => start({ signal: owner.signal }))),
-                ),
+                awaitForeign(startup, () => enter(() => action(() => start(work.host)))),
               ),
             ),
           );
@@ -311,12 +374,6 @@ const activate = Effect.fnUntraced(function* <Options, Needs, Service>(
   }
   registering = false;
   return service;
-
-  function observe(run: () => Action) {
-    return enterProjectedPromise().pipe(
-      Effect.flatMap((enter) => awaitForeign(owner, () => enter(() => action(run)))),
-    );
-  }
 });
 
 function synchronous(run: () => unknown, hook: string, report: (error: unknown) => void): void {
@@ -381,6 +438,8 @@ const execute = Effect.fnUntraced(function* (
   control: InvocationControl,
 ): Effect.fn.Return<Answer, Fault, Scope.Scope> {
   const owner = yield* makeForeignOwner(diagnostics(control));
+  // Validators, the handler and its iterator all run as the caller.
+  const enter = yield* enterProjectedPromise();
   const input = yield* validate(leaf.input, payload, "input");
   const { reason, ...facts } = call;
   if (reason !== undefined) return yield* Effect.interrupt;
@@ -391,7 +450,6 @@ const execute = Effect.fnUntraced(function* (
     },
     signal: owner.signal,
   };
-  const enter = yield* enterProjectedPromise();
   const run = () => enter(() => leaf.handler(input, foreignCall));
   if (leaf.stream !== true) {
     const result = yield* awaitForeign(owner, run);
@@ -418,11 +476,20 @@ const execute = Effect.fnUntraced(function* (
   function requireIterable(value: unknown): AsyncIterable<unknown> {
     if (!isStream(value))
       throw new TypeError("Streaming operation handler must return an AsyncIterable");
-    return value;
+    return {
+      [Symbol.asyncIterator]() {
+        const iterator = enter(() => value[Symbol.asyncIterator]());
+        const close = iterator.return?.bind(iterator);
+        return {
+          next: () => enter(() => iterator.next()),
+          ...(close === undefined ? {} : { return: () => enter(close) }),
+        };
+      },
+    };
   }
 
   function validate(schema: StandardSchemaV1, value: unknown, phase: "input" | "output") {
-    return awaitForeign(owner, () => schema["~standard"].validate(value)).pipe(
+    return awaitForeign(owner, () => enter(() => schema["~standard"].validate(value))).pipe(
       Effect.flatMap((validation) =>
         validation.issues === undefined
           ? Effect.succeed(validation.value)

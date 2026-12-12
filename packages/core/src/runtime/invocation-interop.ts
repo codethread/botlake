@@ -108,14 +108,6 @@ export function stoppedRuntime(): Promise<void> {
   return Promise.resolve();
 }
 
-export function unavailableProcess(): Promise<never> {
-  return Promise.reject(new Fault("process", "Botlake custody is unavailable"));
-}
-
-export function unavailablePeer(): Promise<never> {
-  return Promise.reject(new Fault("peer", "Peer routing is unavailable"));
-}
-
 /** Public Runtime.invoke still returns a held, single-consumer AsyncIterable. */
 export function invocationIterable(
   next: Effect.Effect<IteratorResult<unknown>, unknown>,

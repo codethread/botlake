@@ -98,7 +98,7 @@ interface StreamLifetime {
 /** Hold the native Stream scope across pulls, including while the legacy consumer is idle. */
 export function streamAsIterable<A, E>(
   stream: Stream.Stream<A, E, Scope.Scope>,
-  signal: AbortSignal,
+  signal?: AbortSignal,
   lifetime?: StreamLifetime,
 ): AsyncIterable<A> {
   return {
@@ -110,7 +110,7 @@ export function streamAsIterable<A, E>(
       let closing: Promise<void> | undefined;
       function close(exit: Exit.Exit<unknown, unknown>): Promise<void> {
         if (closing !== undefined) return closing;
-        signal.removeEventListener("abort", abort);
+        signal?.removeEventListener("abort", abort);
         const cleanup = Effect.suspend(() => {
           const returned = iterator.return?.();
           return returned === undefined ? Effect.void : Effect.tryPromise((_signal) => returned);
@@ -138,18 +138,23 @@ export function streamAsIterable<A, E>(
       return {
         async next() {
           lifetime?.checkPull();
-          signal.throwIfAborted();
+          signal?.throwIfAborted();
           if (closing !== undefined) return done;
-          signal.addEventListener("abort", abort, { once: true });
+          signal?.addEventListener("abort", abort, { once: true });
           try {
-            const item = await observeUntilAbort(signal, iterator.next(), (cause) => {
-              if (lifetime === undefined)
-                void runLakeEffect(Effect.logError("Error in a revoked lake stream pull", cause));
-              else lifetime.latePullFailure(cause);
-            });
+            const pull = iterator.next();
+            const item = await (signal === undefined
+              ? pull
+              : observeUntilAbort(signal, pull, (cause) => {
+                  if (lifetime === undefined)
+                    void runLakeEffect(
+                      Effect.logError("Error in a revoked lake stream pull", cause),
+                    );
+                  else lifetime.latePullFailure(cause);
+                }));
             // Raw settlement can win observation just before revocation. This item has not
             // been handed to the Promise reader yet.
-            signal.throwIfAborted();
+            signal?.throwIfAborted();
             if (item.done === true) void close(Exit.void);
             return item;
           } catch (error) {
