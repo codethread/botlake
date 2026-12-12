@@ -7,8 +7,8 @@ import type { Scheduler } from "../wakes/scheduler.ts";
 import type { Bin } from "./bins.ts";
 import type { Command } from "./cli.ts";
 import type { Clock } from "./clock.ts";
-import type { factSchema } from "./custody.ts";
 import type { EventDefinition, EventFrame, EventHandler, EventPhase } from "./events.ts";
+import type { ProcessFact, ProcessSpec } from "./peer-custody.ts";
 
 export interface Invocation {
   /** Normalized opaque caller name, or null for an anonymous invocation. */
@@ -43,16 +43,7 @@ export interface Op {
   jsonSchema?: (() => unknown) | undefined;
 }
 
-export interface ProcessSpec {
-  owner: string;
-  key: string;
-  command: string[];
-  cwd?: string | undefined;
-  env?: Record<string, string> | undefined;
-  stdin?: string | undefined;
-}
-
-export type ProcessFact = z.infer<typeof factSchema>;
+export type { ProcessFact, ProcessSpec } from "./peer-custody.ts";
 
 export interface Processes {
   launch(spec: ProcessSpec): Promise<ProcessFact>;

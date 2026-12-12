@@ -41,7 +41,7 @@ const inputSchema = z.discriminatedUnion("command", [
   z.strictObject({ command: z.literal("show"), name: z.string().min(1) }),
   z.strictObject({ command: z.literal("stream"), events: z.array(z.string()).default([]) }),
 ]);
-export const eventFrameSchema = z.discriminatedUnion("type", [
+const eventFrameSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("ready"), events: z.array(z.string()) }),
   z.strictObject({
     type: z.literal("event"),

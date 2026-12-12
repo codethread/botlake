@@ -3,8 +3,8 @@ import { parentPort, workerData } from "node:worker_threads";
 
 import { z } from "zod";
 
+import { botlakeServices } from "../compat-r1.ts";
 import { encode, Fault, isFault, requireValue } from "../core/json.ts";
-import { botlakeServices } from "./custody.ts";
 import { environmentSchema, workerMessageSchema } from "./protocol.ts";
 import { Runtime, isStream } from "./runtime.ts";
 import { loadWorkspace } from "./workspace-config.ts";

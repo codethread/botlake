@@ -10,6 +10,8 @@ Core records wake handler failures in `Runtime.errors` with the wake key, genera
 
 A `ctx.scheduler.tick()` call made while a wake handler is starting now requests another pass instead of dispatching recursively. The nested call returns before newly due handlers run. The outer tick still enters those handlers and arms the next deadline before returning.
 
+Core's peer and custody clients share one Unix socket transport. Returning from a peer watch closes a pending socket read, and caller cancellation also closes an idle watch. Malformed replies and failed connections produce transport faults; a request is never replayed after a transport failure.
+
 References retries failed stale-marking writes at the reconnect interval. Until a write succeeds, the source remains offline with a `reference-invalidation` error in its status; retained references may still show their previous status.
 
 `@botlake/core` exports native Effect Schema codecs under `schemas` for JSON values, attributes, predicates, named queries, nodes and graph batches. Use `{ onExcessProperty: "error" }` to reject extra JSON properties. For non-JSON objects, native strict structs ignore inherited extras and reject enumerable symbol keys; existing Graph inputs keep the opposite policy for structs. Existing Zod schema exports stay composable under their original names. Existing graph databases open without a data migration.

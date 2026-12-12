@@ -2,10 +2,9 @@ import { writeFileSync } from "node:fs";
 
 import { z } from "zod";
 
-import { jsonSchema } from "../compat-r1.ts";
+import { botlakeCall, jsonSchema } from "../compat-r1.ts";
 import { Fault, isFault, type Json } from "../core/json.ts";
 import { q } from "../core/query.ts";
-import { botlakeCall } from "./client.ts";
 import { environmentSchema } from "./protocol.ts";
 
 const evalOptionsSchema = z.compile(

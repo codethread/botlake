@@ -6,9 +6,7 @@ import { join } from "node:path";
 import { z } from "zod";
 
 import { listenForClients } from "../../cli/botlake/test/fakes/listener-fixture.ts";
-import { botlakeCall } from "../../packages/core/src/runtime/client.ts";
-import { botlakeServices } from "../../packages/core/src/runtime/custody.ts";
-import { watchPeer } from "../../packages/core/src/runtime/peer-stream.ts";
+import { botlakeCall, botlakeServices } from "../../packages/core/src/compat-r1.ts";
 import { builtCli } from "./fixtures/executables.ts";
 
 const requestSchema = z.object({
@@ -67,7 +65,8 @@ test("Unix listener replies to Rust bl and Core clients without waiting for requ
 
     const abort = new AbortController();
     const signal = abort.signal;
-    const watcher = watchPeer(path, home, workspace, events, signal);
+    const watched = botlakeServices(path, home).peers.watch(workspace, events, signal);
+    const watcher = watched[Symbol.asyncIterator]();
     const timeout = setTimeout(() => {
       failure.reject(new Error("Listener clients did not finish"));
     }, 10_000);
@@ -109,7 +108,7 @@ test("Unix listener replies to Rust bl and Core clients without waiting for requ
     } finally {
       clearTimeout(timeout);
       await listener.close();
-      await watcher.return(null);
+      await watcher.return?.();
     }
   } finally {
     await rm(home, { recursive: true, force: true });

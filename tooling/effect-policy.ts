@@ -95,7 +95,7 @@ if (refused.length > 0) throw new Error(`New inline suppressions:\n${refused.joi
 const baseHasList = git("ls-tree", "--name-only", base, "--", pendingFile).trim() !== "";
 if (baseHasList) assertShrinks(historicalEntries(git("show", `${base}:${pendingFile}`)), pending);
 
-export const asyncMessage =
+const asyncMessage =
   "Use Effect composition instead of raw Promise, timer or unmanaged fiber operations.";
 export const strictGlobals = [
   "AbortController",
@@ -108,6 +108,33 @@ export const strictGlobals = [
   "globalThis",
 ].map((name) => ({ name, message: asyncMessage }));
 strictGlobals.push({ name: "console", message: "Use Effect.log and its siblings." });
+
+export const strictProperties = [
+  ...["all", "allSettled", "any", "race", "reject", "resolve", "withResolvers"].map((property) => ({
+    object: "Promise",
+    property,
+    message: asyncMessage,
+  })),
+  ...["forkChild", "forkIn", "forkScoped", "forkDetach"].map((property) => ({
+    object: "Effect",
+    property,
+    message: "Own background work in a scoped FiberSet.",
+  })),
+  ...["promise", "callback", "uninterruptible", "uninterruptibleMask"].map((property) => ({
+    object: "Effect",
+    property,
+    message: asyncMessage,
+  })),
+  {
+    object: "Stream",
+    property: "fromAsyncIterable",
+    message:
+      "Stream.fromAsyncIterable can wait on close before aborting; use an interruption-safe boundary.",
+  },
+  { object: "Bun", property: "sleep", message: asyncMessage },
+  { object: "Bun", property: "sleepSync", message: asyncMessage },
+  { object: "AbortSignal", property: "timeout", message: asyncMessage },
+];
 
 const boundaries = lines(readFileSync(resolve(root, boundariesFile), "utf8"));
 if (
@@ -127,6 +154,28 @@ function boundaryOverride(row: string): NonNullable<OxlintConfig["overrides"]>[n
     (role === "core-r1-zod" && path === "packages/core/src/compat-r1.ts")
   )
     return { files: [path], rules: { "lake-policy/no-zod": "off" as const } };
+  if (role === "peer-foreign" && path === "packages/core/src/runtime/peer-socket.ts")
+    return {
+      files: [path],
+      rules: {
+        "no-restricted-properties": [
+          "error",
+          ...strictProperties.filter(
+            ({ object, property }) => object !== "Effect" || property !== "callback",
+          ),
+        ],
+      },
+    };
+  if (role === "peer-foreign" && path === "packages/core/src/runtime/foreign.ts")
+    return {
+      files: [path],
+      rules: {
+        "no-restricted-globals": [
+          "error",
+          ...strictGlobals.filter(({ name }) => name !== "AbortController"),
+        ],
+      },
+    };
   if (role === "core-bridge" && path.startsWith("packages/core/src/"))
     return {
       files: [path],

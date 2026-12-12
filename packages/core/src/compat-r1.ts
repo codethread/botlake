@@ -1,13 +1,22 @@
+import * as Effect from "effect/Effect";
+import * as Stream from "effect/Stream";
 import { z } from "zod";
 
 import { Fault } from "./core/json.ts";
 import type { Predicate } from "./core/query.ts";
-import type { Context, Extension, RuntimeExtension } from "./runtime/context.ts";
-import { bindLegacyInstance } from "./runtime/effect-bridge.ts";
+import type { Context, Extension, Peers, Processes, RuntimeExtension } from "./runtime/context.ts";
+import {
+  bindLegacyInstance,
+  runSignalledLakeEffect,
+  streamAsIterable,
+} from "./runtime/effect-bridge.ts";
+import { createPeerCustody, requestPeer } from "./runtime/peer-custody.ts";
+import type { PeerFault } from "./runtime/peer-fault.ts";
+import type { PeerRequest } from "./runtime/peer-socket.ts";
 
 // R1 removal: drop these five root re-exports and their composition fixtures once
 // old extension callers have moved. The R1 runtime still composes jsonSchema for
-// events, CLI metadata, peer frames, host calls, eval, bins and custody.
+// events, CLI metadata, host calls, eval and bins.
 export const jsonSchema = z.compile(z.json());
 
 export const attributesSchema = z.compile(z.record(z.string().min(1), jsonSchema));
@@ -159,4 +168,46 @@ export function activateNativeSelectionAsLegacy(): never {
     "lifecycle",
     "Select the native binding directly in createLake or Runtime.start. Wrapping native activate(ctx) in lake.ts is not supported until task 957.",
   );
+}
+
+/** R1 Context projection; the live transport belongs to one native service pair per lake. */
+export function botlakeServices(
+  socket: string,
+  workspace: string,
+): { peers: Peers; processes: Processes } {
+  return projectPeerCustody(createPeerCustody(socket, workspace));
+}
+
+export function projectPeerCustody({ peers, processes }: ReturnType<typeof createPeerCustody>): {
+  peers: Peers;
+  processes: Processes;
+} {
+  return {
+    peers: {
+      resolve: (target, options) => runPeer(peers.resolve(target, options), options?.signal),
+      call: (target, op, input, options) =>
+        runPeer(peers.call(target, op, input, options), options?.signal),
+      watch: (target, events, signal) =>
+        streamAsIterable(Stream.mapError(peers.watch(target, events), peerAsFault), signal),
+    },
+    processes: {
+      launch: (spec) => runPeer(processes.launch(spec)),
+      get: (handle) => runPeer(processes.get(handle)),
+      listOwned: (owner) => runPeer(processes.listOwned(owner)),
+      cancel: (handle, owner, key) => runPeer(processes.cancel(handle, owner, key)),
+      acknowledge: (handle, owner, key) => runPeer(processes.acknowledge(handle, owner, key)),
+    },
+  };
+}
+
+export function botlakeCall(socket: string, request: PeerRequest, signal: AbortSignal) {
+  return runPeer(requestPeer(socket, request), signal);
+}
+
+function peerAsFault({ code, message, details }: PeerFault): Fault {
+  return new Fault(code, message, details);
+}
+
+function runPeer<A>(work: Effect.Effect<A, PeerFault>, signal?: AbortSignal): Promise<A> {
+  return runSignalledLakeEffect(Effect.mapError(work, peerAsFault), signal);
 }

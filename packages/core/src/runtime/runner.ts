@@ -2,8 +2,8 @@ import { resolve } from "node:path";
 
 import { z } from "zod";
 
+import { botlakeServices } from "../compat-r1.ts";
 import { encode, Fault, isFault } from "../core/json.ts";
-import { botlakeServices } from "./custody.ts";
 import { invocationSchema } from "./protocol.ts";
 import { Runtime, isStream } from "./runtime.ts";
 import { loadLakeConfig, lakeWireVersion } from "./workspace-config.ts";

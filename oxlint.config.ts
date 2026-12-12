@@ -5,10 +5,10 @@ import { defineConfig, type OxlintConfig } from "oxlint";
 import { z } from "zod";
 
 import {
-  asyncMessage as message,
   boundaryOverrides,
   pending,
   strictGlobals,
+  strictProperties,
 } from "./tooling/effect-policy.ts";
 
 const manifestSchema = z.object({
@@ -365,32 +365,6 @@ const support = [
   "**/*.{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
   "**/*_{test,spec}.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
 ];
-const properties = [
-  ...["all", "allSettled", "any", "race", "reject", "resolve", "withResolvers"].map((property) => ({
-    object: "Promise",
-    property,
-    message,
-  })),
-  ...["forkChild", "forkIn", "forkScoped", "forkDetach"].map((property) => ({
-    object: "Effect",
-    property,
-    message: "Own background work in a scoped FiberSet.",
-  })),
-  ...["promise", "callback", "uninterruptible", "uninterruptibleMask"].map((property) => ({
-    object: "Effect",
-    property,
-    message,
-  })),
-  {
-    object: "Stream",
-    property: "fromAsyncIterable",
-    message:
-      "Stream.fromAsyncIterable can wait on close before aborting; use an interruption-safe boundary.",
-  },
-  { object: "Bun", property: "sleep", message },
-  { object: "Bun", property: "sleepSync", message },
-  { object: "AbortSignal", property: "timeout", message },
-];
 export default defineConfig({
   extends: [baseline, recommended],
   plugins: [...basePlugins, ...(recommended.plugins ?? [])],
@@ -462,7 +436,7 @@ export default defineConfig({
         "lake-policy/no-zod": "error",
         "lake-policy/no-effect-run": "error",
         "lake-policy/no-forbidden-imports": "error",
-        "no-restricted-properties": ["error", ...properties],
+        "no-restricted-properties": ["error", ...strictProperties],
         "no-restricted-globals": ["error", ...strictGlobals],
       },
     },

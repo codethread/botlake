@@ -1,6 +1,7 @@
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Stream from "effect/Stream";
 
 /** Preserve thrown values and Faults at Core's existing Promise entry points. */
 export function runLakeEffect<A, E>(work: Effect.Effect<A, E>, signal?: AbortSignal): Promise<A> {
@@ -8,6 +9,18 @@ export function runLakeEffect<A, E>(work: Effect.Effect<A, E>, signal?: AbortSig
     if (Exit.isFailure(exit)) throw failureValue(exit.cause);
     return exit.value;
   });
+}
+
+/** The Promise facade preserves the external caller's abort reason, not Effect's interrupt marker. */
+export async function runSignalledLakeEffect<A, E>(
+  work: Effect.Effect<A, E>,
+  signal?: AbortSignal,
+): Promise<A> {
+  signal?.throwIfAborted();
+  const exit = await Effect.runPromiseExit(work, { signal });
+  if (Exit.isSuccess(exit)) return exit.value;
+  if (Cause.hasInterruptsOnly(exit.cause)) signal?.throwIfAborted();
+  throw failureValue(exit.cause);
 }
 
 export function failureValue<E>(cause: Cause.Cause<E>): unknown {
@@ -26,6 +39,48 @@ export async function bindLegacyInstance<T>(
   bind: (value: T) => void,
 ): Promise<void> {
   bind(await activate());
+}
+
+/** Hold the native Stream scope across pulls, including while the legacy consumer is idle. */
+export function streamAsIterable<A, E>(
+  stream: Stream.Stream<A, E>,
+  signal: AbortSignal,
+): AsyncIterable<A> {
+  const source = Stream.toAsyncIterable(stream);
+  return {
+    [Symbol.asyncIterator]() {
+      const iterator = source[Symbol.asyncIterator]();
+      const detach = () => {
+        signal.removeEventListener("abort", abort);
+      };
+      async function close(): Promise<IteratorResult<A>> {
+        detach();
+        return (await iterator.return?.()) ?? { done: true, value: undefined };
+      }
+      function abort(): void {
+        void close().catch((cause: unknown) =>
+          runLakeEffect(Effect.logError("Error closing an aborted lake stream", cause)),
+        );
+      }
+      return {
+        async next() {
+          signal.throwIfAborted();
+          signal.addEventListener("abort", abort, { once: true });
+          try {
+            const item = await iterator.next();
+            signal.throwIfAborted();
+            if (item.done === true) detach();
+            return item;
+          } catch (error) {
+            detach();
+            signal.throwIfAborted();
+            throw error;
+          }
+        },
+        return: close,
+      };
+    },
+  };
 }
 
 // -- Private helpers --
