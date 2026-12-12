@@ -4,7 +4,9 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
+import { stopBudgetMs } from "../../cli/botlake/src/domain/lake/member.ts";
 import { assertFixtureHome, fixtureEnv } from "../../cli/botlake/test/fixtures/home.ts";
+import { eventually } from "./assert.ts";
 import { compatBinEnv, releasedCoreVersion, type Supervisor, system } from "./fixtures/system.ts";
 
 async function run(
@@ -125,13 +127,12 @@ test("standalone unary calls survive silence and preserve typed restart outcomes
     return call;
   };
   // Polls until `reached` holds; a launched call or restart that fails ends the wait with its error.
-  const until = async (reached: () => Promise<boolean>) => {
-    while (!(await reached())) {
+  const until = (what: string, reached: () => Promise<boolean>) =>
+    eventually(what, async () => {
       if (launchFailure !== undefined) throw launchFailure.error;
-      await Bun.sleep(10);
-    }
-  };
-  const appears = (path: string) => until(() => Bun.file(path).exists());
+      return reached();
+    });
+  const appears = (path: string) => until(`${path} to appear`, () => Bun.file(path).exists());
   let failure: { error: unknown } | undefined;
   try {
     const workspace = await host.workspace("restart-unary", ["./slow.ts"]);
@@ -173,7 +174,7 @@ export default {name:"slow",activate(ctx){ctx.register(defineOp({name:"slow",inp
     await appears(marker);
     const restart = launch(host.botlake(["lake", "restart", "--workspace", workspace]));
     const lake = await realpath(workspace);
-    await until(async () =>
+    await until("the old member to report draining", async () =>
       inspected
         .parse(await host.botlake(["inspect"]))
         .members.some((member) => member.path === lake && member.state === "draining"),
@@ -255,15 +256,16 @@ export default { name: "deaf", activate(ctx) {
     const status = z.object({ pid: z.number() });
     const old = status.parse(await host.botlake(["lake", "status", "--workspace", workspace]));
     const client = host.bl("restart-deaf", "deaf-handler", null, false);
-    const enteredBy = performance.now() + 5_000;
     const recorded = Bun.file(trace);
-    while (!(await recorded.text()).includes("entered") && performance.now() < enteredBy)
-      await Bun.sleep(10);
+    await eventually("the handler to enter", async () =>
+      (await recorded.text()).includes("entered"),
+    );
     expect(await recorded.text()).toBe("activated\nentered\n");
 
     const began = performance.now();
     const failure = await host.botlake(["lake", "restart", "--workspace", workspace], false);
-    expect(performance.now() - began).toBeLessThan(10_000);
+    // Product budget: the runner answers inside the host's stop window.
+    expect(performance.now() - began).toBeLessThan(stopBudgetMs);
     expect(failure).toContain("Shutdown abandoned unary invocation deaf-handler");
     expect(failure).not.toContain("shutdown timed out");
     await client;

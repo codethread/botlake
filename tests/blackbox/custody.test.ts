@@ -265,10 +265,14 @@ done`,
   }
 }, 60000);
 
+/** Polling bound: a generous upper limit that names the last value seen, not a speed claim. */
 async function until<T>(read: () => Promise<T>, ready: (value: T) => boolean): Promise<T> {
-  const deadline = performance.now() + 5000;
+  const limitMs = 30_000;
+  const deadline = performance.now() + limitMs;
   let value = await read();
-  while (!ready(value) && performance.now() < deadline) {
+  while (!ready(value)) {
+    if (performance.now() > deadline)
+      throw new Error(`Not ready after ${limitMs} ms; last value ${JSON.stringify(value)}`);
     await Bun.sleep(20);
     value = await read();
   }

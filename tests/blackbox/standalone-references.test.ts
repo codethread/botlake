@@ -31,7 +31,8 @@ const referenceStatus = z.object({
 const lakeStatus = z.object({ pid: z.number(), ready: z.boolean() });
 
 async function eventually<T>(read: () => Promise<T>, accepts: (value: T) => boolean): Promise<T> {
-  const deadline = Date.now() + 10_000;
+  // Polling bound: generous because a passing poll costs only the time the state takes.
+  const deadline = Date.now() + 30_000;
   for (;;) {
     const value = await read();
     if (accepts(value)) return value;

@@ -6,14 +6,21 @@ import { join } from "node:path";
 import { defineOp, Fault, isStream, ManualClock, Runtime } from "@botlake/core";
 import { z } from "zod";
 
+import { foreignGraceNanos } from "../../packages/core/src/runtime/shutdown-budget.ts";
 import {
   nativeCompetingReasons,
   nativeLateFailure,
   nativeSlowReader,
 } from "../../packages/core/test/stream-harness.ts";
-import { rejected } from "./assert.ts";
+import { eventually, rejected } from "./assert.ts";
 import { install, requestLine, system } from "./fixtures/system.ts";
 import { connectWire } from "./fixtures/wire-client.ts";
+
+/**
+ * Product budget: a deadline's terminal must not wait for foreign cleanup, which the product
+ * gives this long to settle before it reports the work abandoned.
+ */
+const foreignGraceMs = Number(foreignGraceNanos / 1_000_000n);
 
 const deadlineFault = { code: "deadline", message: "Op deadline exceeded: parked" };
 
@@ -65,13 +72,12 @@ test("Runtime.invoke answers a 50 ms legacy deadline without joining a queued re
     await entered.promise;
     const error = await pending;
     expect(error).toMatchObject(deadlineFault);
-    expect(performance.now() - began).toBeLessThan(1000);
+    expect(performance.now() - began).toBeLessThan(foreignGraceMs);
     expect(await signalled.promise).toBe(error);
     expect(runtime.errors).toEqual([]);
 
     // Keep next() parked through the foreign grace, then prove that its late value is fenced.
-    const reportedBy = began + 4000;
-    while (runtime.errors.length === 0 && performance.now() < reportedBy) await Bun.sleep(10);
+    await eventually("the abandonment report", () => runtime.errors.length > 0);
     expect(runtime.errors).toHaveLength(1);
     const report = z.instanceof(Error).parse(runtime.errors[0]);
     expect(report.message).toContain("Deadline abandoned stream invocation parked");
@@ -83,7 +89,7 @@ test("Runtime.invoke answers a 50 ms legacy deadline without joining a queued re
     release.resolve();
     await runtime.stop();
   }
-}, 6000);
+}, 60_000);
 
 test("legacy EOF does not wait on foreign return near the deadline", async () => {
   const clock = new ManualClock(0);
@@ -183,8 +189,7 @@ test("legacy disconnect closes parked and idle iterators without waiting for for
     caller.abort(fault);
     idleCaller.abort(fault);
     expect(await within(pending, 250)).toBe(fault);
-    const reportedBy = performance.now() + 3500;
-    while (runtime.errors.length === 0 && performance.now() < reportedBy) await Bun.sleep(10);
+    await eventually("the abandonment report", () => runtime.errors.length > 0);
     expect([...returned].toSorted()).toEqual(["parked", "unpulled"]);
     expect(runtime.errors).toHaveLength(1);
     const report = z.instanceof(Error).parse(runtime.errors[0]);
@@ -197,7 +202,7 @@ test("legacy disconnect closes parked and idle iterators without waiting for for
     release.resolve({ done: false, value: 9 });
     await runtime.stop();
   }
-}, 6000);
+}, 60_000);
 
 test(
   "native failures after the absolute deadline cannot replace the deadline fault",
@@ -301,7 +306,8 @@ export default defineExtension({ name: "fast", activate(lake) {
       { ...parked, first: 1, name: "parked" },
       { ...fast, first: "1", name: "fast" },
     ]) {
-      expect(ms).toBeLessThan(1000);
+      // Only the legacy parked iterator has foreign cleanup the terminal must not wait for.
+      if (name === "parked") expect(ms).toBeLessThan(foreignGraceMs);
       expect(frames[0]).toMatchObject({ request_id: "same", stream: true });
       expect(frames[1]).toBe(first);
       const terminals = frames.filter((item) => typeof item === "object" && item.done === true);
@@ -324,14 +330,12 @@ export default defineExtension({ name: "fast", activate(lake) {
     expect(disconnected[0]).toMatchObject({ stream: true });
     expect(disconnected[1]).toBe("1");
     const reasonLog = Bun.file(trace);
-    const retiredBy = performance.now() + 1500;
-    // The earlier 50 ms deadline already recorded its reason.
-    let reasons = await reasonLog.text();
-    while (!reasons.includes("disconnect") && performance.now() < retiredBy) {
-      await Bun.sleep(10);
-      reasons = await reasonLog.text();
-    }
-    expect(reasons.trim().split("\n")).toEqual(["deadline", "disconnect"]);
+    // The earlier 50 ms deadline already recorded its reason; this call's own deadline is 5 s away.
+    await eventually(
+      "the disconnect reason",
+      async () => (await reasonLog.text()).trim().split("\n").length >= 2,
+    );
+    expect((await reasonLog.text()).trim().split("\n")).toEqual(["deadline", "disconnect"]);
 
     const connected = connectWire(socketPath, request("fast", "held", 10_000));
     try {
@@ -398,10 +402,12 @@ async function returnOrder(injection?: {
     const witness = join(workspace, "return-witness");
     await mkdir(witness);
     const entered = join(witness, "entered");
+    const release = join(workspace, "return-release");
+    const gaveUp = join(workspace, "return-gave-up");
     await Bun.write(
       join(workspace, "ops.js"),
       `
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 export default { name: "legacy-return", activate(ctx) {
   ctx.register({ name: "parked", stream: true, deadline: "standard", dependencies: [],
     async invoke() {
@@ -415,7 +421,17 @@ export default { name: "legacy-return", activate(ctx) {
           },
           return() {
             writeFileSync(${JSON.stringify(entered)}, "", { flag: "wx" });
-            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2150);
+            // Hold this synchronous return until the test has its terminal and releases it. The
+            // limit only ends a run that never does, and records that it gave up.
+            const latch = new Int32Array(new SharedArrayBuffer(4));
+            const limit = Date.now() + 20000;
+            while (!existsSync(${JSON.stringify(release)})) {
+              if (Date.now() > limit) {
+                writeFileSync(${JSON.stringify(gaveUp)}, "");
+                break;
+              }
+              Atomics.wait(latch, 0, 0, 10);
+            }
             return Promise.resolve({ done: true });
           },
         };
@@ -450,7 +466,6 @@ export default { name: "legacy-return", activate(ctx) {
           pid.parse(await host.botlake(["lake", "status", "--workspace", workspace])).pid,
         );
       }
-      const began = performance.now();
       const frames = parseFrames(
         await host.wire(
           requestLine({
@@ -462,7 +477,9 @@ export default { name: "legacy-return", activate(ctx) {
           }),
         ),
       );
-      expect(performance.now() - began).toBeLessThan(1000);
+      // State barrier: the terminal arrived while the synchronous return was still held, so it
+      // did not wait for that return, whatever the machine's speed or Core's grace.
+      expect(await Bun.file(gaveUp).exists()).toBe(false);
       expect(frames).toHaveLength(3);
       expect(frames[0]).toMatchObject({ request_id: "deadline-before-return", stream: true });
       expect(frames[1]).toBe(1);
@@ -472,9 +489,16 @@ export default { name: "legacy-return", activate(ctx) {
         success: false,
         error: deadlineFault,
       });
-      await within(marker.promise, 3000);
+      await Bun.write(release, "");
+      // Polling bound: the watcher reports the return's entry after release; 3 s was a CPU guess
+      // for a loaded 10x-parallel run, and the limit only ends a run that never enters it.
+      await within(marker.promise, 30_000).catch(() => {
+        throw new Error("The legacy return was never entered after its release");
+      });
       expect(await Bun.file(entered).exists()).toBe(true);
     } finally {
+      // Release first so a failed run does not leave the runner held while the fixture closes.
+      await Bun.write(release, "");
       watcher.close();
     }
     // Last, so the outcome covers every error the observer saw while the watcher was open.

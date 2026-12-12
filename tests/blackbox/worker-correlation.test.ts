@@ -47,7 +47,8 @@ export default { name: "legacy-worker", activate(ctx) {
       yield name;
       if (name === "first") {
         writeFileSync(${JSON.stringify(parked.name)}, "parked");
-        const until = performance.now() + 5000;
+        // Polling bound: the test releases this latch; the limit only ends a run that never does.
+        const until = performance.now() + 30_000;
         const latch = new Int32Array(new SharedArrayBuffer(4));
         while (!existsSync(${JSON.stringify(release.name)})) {
           if (performance.now() > until) throw new Error("Worker fixture timed out");
@@ -119,7 +120,8 @@ export default { name: "legacy-worker", activate(ctx) {
 }, 60_000);
 
 async function present(file: ReturnType<typeof Bun.file>) {
-  const until = performance.now() + 3000;
+  // Polling bound: generous because a passing poll costs only the time the file takes.
+  const until = performance.now() + 30_000;
   while (
     !(await file.stat().then(
       () => true,

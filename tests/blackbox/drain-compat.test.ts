@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { z } from "zod";
 
+import { drainFinishMs } from "../../cli/botlake/src/domain/lake/member.ts";
 import { executables } from "./fixtures/executables.ts";
 import {
   compatBinEnv,
@@ -76,8 +77,8 @@ export default defineExtension({ name: "held", activate(lake) {
           call.finished.then((text) => ({ text, ms: performance.now() - began })),
           stopping,
         ]);
-        // Released peers close the upstream before the five-second drain bound.
-        expect(ended.ms).toBeLessThan(5000);
+        // Product budget: released peers close the upstream before the runner's drain bound.
+        expect(ended.ms).toBeLessThan(drainFinishMs);
         expect(framesOf(ended.text)).toEqual([
           ...prefix,
           {

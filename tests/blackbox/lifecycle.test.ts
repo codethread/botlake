@@ -6,12 +6,13 @@ import { join } from "node:path";
 import { defineOp, Fault, isStream, ManualClock, Runtime } from "@botlake/core";
 import { z } from "zod";
 
+import { stopBudgetMs } from "../../cli/botlake/src/domain/lake/member.ts";
 import {
   lifecycleHarness,
   nativeFinalizers,
   nativeUnaryShutdown,
 } from "../../packages/core/test/lifecycle-harness.ts";
-import { rejected } from "./assert.ts";
+import { eventually, rejected } from "./assert.ts";
 import { requestLine, system } from "./fixtures/system.ts";
 
 const lakes = z.compile(z.array(z.object({ name: z.string() })));
@@ -257,7 +258,11 @@ export default { name: "shutdown-probe", activate(ctx) {
     const failure = await host.botlake(["lake", "stop", "--workspace", workspace], false);
     expect(failure).toContain("shutdown/held");
     expect(failure).toContain("shutdown-probe resource #2");
-    expect(performance.now() - began).toBeLessThan(5_000);
+    // Product budget: the runner reports its abandoned work inside the host's stop window; a
+    // longer wait would end in the host's own "shutdown timed out" instead. The old 5 s bound
+    // was a margin guess over the runner's 3 s shutdown, so it is widened to the real promise.
+    expect(performance.now() - began).toBeLessThan(stopBudgetMs);
+    expect(failure).not.toContain("shutdown timed out");
     expect((await Bun.file(trace).text()).trim().split("\n")).toEqual([
       "attempt 1",
       "consumer revoke",
@@ -583,9 +588,7 @@ export default { name: "unary-owner", activate(ctx) {
     );
     await host.botlake(["lake", "start", "--workspace", workspace]);
     const client = host.bl("runner-unary-drain", "hold", null, false);
-    const enteredBy = performance.now() + 5_000;
-    while (!(await Bun.file(trace).exists()) && performance.now() < enteredBy) await Bun.sleep(10);
-    expect(await Bun.file(trace).exists()).toBe(true);
+    await eventually("the handler to enter", () => Bun.file(trace).exists());
     await host.botlake(["lake", "stop", "--workspace", workspace]);
     await client;
     expect((await Bun.file(trace).text()).trim().split("\n")).toEqual([

@@ -18,9 +18,9 @@ import { isWorkspaceName } from "./workspace.ts";
 /** One budget covers both prepared and ready. */
 const startupBudgetMs = 15_000;
 /** Covers the wait for the runner's answer to a drain. */
-const stopBudgetMs = 10_000;
+export const stopBudgetMs = 10_000;
 /** The runner's budget for admitted work after a drain. */
-const drainFinishMs = 5000;
+export const drainFinishMs = 5000;
 
 /** Variables a lake starts with; null when the caller supplied none, as Go keeps a nil map. */
 export type Env = Readonly<Record<string, string>> | null;
