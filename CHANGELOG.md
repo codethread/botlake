@@ -2,7 +2,7 @@
 
 This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.md) is separate.
 
-## Unreleased
+## 0.9.0
 
 `@botlake/core/promise` adds a small extension API with synchronous or asynchronous Standard Schema validators, plain or Promise handlers, and `AsyncIterable` streams. Promise, native and legacy extensions can run in the same lake. Promise calls share native deadline handling and bounded cleanup; validation retains issue paths and CLI metadata can be derived from Standard JSON Schema. Both APIs derive CLI metadata from fixed-field objects with supported scalars or scalar arrays and distinct flag spellings. Derived arrays take one JSON argument, so `[]` and omission remain distinct. Only the final positional can be optional or an array. Unsupported shapes fail registration; Promise authors can supply an explicit CLI Command, and either API can use `cli: false`.
 
