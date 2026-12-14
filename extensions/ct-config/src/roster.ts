@@ -7,7 +7,13 @@ import {
 import { flags } from "@botlake/extension-flags";
 import { brief as workBrief } from "@botlake/extension-work";
 
-const botlakePrompt = ["## Botlake", coreBrief, workBrief].join("\n");
+const botlakePrompt = [
+  "## Botlake",
+  coreBrief,
+  workBrief,
+  "Outside a worktree, write scratch to `/tmp/agents/<your Botlake identity>/`.",
+  "Record findings worth keeping in your Botlake task notes.",
+].join("\n");
 
 const communicationPrompts = {
   human: [

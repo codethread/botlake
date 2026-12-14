@@ -4,6 +4,8 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+The `@botlake/extension-ct-config` preset's unmanaged and alias system prompts now tell agents to write scratch made outside a worktree to `/tmp/agents/<your Botlake identity>/`, and to record findings worth keeping in their Botlake task notes.
+
 ## 0.11.0
 
 The Astra seat in `@botlake/extension-ct-config` now selects `openai-codex/gpt-6.3-astra`.
