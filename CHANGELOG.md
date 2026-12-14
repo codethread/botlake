@@ -2,7 +2,7 @@
 
 This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.md) is separate.
 
-## Unreleased
+## 0.11.1
 
 The `@botlake/core` startup prompt now asks agents to read `bl help OP` and `bl prime OP` together before choosing their first command for each operation.
 
