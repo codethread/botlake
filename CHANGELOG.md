@@ -2,7 +2,7 @@
 
 This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.md) is separate.
 
-## Unreleased
+## 0.11.2
 
 `@botlake/extension-ct-config` now depends on `@botlake/extension-ui` 1.0.0. Lakes still select the preset's `ui` descriptor explicitly. Code that uses the UI package's Work contracts directly must handle discriminated task shapes and include progress in Work snapshots.
 
