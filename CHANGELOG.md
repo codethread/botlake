@@ -2,7 +2,7 @@
 
 This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.md) is separate.
 
-## Unreleased
+## 0.11.3
 
 `@botlake/extension-ct-config` now depends on `@botlake/extension-ui` 1.1.0. When no dashboard origin is configured, `show-url` prefers a healthy Tailscale Serve HTTPS link and falls back to the local dashboard.
 
