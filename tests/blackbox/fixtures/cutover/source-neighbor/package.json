@@ -1,0 +1,10 @@
+{
+  "name": "cutover-source-neighbor",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@botlake/core": "workspace:*",
+    "@botlake/extension-ct-config": "workspace:*",
+    "@botlake/extension-identity": "workspace:*"
+  }
+}

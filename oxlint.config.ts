@@ -371,7 +371,6 @@ const authors = [
   "packages/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
   "extensions/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
   "plugins/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
-  ".botlake/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}",
 ];
 const support = [
   "**/{test,tests,fixtures}/**",

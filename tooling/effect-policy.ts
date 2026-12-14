@@ -18,7 +18,7 @@ function lines(text: string): string[] {
 
 function validatePath(path: string): void {
   if (
-    !/^(?:packages|extensions|plugins|\.botlake)\/[\w./-]+\.(?:[cm]?[jt]sx?)$/u.test(path) ||
+    !/^(?:packages|extensions|plugins)\/[\w./-]+\.(?:[cm]?[jt]sx?)$/u.test(path) ||
     path.split("/").some((part) => part === ".." || part === ".")
   )
     throw new Error(`Unsafe or non-authored policy path: ${path}`);

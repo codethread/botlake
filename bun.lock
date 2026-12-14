@@ -38,29 +38,6 @@
         "zod": "^4.6.7",
       },
     },
-    ".botlake": {
-      "name": "@botlake/dogfood",
-      "dependencies": {
-        "@botlake/core": "workspace:*",
-        "@botlake/extension-agents": "workspace:*",
-        "@botlake/extension-batteries": "workspace:*",
-        "@botlake/extension-cron": "workspace:*",
-        "@botlake/extension-ct-config": "workspace:*",
-        "@botlake/extension-diary": "workspace:*",
-        "@botlake/extension-flags": "workspace:*",
-        "@botlake/extension-identity": "workspace:*",
-        "@botlake/extension-mail": "workspace:*",
-        "@botlake/extension-mail-agents": "workspace:*",
-        "@botlake/extension-mail-identity": "workspace:*",
-        "@botlake/extension-references": "workspace:*",
-        "@botlake/extension-work": "workspace:*",
-        "@botlake/extension-work-agents": "workspace:*",
-        "@botlake/extension-work-auto-bot": "workspace:*",
-        "@botlake/extension-workflow": "workspace:*",
-        "xstate": "5.33.3",
-        "zod": "^4.6.7",
-      },
-    },
     "cli/botlake": {
       "name": "@botlake/supervisor",
       "dependencies": {
@@ -398,8 +375,6 @@
     "@babel/types": ["@babel/types@7.29.14", "", { "dependencies": { "@babel/helper-string-parser": "^7.29.14", "@babel/helper-validator-identifier": "^7.29.7" } }, "sha512-UjI/dKmwJwT9pOszJitq2G6EObZPnsZUfdCr92z2TlF3EZK9J3EdfOKUrCzHl6wFthbzwhzl1Soc/UIwxRiq6w=="],
 
     "@botlake/core": ["@botlake/core@workspace:packages/core"],
-
-    "@botlake/dogfood": ["@botlake/dogfood@workspace:.botlake"],
 
     "@botlake/extension-agents": ["@botlake/extension-agents@workspace:extensions/agents"],
 

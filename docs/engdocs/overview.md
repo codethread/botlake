@@ -12,7 +12,7 @@ Botlake runs one lake per workspace. These layers cooperate, and each README or 
 
 The Bun supervisor first ships in CLI 0.4.0. What Homebrew installs is whatever tag [`Formula/botlake.rb`](../../Formula/botlake.rb) points at, which can be older than this checkout.
 
-Blackbox tests in `tests/blackbox` and the `scripts/*-smoke.ts` scripts drive real CLIs against disposable databases. The private `.botlake` workspace dogfoods the packages from this checkout.
+Blackbox tests in `tests/blackbox` and the `scripts/*-smoke.ts` scripts drive real CLIs against disposable databases.
 
 A test that starts a real process or socket lives in `tests/blackbox` or the supervisor's `cli/botlake/test/contract`. Every other `*.test.*` file is a unit test and must finish within 20 ms: `mise run test:unit` finds them across the repository and fails any slower one ([`scripts/unit-budget.ts`](../../scripts/unit-budget.ts)), and `mise run test:path -- <path>` runs one path with no limit while you develop.
 
@@ -22,8 +22,6 @@ Botlake began as a port of [millstrand](https://github.com/codethread/millstrand
 
 See [development setup](../../AGENTS.md#development-setup) for checkout bootstrap and post-landing installs.
 
-- **Shared lake:** linked worktrees use the main checkout's `.botlake` configuration and `world.db`, so the running lake does not load a worktree's changes.
-- **After a Core, extension or `.botlake` change:** the operator runs `botlake lake restart` after syncing any changed lockfile in main. Managed runs cannot restart a lake on the account’s default supervisor; see `botlake lake restart --help`.
 - **Supervisor dependencies:** `cli/botlake` uses the root Bun workspace and lockfile. `bl` and the addon share the Cargo workspace in `cli/`.
 - **After a CLI change:** run `mise exec -- bun run build:cli`. `bl` changes apply at the next invocation; `botlake` changes also need the supervisor replaced.
 - **Replacing the supervisor** ends process custody and stops every lake on the host. Get authorization first, then start the lakes again.

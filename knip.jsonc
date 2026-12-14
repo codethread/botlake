@@ -11,8 +11,8 @@
         // Spawned by scripts/plugin-startup.ts as one fresh process per sample.
         "scripts/plugin-startup/probe.ts",
         "cli/crates/custody/proof/{run,probe}.ts",
-        // Installed as the external lake's startup entry by the cutover rehearsal.
-        "tests/blackbox/fixtures/cutover/linked-consumer/lake.ts",
+        // Copied into disposable workspaces by the cutover rehearsal.
+        "tests/blackbox/fixtures/cutover/{linked-consumer,source-neighbor}/lake.ts",
         // Copied into a packed disposable lake for the public Promise author contract.
         "tests/blackbox/fixtures/promise-extension.ts",
       ],
@@ -25,7 +25,6 @@
         "@effect/language-service",
       ],
     },
-    ".botlake": { "entry": "lake.ts" },
     "packages/core": {
       // Keep type contracts and fixtures copied into disposable workspaces.
       "entry": [

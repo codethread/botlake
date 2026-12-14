@@ -12,7 +12,6 @@ import { archiveName, publicPackages, registry } from "./release/packages.ts";
 const root = resolve(import.meta.dirname, "..");
 const excludedPackages = [
   { directory: ".", name: "botlake", reason: "private workspace root" },
-  { directory: ".botlake", name: "@botlake/dogfood", reason: "private dogfood lake" },
   {
     directory: "plugins/identity",
     name: "@botlake/identity",

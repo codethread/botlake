@@ -104,12 +104,16 @@ test("real lake copies survive a refused source replacement and offline target-o
         "The cutover rehearsal tests committed source. Commit tracked changes before running it.",
       );
     await git(dir, "clone", "--quiet", "--no-hardlinks", source, repo);
-    const good = await git(repo, "rev-parse", "HEAD");
     await git(repo, "config", "user.name", "Cutover Rehearsal");
     await git(repo, "config", "user.email", "cutover@example.invalid");
 
     await assert.rejects(preflight(repo), missingCore);
     await copyInstallation(repo);
+    await addSourceNeighbor(repo);
+    await install(repo);
+    await git(repo, "add", "package.json", ".botlake", "bun.lock");
+    await git(repo, "commit", "-m", "test-only source neighbor workspace");
+    const good = await git(repo, "rev-parse", "HEAD");
     await install(repo, "--frozen-lockfile");
     const goodRunner = await preflight(repo);
 
@@ -378,18 +382,10 @@ function wasRecorded(workspace: string, wake: z.infer<typeof wakeToken>): boolea
   );
 }
 
-const lockView = z
-  .object({
-    workspaces: z
-      .object({
-        ".botlake": z.object({ dependencies: z.record(z.string(), z.string()) }).loose(),
-      })
-      .loose(),
-  })
-  .loose();
-
 async function copyInstallation(repo: string): Promise<void> {
-  const lock = lockView.parse(Bun.JSONC.parse(await Bun.file(join(repo, "bun.lock")).text()));
+  const lock = z
+    .object({ workspaces: z.record(z.string(), z.unknown()) })
+    .parse(Bun.JSONC.parse(await Bun.file(join(repo, "bun.lock")).text()));
   for (const workspace of Object.keys(lock.workspaces)) {
     const dir = join(workspace, "node_modules");
     // A workspace with no dependencies has no node_modules. The root store itself is required.
@@ -401,6 +397,17 @@ async function copyInstallation(repo: string): Promise<void> {
       verbatimSymlinks: true,
     });
   }
+}
+
+async function addSourceNeighbor(repo: string): Promise<void> {
+  await cp(join(fixtures, "source-neighbor"), join(repo, ".botlake"), { recursive: true });
+  const manifest = join(repo, "package.json");
+  const pkg = z
+    .object({ workspaces: z.array(z.string()) })
+    .loose()
+    .parse(await Bun.file(manifest).json());
+  pkg.workspaces.push(".botlake");
+  await Bun.write(manifest, JSON.stringify(pkg, null, 2) + "\n");
 }
 
 async function breakActivation(repo: string): Promise<void> {
@@ -430,13 +437,14 @@ export function createLake(definition: LakeDefinition): LakeDefinition {
   // Change only a workspace edge in the lock: no new registry inputs for the deliberately bad revision.
   const manifest = join(repo, ".botlake/package.json");
   const lock = join(repo, "bun.lock");
-  const dogfood = z
-    .object({ dependencies: z.record(z.string(), z.string()) })
+  const dependencyManifest = z.object({ dependencies: z.record(z.string(), z.string()) }).loose();
+  const neighbor = dependencyManifest.parse(await Bun.file(manifest).json());
+  const locked = z
+    .object({ workspaces: z.object({ ".botlake": dependencyManifest }).loose() })
     .loose()
-    .parse(await Bun.file(manifest).json());
-  const locked = lockView.parse(Bun.JSONC.parse(await Bun.file(lock).text()));
-  delete dogfood.dependencies["@botlake/core"];
+    .parse(Bun.JSONC.parse(await Bun.file(lock).text()));
+  delete neighbor.dependencies["@botlake/core"];
   delete locked.workspaces[".botlake"].dependencies["@botlake/core"];
-  await Bun.write(manifest, JSON.stringify(dogfood, null, 2) + "\n");
+  await Bun.write(manifest, JSON.stringify(neighbor, null, 2) + "\n");
   await Bun.write(lock, JSON.stringify(locked, null, 2) + "\n");
 }
