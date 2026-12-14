@@ -562,8 +562,6 @@ function lakeInfo(value: unknown): {
       const extensionPackageJson = extension["packageJson"];
       assert.equal(specifier, null);
       assert.equal(module, null);
-      // ct-config accepts extension-ui ^0.1.3. Its factory first supplied a source in 0.1.4.
-      if (extension["name"] === "ui" && source === null && extensionPackageJson === null) return [];
       assertNonEmptyString(source, "extension source");
       assertNonEmptyString(extensionPackageJson, "extension packageJson");
       return [source, extensionPackageJson];

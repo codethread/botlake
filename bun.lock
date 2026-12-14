@@ -114,7 +114,7 @@
       "name": "@botlake/extension-ct-config",
       "version": "0.11.2",
       "dependencies": {
-        "@botlake/extension-ui": "^0.1.5",
+        "@botlake/extension-ui": "^1.0.0",
         "@botlake/extension-work-auto-bot": "workspace:^",
         "zod": "^4.6.7",
       },
@@ -423,7 +423,7 @@
 
     "@botlake/extension-references": ["@botlake/extension-references@workspace:extensions/references"],
 
-    "@botlake/extension-ui": ["@botlake/extension-ui@0.1.5", "", { "dependencies": { "zod": "4.6.5" } }, "sha512-jWouO2et3Vi1DxTl4ILn+kAFPKAJ4ro3A0tzmZND8ALQz4kqgzcucyLwvjqkn7G2ElsX80+Qa+pZjHObaenCeQ=="],
+    "@botlake/extension-ui": ["@botlake/extension-ui@1.0.0", "", { "dependencies": { "zod": "4.6.5" } }, "sha512-lF3MN3XJmsn1A2lPhqAAE6lCao/xUJTRUSBqYEEtPrwXF8r5gmOw5NXPyRWx9pWzbhhczXfIfewmLdcIMr+y8A=="],
 
     "@botlake/extension-work": ["@botlake/extension-work@workspace:extensions/work"],
 
