@@ -4,6 +4,8 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+The `@botlake/core` startup prompt now asks agents to read `bl help OP` and `bl prime OP` together before choosing their first command for each operation.
+
 The `@botlake/extension-ct-config` preset's unmanaged and alias system prompts now tell agents to write scratch made outside a worktree to `/tmp/agents/<your Botlake identity>/`, and to record findings worth keeping in their Botlake task notes.
 
 ## 0.11.0
