@@ -35,6 +35,7 @@ export const resolvedTaskSchema = z.compile(
       priority: z.enum(["P0", "P1", "P2", "P3", "P4"]).optional(),
       // Old published visits and pending checkpoints can lack a purpose.
       purpose: taskPurposeSchema.optional(),
+      repos: z.array(z.string()).optional(),
       subject: text.optional(),
       title: text,
       gates: z.array(resolvedTaskGateSchema).optional(),
@@ -79,6 +80,8 @@ export interface TaskMetadata {
   title: string;
   /** Intended result of a worker task; task rendering can supply it instead. */
   purpose?: "exploration" | "implementation" | "review" | undefined;
+  /** Work repository keys for a worker task; task rendering can override them. */
+  repos?: readonly string[] | undefined;
   /** Named choices mapped to XState events. Each event carries the completed visit's task ID. */
   commands?: Record<string, string> | undefined;
   /** Render instructions and JSON metadata once per published visit. */
@@ -172,6 +175,8 @@ export function defineWorkflow<Input extends z.ZodType, Machine extends AnyState
 
 export function renderVisit(metadata: Metadata, context: Record<string, unknown>): ResolvedVisit {
   if (metadata.gate !== undefined) {
+    if (metadata["repos"] !== undefined)
+      throw new Fault("workflow", "Gate visits cannot declare repositories");
     const { gate, ...defaults } = metadata;
     return resolvedGateSchema.parse({ ...defaults, gate: renderedObject(gate({ context })) });
   }

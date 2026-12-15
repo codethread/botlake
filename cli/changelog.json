@@ -4,6 +4,19 @@
     "changes": [
       {
         "commit": "unreleased",
+        "category": "added",
+        "summary": "Require and filter Work repositories with --repo",
+        "body": "In a lake that configures Work repositories, bl work create needs one or more --repo keys for every task, and bl work update --repo replaces a task's set, closed tasks included. bl work list, tree and graph accept repeated --repo and match any of the keys. bl about work lists the configured keys. Lakes without the configuration don't offer --repo.",
+        "breaking": [],
+        "adoption": [
+          {
+            "requirement": "optional",
+            "text": "The option comes from the lake's Work extension, so it needs the runtime release that adds Work repositories rather than a new CLI. See the Work README for turning repositories on."
+          }
+        ]
+      },
+      {
+        "commit": "unreleased",
         "category": "fixed",
         "summary": "Allow lake configuration wrappers to delegate native activation",
         "body": "botlake lake start accepts a lake.ts wrapper that spreads a selected extension and delegates to its original activate(ctx) once. Startup rejects duplicate delegation and requires entries that are selections rather than definitions. When a dependency resolves to a different installed copy, the error names the consumer and both copies where their paths are known.",

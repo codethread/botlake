@@ -18,3 +18,4 @@
 - [9. The same command releases the CLIs](adr/0009-cli-release-command.md)
 - [10. Botlake is an Effect repo](adr/0010-effect-repo.md)
 - [11. Extensions have two authoring APIs](adr/0011-two-extension-apis.md)
+- [12. Tasks name their repositories from a lake's catalog](adr/0012-task-repositories.md)

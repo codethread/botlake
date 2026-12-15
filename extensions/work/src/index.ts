@@ -18,17 +18,17 @@ import { registerWorkEvents } from "./events.ts";
 import { workLinks } from "./links.ts";
 import { verdictSchema, workAttributes, workRelations } from "./node-model.ts";
 import { registerGateEvaluation, type ProbeDefinition } from "./probes.ts";
-import { renderWorkTopology } from "./render.ts";
+import { formatRepoKeys, renderWorkTopology } from "./render.ts";
 import {
   createGroupInput,
   createTaskInput,
   decideInput,
   deliverInput,
+  initializeWorkStore,
   listInput,
   taskCriteria,
   type CriteriaHolder,
   updateInput,
-  workStore,
 } from "./store.ts";
 import { treeInput } from "./topology.ts";
 import type { Resource, ReviewSubject, Task, WorkDetail, WorkItem, WorkStore } from "./types.ts";
@@ -322,6 +322,8 @@ export interface WorkOptions {
   references?: ReferenceLibrary | undefined;
   /** Trusted named probes used to evaluate machine-checked prerequisites. */
   probes?: ProbeDefinition[] | undefined;
+  /** Exact lake-local keys. When configured, every owned task must name at least one. */
+  repos?: readonly string[] | undefined;
 }
 
 export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStore> {
@@ -334,7 +336,10 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
     ],
     activate(ctx) {
       registerWorkEvents(ctx);
-      const store = workStore(ctx);
+      const { repos } = configuration;
+      const store = initializeWorkStore(ctx, repos);
+      const hasRepos = repos !== undefined;
+      const taskRepoArg = hasRepos ? " --repo KEY" : "";
       registerGateEvaluation(ctx, configuration.probes ?? []);
       const links = workLinks(ctx, configuration.references?.get(ctx));
       ctx.registerQuery("work-items", {
@@ -347,7 +352,15 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
           input,
           output: jsonSchema,
           jsonSchema: { input, output: jsonSchema },
-          about,
+          about:
+            repos === undefined
+              ? about
+              : [
+                  about,
+                  `Configured Work repository keys: ${formatRepoKeys(repos)}.`,
+                  "All tasks, including reviews, name at least one exact key; groups show the union of all descendant tasks, including closed ones.",
+                  "Update replaces a task's set, even on closed tasks. List, tree and graph match any selected key.",
+                ].join(" "),
           primer: [
             "Find ready unassigned AFK work with list --view available, or HITL work with --view human --assignee IDENTITY.",
             "Read the brief before acting: bl work show ID --show-description --show-context --show-criteria; a review also shows its subject.",
@@ -355,6 +368,9 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
             "When blocked on a machine-checkable condition, create a gate with bl gate create … --dependent TASK.",
             "New scope is new work, so create a task rather than widening the current one.",
             "Give each task its purpose: exploration finds out, implementation changes something, review assesses another task.",
+            ...(hasRepos
+              ? ["Every new task needs --repo KEY; see bl about work for exact keys."]
+              : []),
             "Record worktrees, branches, PRs and plans with work resource add, not in prose.",
             "After changing something, record the revision with work deliver.",
             "To hand off for review, create it with --purpose review --subject TASK --dependent TASK, then release your assignment.",
@@ -365,11 +381,13 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
             "Use work abandon ID --reason TEXT to withdraw work without claiming success.",
           ].join(" "),
           cli: {
-            description: "Create, route, inspect and close tasks, context groups and gates",
+            description:
+              "Create, route, inspect and close tasks, context groups and gates" +
+              (hasRepos ? "; see bl about work for repository keys" : ""),
             examples: [
-              'bl work create "Compare engines" --purpose exploration --description "Answer with evidence"',
+              `bl work create "Compare engines" --purpose exploration --description "Answer with evidence"${taskRepoArg}`,
               'bl work create "Delivery context" --kind group --resource worktree=/path/to/worktree',
-              'bl work create "Review the API" --purpose review --subject TASK --dependent TASK',
+              `bl work create "Review the API" --purpose review --subject TASK --dependent TASK${taskRepoArg}`,
               "bl work list --view available",
               "bl work list --view human --assignee IDENTITY",
               "bl work show ID --show-description --show-context",
@@ -381,8 +399,8 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                 description:
                   "Create a task with a purpose, or a non-assignable context group; returns id, kind and state",
                 examples: [
-                  'bl work create "Add the endpoint" --purpose implementation --criterion "Tests pass"',
-                  'bl work create "Security review" --purpose review --subject TASK --dependent TASK',
+                  `bl work create "Add the endpoint" --purpose implementation --criterion "Tests pass"${taskRepoArg}`,
+                  `bl work create "Security review" --purpose review --subject TASK --dependent TASK${taskRepoArg}`,
                   'bl work create "Delivery context" --kind group --resource branch=owner/repo:feature',
                 ],
                 positionals: [
@@ -395,6 +413,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                 ],
                 flags: {
                   kind: { type: "string", description: "task (default) or group" },
+                  ...repoFlag(hasRepos, "Required for tasks only; repeat for each key"),
                   purpose: {
                     type: "string",
                     description: "exploration, implementation or review; required for tasks",
@@ -509,7 +528,10 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
               },
               update: {
                 description:
-                  "Edit open items, or notes and a missing purpose on closed tasks; returns id and revision",
+                  (hasRepos
+                    ? "Edit open items, or notes, repositories and a missing purpose on closed tasks"
+                    : "Edit open items, or notes and a missing purpose on closed tasks") +
+                  "; returns id and revision",
                 examples: [
                   'bl work update TASK --notes "Findings and references"',
                   "bl work update OLD_TASK --purpose implementation",
@@ -517,6 +539,10 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                 positionals: [{ name: "id", type: "string", required: true }],
                 flags: {
                   title: { type: "string", description: "New title" },
+                  ...repoFlag(
+                    hasRepos,
+                    "Replace task repositories, even when closed; repeat for each key",
+                  ),
                   description: { type: "string", description: "Replace local brief" },
                   notes: { type: "string", description: "Replace task findings" },
                   purpose: {
@@ -576,6 +602,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                     type: "string",
                     description: "task, group or gate; no kind filter by default",
                   },
+                  ...repoFlag(hasRepos, "Match any supplied repository key; repeat to select more"),
                   purpose: {
                     type: "string",
                     description:
@@ -640,7 +667,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                 positionals: [
                   { name: "id", type: "string", description: "Optional work-item anchor" },
                 ],
-                flags: topologyFlags(),
+                flags: topologyFlags(hasRepos),
               },
               graph: {
                 description:
@@ -650,7 +677,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                   { name: "id", type: "string", description: "Optional dependency root" },
                 ],
                 flags: {
-                  ...topologyFlags(),
+                  ...topologyFlags(hasRepos),
                   direction: {
                     type: "string",
                     description: "prerequisites (default) or dependents; requires ID",
@@ -1051,7 +1078,13 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                     ? "json"
                     : (format ?? (invocation.terminal.isTTY ? "text" : "json"));
                 return selectedFormat === "text"
-                  ? invocation.output.text(renderWorkTopology(result, invocation.terminal.columns))
+                  ? invocation.output.text(
+                      renderWorkTopology(
+                        result,
+                        invocation.terminal.columns,
+                        options.repos !== undefined,
+                      ),
+                    )
                   : jsonSchema.parse(result);
               }
               case "create": {
@@ -1345,7 +1378,7 @@ function projectWorkDetail(detail: WorkDetail, options: ShowOptions) {
 
 /** What a reviewer needs from the subject; show it directly for its own lifecycle. */
 function projectSubject(subject: ReviewSubject["item"], options: ShowOptions) {
-  const { id, title, kind, purpose, state, assignee } = subject;
+  const { id, title, kind, purpose, state, assignee, repos } = subject;
   return {
     id,
     title,
@@ -1353,6 +1386,7 @@ function projectSubject(subject: ReviewSubject["item"], options: ShowOptions) {
     purpose,
     state,
     assignee,
+    ...(repos === undefined ? {} : { repos }),
     ...(subject.purpose === "implementation"
       ? { delivery: subject.delivery, acceptance: subject.acceptance }
       : {}),
@@ -1464,8 +1498,25 @@ function decideCommand(value: string, description: string, example: string): Com
   };
 }
 
-function topologyFlags() {
+function repoFlag(hasRepos: boolean, description: string): NonNullable<Command["flags"]> {
+  return hasRepos
+    ? {
+        repo: {
+          key: "repos",
+          type: "string",
+          multiple: true,
+          description: `${description}; see bl about work`,
+        },
+      }
+    : {};
+}
+
+function topologyFlags(hasRepos: boolean) {
   return {
+    ...repoFlag(
+      hasRepos,
+      "Match any supplied key; repeat to select more. An explicit root still appears",
+    ),
     format: {
       type: "string" as const,
       description:
@@ -1473,13 +1524,15 @@ function topologyFlags() {
     },
     state: {
       type: "string" as const,
-      description:
-        "open (default), closed or all; omittedLinks counts scoped links crossing this filter",
+      description: hasRepos
+        ? "open (default), closed or all; omittedLinks counts scoped links crossing the state or repo filter"
+        : "open (default), closed or all; omittedLinks counts scoped links crossing this filter",
     },
     lean: {
       type: "boolean" as const,
-      description:
-        "Only id, title and state per node (default false); overrides detail flags, preserves edges",
+      description: hasRepos
+        ? "Only id, title, state and applicable repos per node; overrides detail flags, preserves edges"
+        : "Only id, title and state per node (default false); overrides detail flags, preserves edges",
     },
     "show-description": {
       short: "sd",

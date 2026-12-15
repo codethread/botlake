@@ -78,6 +78,8 @@ Each definition requires `name`, `version`, `description`, `machine`, `inputSche
 
 Every state with commands publishes a task, so it must supply a Work `purpose` in `meta` or from `task`: `exploration`, `implementation` (which can add `acceptanceCriteria: string[]`) or `review` (which needs a `subject` task ID). Notes, assignee, audience, origin and priority are optional and take Work's defaults. A task that lacks its purpose's fields is refused before the run is checkpointed.
 
+If the lake configures Work repositories, every new worker visit needs a nonempty list of keys from `bl about work`. Set `repos: ["api", "web"]` in `meta`, or return `repos` from `task()` to replace the static list. Workflow does not infer repositories from a task's subject or parent. Groups and gates cannot declare `repos`, and tasks in lakes without a repository catalog must omit it. Finish any pending Workflow publications before enabling Work repositories; Workflow does not rewrite frozen publications.
+
 Command events are `{ type, data, task }`, where `task` is the completed visit's task ID. Assign it to context to make that visit the subject of a later review, as [nested-machines](examples/nested-machines.ts) does.
 
 `task.attributes` is an explicit JSON map copied verbatim onto the worker task node, after its prerequisite gates are attached, in the same publication transaction. Nested objects, arrays and nulls are retained. Work/Workflow namespaces (`work/*`, `workflow/*`) and declared immutable attribute keys are rejected. Commandless context groups cannot declare task attributes. Other arbitrary metadata remains inert in `workflow/meta`; it is not copied onto the node.

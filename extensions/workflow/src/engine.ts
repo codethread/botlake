@@ -488,7 +488,14 @@ export function workflowService(ctx: Context, catalogue: Catalogue) {
         });
     const entries = current.map((entry) => {
       const retained = previous.find((visit) => visit.key === entry.key);
-      const meta = retained?.meta ?? renderVisit(entry.meta, entry.context);
+      if (retained !== undefined)
+        return {
+          ...entry,
+          context: retained.context,
+          meta: retained.meta,
+          identity: retained.identity,
+        };
+      const meta = renderVisit(entry.meta, entry.context);
       const task = resolvedTaskSchema.safeParse(meta);
       if (task.success) {
         assertTaskAttributes(graph, task.data.attributes ?? {});
@@ -504,12 +511,14 @@ export function workflowService(ctx: Context, catalogue: Catalogue) {
             task.data.priority,
             task.data.notes,
             task.data.attributes,
+            task.data.repos,
           ].some((value) => value !== undefined)
         )
           throw new Fault("workflow", "Commandless context groups cannot declare task fields");
         // Reject an unpublishable task before its checkpoint is saved.
-        if (task.data.commands !== undefined && retained === undefined) {
+        if (task.data.commands !== undefined) {
           const draft = workerTask(task.data);
+          work.validateTaskRepos(draft.repos);
           if (draft.purpose === "review") {
             const subject = work.get(draft.subject);
             if (subject.kind !== "task" || subject.purpose === "review")
@@ -519,12 +528,7 @@ export function workflowService(ctx: Context, catalogue: Catalogue) {
           }
         }
       }
-      return {
-        ...entry,
-        context: retained?.context ?? entry.context,
-        meta,
-        identity: retained?.identity ?? crypto.randomUUID(),
-      };
+      return { ...entry, meta, identity: crypto.randomUUID() };
     });
     return { entries, done: currentStatus(actor) === "done" };
   }
@@ -1007,7 +1011,7 @@ function resolveGateProbe(run: Node, probes: ProbeDefinition[], key: string): st
 
 function workerTask(meta: z.infer<typeof resolvedTaskSchema>): z.output<typeof createTaskInput> {
   const { title, instructions, notes, assignee, audience, origin, priority } = meta;
-  const { purpose, subject, acceptanceCriteria } = meta;
+  const { purpose, subject, acceptanceCriteria, repos } = meta;
   return parseInput(
     createTaskInput,
     {
@@ -1022,6 +1026,7 @@ function workerTask(meta: z.infer<typeof resolvedTaskSchema>): z.output<typeof c
       purpose,
       ...(subject === undefined ? {} : { subject }),
       ...(acceptanceCriteria === undefined ? {} : { acceptanceCriteria }),
+      ...(repos === undefined ? {} : { repos }),
     },
     `Task "${title}" needs the fields of its Work purpose; see bl help work create`,
   );

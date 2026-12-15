@@ -11,8 +11,20 @@ interface Branch {
   branch: "root" | "last" | "more";
 }
 
+/** Keep exact key spelling without letting a key introduce terminal controls or separators. */
+export function formatRepoKeys(repos: readonly string[]): string {
+  return JSON.stringify(repos).replaceAll(/[\p{Cc}\p{Zl}\p{Zp}]/gu, (character) => {
+    const codePoint = requireValue(character.codePointAt(0), "Missing repository character");
+    return `\\u${codePoint.toString(16).padStart(4, "0")}`;
+  });
+}
+
 /** Render containment or a dependency projection without changing its topology. */
-export function renderWorkTopology(view: WorkTopology, columns: number | null): string {
+export function renderWorkTopology(
+  view: WorkTopology,
+  columns: number | null,
+  repoFiltered: boolean,
+): string {
   const heading =
     view.view === "tree"
       ? "Containment"
@@ -95,7 +107,7 @@ export function renderWorkTopology(view: WorkTopology, columns: number | null): 
   if (view.omittedLinks > 0)
     lines.push(
       "",
-      `${view.omittedLinks} link${view.omittedLinks === 1 ? "" : "s"} omitted by the state filter.`,
+      `${view.omittedLinks} link${view.omittedLinks === 1 ? "" : "s"} omitted by the ${repoFiltered ? "state or repo" : "state"} filter.`,
     );
   return lines.join("\n");
 }
@@ -137,6 +149,8 @@ function renderDetails(
     ...(context ? ["context"] : []),
   ];
   lines.push(details + metadata.join(" · "));
+  if (node.kind !== "reference" && node.repos !== undefined)
+    lines.push(`${details}Repos: ${formatRepoKeys(node.repos)}`);
   if (node.kind === "gate" && node.gate !== null) {
     const status = node.gate.status;
     lines.push(

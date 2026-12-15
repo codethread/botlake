@@ -47,6 +47,42 @@ bl work list --resource owner/repo:feature --show-resources
 
 Members inherit their groups' resources. `show` and `--show-resources` list own resources first, then the nearest group's outwards, each with the `source` item that records it. `list --resource TEXT` matches inherited resources; `--search` matches only where they are recorded. These are separate from `work link`, which relates work items to each other.
 
+### Repositories
+
+A lake can require every task to name the repositories it belongs to, from a fixed list of keys in its configuration:
+
+```ts
+import { work } from "@botlake/extension-work";
+
+export default work({ repos: ["botlake", "hub", "rako"] });
+```
+
+Keys must be distinct and not blank. Work matches them exactly as written, with no trimming, case folding or prefix matching. Without `repos`, nothing changes: `--repo` isn't offered and items have no `repos` field.
+
+```sh
+bl about work                                         # lists the configured keys
+bl work create "Add the endpoint" --purpose implementation --repo botlake
+bl work create "Review the endpoint" --purpose review --subject TASK --repo botlake --repo hub
+bl work update TASK --repo hub                        # replaces the whole set
+bl work list --repo botlake --repo hub --state all    # any of them
+bl work tree --repo hub
+```
+
+- **Tasks** of every purpose need at least one key when they are created. Nothing comes from a parent group or a review's subject. Work sorts the keys and drops duplicates.
+- **`update --repo`** replaces the whole set. It also works on a closed task, to correct its record; the task stays closed.
+- **Groups** show the union of every task they contain, at any depth, open or closed, and `[]` when they contain no tasks. You can't set a group's repositories.
+- **Gates and remote references** have no repositories and never match a filter.
+- **Filters** on `list`, `tree` and `graph` take configured keys and match an item that has any of them, so a group matches through the tasks it contains. Filtering happens before paging, and each item appears once. An explicit `tree` or `graph` root stays visible even when it doesn't match, as with `--state`. `--lean` keeps `repos`.
+
+Every task already in the lake, closed ones included, must hold a valid set before you turn this on or remove a key. Otherwise the lake refuses to start and names a task that doesn't comply. Work never fills in or guesses the missing sets, and you can't fix them with `bl work update` while the lake won't start. Before you add `repos`:
+
+1. Prepare updates to scripts, agent prompts and [Workflow](../workflow/README.md) definitions so they pass explicit keys. Don't deploy those changes to an unconfigured lake: it refuses repository input.
+2. Let every pending Workflow publication finish. A task still waiting to be published has no keys, and Work refuses to create it once repositories are on.
+3. Stop the lake and back up its database. Attribute every task from evidence, then confirm that each one stores a nonempty, sorted, duplicate-free array of configured keys in `work/repos` and that no other node has that attribute.
+4. Deploy the producer updates together with `repos`, then start the lake.
+
+[ADR 12](../../docs/engdocs/adr/0012-task-repositories.md) explains why repositories aren't resources or groups.
+
 ### Delivery, review and acceptance
 
 ```sh

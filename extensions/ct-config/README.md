@@ -51,7 +51,15 @@ export const lake = createLake({
 
 If you use `configureAgents(...)` to replace the exported Agents binding, compose `mailAgents({ agents: yourAgents, mail, graceSecs: 300 })` from `@botlake/extension-mail-agents` instead of selecting the preset's `mailAgents` descriptor. See [Mail](../mail/README.md) and [Mail–Agents](../mail-agents/README.md) for operations and delivery semantics.
 
-The `work` descriptor includes the `delay` probe for [gates](../work/README.md#gates) of up to five minutes. Use `configureWork({ probes })` for a custom probe list while retaining the shared references binding. Include the exported `delayProbe` in that list if you want to keep it.
+The `work` descriptor includes the `delay` probe for [gates](../work/README.md#gates) of up to five minutes and doesn't require [repositories](../work/README.md#repositories). `configureWork` accepts the other Work options, such as `probes` and `repos`, and keeps the shared references binding. Include the exported `delayProbe` in `probes` if you want to keep it. To require repositories, select your own Work in place of the preset's `work`:
+
+```ts
+import { configureWork, delayProbe } from "@botlake/extension-ct-config";
+
+export default configureWork({ repos: ["botlake", "hub"], probes: [delayProbe] });
+```
+
+Bind Work Auto Bot to that object if you use it, as described above. Before you start the lake with it, follow the [steps for turning repositories on](../work/README.md#repositories).
 
 Override or add lake-local aliases without repeating the shared wiring:
 

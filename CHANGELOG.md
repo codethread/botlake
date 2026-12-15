@@ -4,6 +4,12 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+### Work tasks can name their repositories
+
+`work({ repos })` and the preset's `configureWork({ repos, probes })` give a lake a fixed list of repository keys. Every task in that lake then names one or more of them: `bl work create` and `workStore(ctx).create` require `repos` for tasks of every purpose, `update` replaces the set on open or closed tasks, and `list`, `tree` and `graph` filter on any of the given keys. Groups show the union of their tasks' keys. See [Repositories](extensions/work/README.md#repositories).
+
+**Upgrade:** lakes without `repos` are unchanged, and so is the preset's `work`. Before you configure the list, update everything that creates tasks, including Workflow definitions, to pass keys and let pending Workflow publications finish. Then attribute every existing task offline. A lake whose tasks lack valid keys refuses to start; Work doesn't fill them in. Move all `@botlake/*` runtime pins together.
+
 ## 0.11.3
 
 `@botlake/extension-ct-config` now depends on `@botlake/extension-ui` 1.1.0. When no dashboard origin is configured, `show-url` prefers a healthy Tailscale Serve HTTPS link and falls back to the local dashboard.

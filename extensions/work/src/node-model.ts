@@ -32,6 +32,8 @@ export const workAttributes = {
   complexity: "work/complexity",
   /** How much there is to do, regardless of difficulty. Absent until assessed. */
   scale: "work/scale",
+  /** Canonical repository membership, stored only on owned tasks. */
+  repos: "work/repos",
   /** Files to copy; an empty list records that none exist. Absent until assessed. */
   precedent: "work/precedent",
   /** Trusted probe name for a machine-checked gate. */
@@ -73,6 +75,12 @@ export const workNamespace = "work/" as const;
 export type WorkLinkRelation = typeof workRelations.dependsOn | typeof workRelations.references;
 
 export const text = z.string().trim().min(1);
+// Unlike text fields, repository keys retain their exact spelling, including whitespace.
+export const repoKeysSchema = z.array(z.string());
+export const configuredReposSchema = repoKeysSchema
+  .min(1)
+  .refine((keys) => keys.every((key) => key.trim().length > 0), "Repository keys cannot be blank")
+  .refine((keys) => new Set(keys).size === keys.length, "Repository keys must be unique");
 const byAt = { by: text, at: z.iso.datetime() };
 const criterionChangeSchema = z.object({
   ...byAt,

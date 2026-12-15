@@ -5,6 +5,7 @@ import {
   jsonSchema,
   q,
   requireValue,
+  sql,
   type Attributes,
   type Context,
   type Graph,
@@ -19,6 +20,8 @@ import { workAssignmentEstablished, workGateChanged } from "./events.ts";
 import { transitionGate } from "./gates.ts";
 import { migrateUntypedWork } from "./migration.ts";
 import {
+  configuredReposSchema,
+  repoKeysSchema,
   resourceSchema,
   revisionSchema,
   taskFields,
@@ -85,6 +88,8 @@ const authority = Symbol("work");
 const stores = new WeakMap<Graph, WorkStore>();
 const gateLifecycles = new WeakMap<Context, (id: string) => void>();
 const workRelationLabels: readonly string[] = Object.values(workRelations);
+const ownedWork = q.eq(q.attr(workAttributes.item), true);
+const ownedTask = q.and(ownedWork, q.eq(q.attr(workAttributes.kind), "task"));
 const requiredReferenceKinds = ["work/task", "work/group", "work/gate"] as const;
 const requiredReferenceKindsSchema = z.tuple([
   z.literal("work/task"),
@@ -114,6 +119,7 @@ const createTask = {
   audience: taskFields.audience.default("AFK"),
   origin: taskFields.origin.default("planned"),
   priority: taskFields.priority.default("P2"),
+  repos: repoKeysSchema.optional(),
   ...assessmentFields,
 };
 export const createTaskInput = z.discriminatedUnion("purpose", [
@@ -162,6 +168,7 @@ export const updateInput = z.compile(
     audience: taskFields.audience.optional(),
     origin: taskFields.origin.optional(),
     priority: taskFields.priority.optional(),
+    repos: repoKeysSchema.optional(),
     ...assessmentFields,
     clear: z
       .array(z.enum(["complexity", "scale", "precedent"]))
@@ -181,6 +188,7 @@ export const listInput = z.compile(
     kind: z.enum(["task", "group", "gate"]).optional(),
     purpose: z.enum(["exploration", "implementation", "review", "not-recorded"]).optional(),
     resource: text.optional(),
+    repos: repoKeysSchema.optional(),
     assignee: text.optional(),
     origin: taskFields.origin.optional(),
     audience: taskFields.audience.optional(),
@@ -207,18 +215,52 @@ export function registerGateLifecycle(ctx: Context, changed: (id: string) => voi
   gateLifecycles.set(ctx, changed);
 }
 
-/** Shared work operations; sibling extensions use this same model and assignment ledger. */
+/** Retrieve the configured store; consumers must declare Work as a prerequisite. */
 export function workStore(ctx: Context): WorkStore {
-  const cached = stores.get(ctx.graph);
-  if (cached !== undefined) return cached;
+  const store = stores.get(ctx.graph);
+  if (store === undefined)
+    throw new Fault("dependency", "Work has not activated; select Work and declare it in requires");
+  return store;
+}
+
+/** Activation is the only authority that can establish repository policy on a graph. */
+export function initializeWorkStore(
+  ctx: Context,
+  configuredRepos: readonly string[] | undefined,
+): WorkStore {
   const graph = ctx.graph;
+  if (stores.has(graph)) throw new Fault("dependency", "Work has already activated on this graph");
+  const catalog =
+    configuredRepos === undefined
+      ? undefined
+      : new Set(configuredReposSchema.parse(configuredRepos));
   migrateUntypedWork(graph);
+  if (catalog !== undefined) assertHistoricalRepos(graph, catalog);
   graph.protect((changes, token) => {
     protect(graph, changes, token);
   });
 
+  function validateTaskRepos(keys: readonly string[] | undefined): string[] | undefined {
+    if (catalog === undefined) {
+      if (keys !== undefined)
+        throw new Fault("work-repos", "This lake has no configured Work repositories");
+      return undefined;
+    }
+    if (keys === undefined || keys.length === 0)
+      throw new Fault("work-repos", "Supply at least one configured Work repository", {
+        repos: [...catalog],
+      });
+    for (const key of keys)
+      if (!catalog.has(key))
+        throw new Fault("work-repos", `Unknown Work repository: ${JSON.stringify(key)}`, {
+          repos: [...catalog],
+        });
+    return [...new Set(keys)].toSorted();
+  }
+
   function create(raw: CreateItem): WorkItem {
     const input = createInput.parse(raw);
+    const keys = input.kind === "task" ? validateTaskRepos(input.repos) : undefined;
     return graph.atomic(() => {
       const creation = attribution(input.by);
       const base = {
@@ -260,7 +302,11 @@ export function workStore(ctx: Context): WorkStore {
             );
       const node = graph.add({
         title: input.title,
-        attributes: { [workAttributes.item]: true, ...attributesFor(data) },
+        attributes: {
+          [workAttributes.item]: true,
+          ...attributesFor(data),
+          ...(keys === undefined ? {} : { [workAttributes.repos]: keys }),
+        },
       });
       if (input.kind === "task" && input.purpose === "review") setSubject(node.id, input.subject);
       if (input.parent !== undefined) move(node.id, input.parent);
@@ -275,7 +321,10 @@ export function workStore(ctx: Context): WorkStore {
   }
 
   function get(id: string): WorkItem {
-    const node = graph.show(id);
+    return itemView(graph.show(id));
+  }
+
+  function itemView(node: Node, knownGroupRepos?: string[]): WorkItem {
     const data = read(node);
     const closed = node.state === "closed" ? data.closures.at(-1) : undefined;
     const base = {
@@ -298,13 +347,20 @@ export function workStore(ctx: Context): WorkStore {
       };
     const created: Creation = { at: node.created_at, ...data.creator };
     if (data.kind === "group")
-      return { ...base, kind: "group", created, resources: data.resources };
+      return {
+        ...base,
+        kind: "group",
+        created,
+        resources: data.resources,
+        ...repoFields(catalog === undefined ? undefined : (knownGroupRepos ?? groupRepos(node.id))),
+      };
     const assignment = currentAssignment(data);
     const task = {
       ...base,
       kind: "task" as const,
       created,
       resources: data.resources,
+      ...repoFields(catalog === undefined ? undefined : storedRepos(node)),
       notes: data.notes,
       assignee: assignment?.assignee ?? null,
       assignment,
@@ -334,8 +390,8 @@ export function workStore(ctx: Context): WorkStore {
         ...task,
         purpose,
         subject: requireValue(
-          outgoing(id, workRelations.reviews)[0],
-          `Review has no subject: ${id}`,
+          outgoing(node.id, workRelations.reviews)[0],
+          `Review has no subject: ${node.id}`,
         ),
         assessment,
         historicalCriteria: criteria,
@@ -357,8 +413,11 @@ export function workStore(ctx: Context): WorkStore {
         throw new Fault("work-gate", "Gates are changed only through the gate API");
       if (Object.keys(input).every((key) => key === "expectedRevision"))
         throw new Fault("work", "Supply a field to update");
-      // Classifying an older record adds a missing fact; every other scope edit needs it open.
-      const recordable = new Set(["notes", "expectedRevision"]);
+      if (input.repos !== undefined && data.kind !== "task")
+        throw new Fault("work-repos", "Only tasks have explicit Work repositories");
+      const keys = input.repos === undefined ? undefined : validateTaskRepos(input.repos);
+      // Correct attribution or add a missing purpose without reopening completed scope.
+      const recordable = new Set(["notes", "expectedRevision", "repos"]);
       if (data.kind === "task" && data.purpose === "not-recorded")
         for (const key of ["purpose", "subject"]) recordable.add(key);
       if (item.state === "closed" && Object.keys(input).some((key) => !recordable.has(key)))
@@ -415,6 +474,7 @@ export function workStore(ctx: Context): WorkStore {
         attributes: {
           ...inapplicableAttributes(data),
           ...attributesFor(data),
+          ...(keys === undefined ? {} : { [workAttributes.repos]: keys }),
           ...Object.fromEntries([...cleared].map((field) => [workAttributes[field], null])),
         },
       });
@@ -570,26 +630,31 @@ export function workStore(ctx: Context): WorkStore {
         parent: null,
         reference: node.reference,
       };
-    const item = get(id);
+    return summarize(itemView(node));
+  }
+
+  function summarize(item: WorkItem): WorkSummary {
     return {
       id: item.id,
       kind: item.kind,
       title: item.title,
       purpose: item.kind === "task" ? item.purpose : null,
       state: item.state,
-      ready: ready(id),
+      ready: ready(item.id),
       assignee: item.kind === "task" ? item.assignee : null,
       audience: item.kind === "task" ? item.audience : null,
       origin: item.kind === "task" ? item.origin : null,
       priority: item.kind === "task" ? item.priority : null,
       ...(item.kind === "task" ? assessed(item) : {}),
-      parent: parentOf(id),
+      ...(item.kind === "gate" ? {} : repoFields(item.repos)),
+      parent: parentOf(item.id),
       gate: item.kind === "gate" ? { probe: item.probe, status: item.status } : null,
     };
   }
 
   function list(raw: ListOptions = {}): Page<WorkSummary> {
     const input = listInput.parse(raw);
+    const repos = input.repos === undefined ? undefined : validateTaskRepos(input.repos);
     const state = input.state ?? (input.search === undefined ? "open" : "all");
     const human =
       input.view === "human"
@@ -597,7 +662,7 @@ export function workStore(ctx: Context): WorkStore {
         : undefined;
     const needle = input.search?.toLowerCase();
     const resource = input.resource?.toLowerCase();
-    const where: [Predicate, ...Predicate[]] = [q.eq(q.attr(workAttributes.item), true)];
+    const where: [Predicate, ...Predicate[]] = [ownedWork];
     if (state !== "all") where.push(q.eq("state", state === "open" ? "active" : "closed"));
     if (input.kind !== undefined) where.push(q.eq(q.attr(workAttributes.kind), input.kind));
     if (input.purpose !== undefined)
@@ -608,11 +673,28 @@ export function workStore(ctx: Context): WorkStore {
     if (input.complexity !== undefined)
       where.push(q.eq(q.attr(workAttributes.complexity), input.complexity));
     if (input.scale !== undefined) where.push(q.eq(q.attr(workAttributes.scale), input.scale));
-    const matches = graph
-      .all({ where: q.and(...where), includeArchived: true })
-      .filter((node) => {
-        const item = get(node.id);
-        if (input.parent !== undefined && parentOf(node.id) !== input.parent) return false;
+    const nodes = graph.all({ where: q.and(...where), includeArchived: true });
+    const memberships =
+      catalog !== undefined &&
+      nodes.some((node) => node.attributes[workAttributes.kind] === "group")
+        ? groupRepoIndex(
+            graph.all({ where: ownedWork, includeArchived: true }),
+            new Map(
+              graph
+                .edges(undefined, workRelations.parentOf)
+                .map((edge) => [edge.to_id, edge.from_id]),
+            ),
+          )
+        : undefined;
+    const matches = nodes
+      .map((node) => itemView(node, memberships?.get(node.id)))
+      .filter((item) => {
+        if (
+          repos !== undefined &&
+          (item.kind === "gate" || item.repos?.some((key) => repos.includes(key)) !== true)
+        )
+          return false;
+        if (input.parent !== undefined && parentOf(item.id) !== input.parent) return false;
         if (
           needle !== undefined &&
           ![
@@ -625,7 +707,7 @@ export function workStore(ctx: Context): WorkStore {
           return false;
         if (
           resource !== undefined &&
-          !resources(node.id)
+          !resources(item.id)
             .flatMap((entry) => resourceText(entry))
             .some((value) => value.toLowerCase().includes(resource))
         )
@@ -646,9 +728,10 @@ export function workStore(ctx: Context): WorkStore {
           return ready(item.id) && item.assignee === null && item.audience === "AFK";
         return ready(item.id) && item.audience === "HITL" && item.assignee === human;
       })
-      .map((node) => summary(node.id));
+      .map((item) => summarize(item));
     if (
       input.view === "all" &&
+      repos === undefined &&
       input.purpose === undefined &&
       input.resource === undefined &&
       input.assignee === undefined &&
@@ -658,7 +741,6 @@ export function workStore(ctx: Context): WorkStore {
       input.scale === undefined &&
       input.parent === undefined
     ) {
-      const ownedWork = q.eq(q.attr(workAttributes.item), true);
       const linked = graph.all({
         where: q.and(
           q.missing(q.attr(workAttributes.item)),
@@ -688,17 +770,26 @@ export function workStore(ctx: Context): WorkStore {
 
   function tree(options: WorkTreeOptions = {}): WorkTopology {
     const parsed = treeInput.parse(options);
+    if (parsed.repos !== undefined) parsed.repos = validateTaskRepos(parsed.repos);
     return topologyDetails(projectTree(topologySource(false), parsed), parsed);
   }
 
   function topologyGraph(options: WorkGraphOptions = {}): WorkTopology {
     const parsed = graphInput.parse(options);
+    if (parsed.repos !== undefined) parsed.repos = validateTaskRepos(parsed.repos);
     return topologyDetails(projectGraph(topologySource(true), parsed), parsed);
+  }
+
+  function groupRepos(id: string): string[] {
+    const keys = new Set<string>();
+    for (const node of graph.subgraph(id).nodes)
+      if (ownedWorkKind(node, "task")) for (const key of storedRepos(node)) keys.add(key);
+    return [...keys].toSorted();
   }
 
   function topologySource(includeReferences: boolean): TopologySource {
     const nodes = graph.all({
-      where: q.eq(q.attr(workAttributes.item), true),
+      where: ownedWork,
       includeArchived: true,
     });
     if (includeReferences) {
@@ -722,6 +813,7 @@ export function workStore(ctx: Context): WorkStore {
     const parentEdges = workEdges(workRelations.parentOf);
     const dependencyEdges = workEdges(workRelations.dependsOn);
     const parents = new Map(parentEdges.map((edge) => [edge.to, edge.from]));
+    const memberships = catalog === undefined ? undefined : groupRepoIndex(nodes, parents);
     const waiting = new Set(
       graph
         .edges(undefined, workRelations.dependsOn)
@@ -743,6 +835,13 @@ export function workStore(ctx: Context): WorkStore {
         origin: data.kind === "task" ? data.origin : null,
         priority: data.kind === "task" ? data.priority : null,
         ...(data.kind === "task" ? assessed(data) : {}),
+        ...repoFields(
+          memberships === undefined || data.kind === "gate"
+            ? undefined
+            : data.kind === "task"
+              ? storedRepos(node)
+              : (memberships.get(node.id) ?? []),
+        ),
         parent: parents.get(node.id) ?? null,
         gate: data.kind === "gate" ? { probe: data.probe, status: data.status } : null,
       };
@@ -760,7 +859,7 @@ export function workStore(ctx: Context): WorkStore {
       ...view,
       nodes: view.nodes.map((node) => {
         if ("kind" in node && node.kind === "reference") return node;
-        const detail = get(node.id);
+        const detail = itemView(graph.show(node.id), "repos" in node ? node.repos : undefined);
         return {
           ...node,
           ...(options.showDescription === true ? { description: detail.description } : {}),
@@ -1284,9 +1383,12 @@ export function workStore(ctx: Context): WorkStore {
 
   function prerequisiteSatisfied(id: string): boolean {
     const node = graph.show(id);
-    return node.reference === null
-      ? get(id).state === "closed"
-      : isWorkReference(node) && node.reference.status === "current" && node.state === "closed";
+    if (node.reference !== null)
+      return (
+        isWorkReference(node) && node.reference.status === "current" && node.state === "closed"
+      );
+    read(node);
+    return node.state === "closed";
   }
 
   function parentOf(id: string): string | null {
@@ -1341,6 +1443,7 @@ export function workStore(ctx: Context): WorkStore {
   }
 
   const store: WorkStore = {
+    validateTaskRepos,
     resources,
     addResource,
     updateResource,
@@ -1387,6 +1490,86 @@ export function taskCriteria(task: CriteriaHolder): {
 }
 
 // -- Storage and invariant enforcement --
+
+function assertHistoricalRepos(graph: Graph, catalog: ReadonlySet<string>): void {
+  const tasks = graph.all({ where: ownedTask }).filter((node) => node.reference === null);
+  const taskIds = new Set(tasks.map(({ id }) => id));
+  // Graph predicates treat an explicit JSON null as absent. Check row ownership even for nulls.
+  const rows = graph.db.query<{ node_id: string }, [string]>(sql`
+    SELECT node_id
+    FROM attributes
+    WHERE key = ?
+    ORDER BY node_id
+  `);
+  for (const { node_id: id } of rows.all(workAttributes.repos)) {
+    if (!taskIds.has(id))
+      throw new Fault(
+        "work-repos",
+        `Node ${id} is not an owned task. Remove ${workAttributes.repos} from it offline before enabling Work repositories.`,
+        { id, attribute: workAttributes.repos },
+      );
+  }
+  for (const { id, attributes } of tasks) {
+    const issue = historicalRepoIssue(attributes[workAttributes.repos], catalog);
+    if (issue !== undefined)
+      throw new Fault(
+        "work-repos",
+        `Task ${id} has invalid ${workAttributes.repos}: ${issue}. Attribute its repositories offline before enabling Work repositories.`,
+        { id, attribute: workAttributes.repos },
+      );
+  }
+}
+
+function historicalRepoIssue(raw: unknown, catalog: ReadonlySet<string>): string | undefined {
+  if (raw === undefined) return "missing or archived";
+  const parsed = repoKeysSchema.safeParse(raw);
+  if (!parsed.success || parsed.data.length === 0) return "expected a nonempty string array";
+  let previous: string | undefined;
+  for (const key of parsed.data) {
+    if (!catalog.has(key)) return `unknown repository key ${JSON.stringify(key)}`;
+    if (previous !== undefined && key <= previous) return "keys must be unique and sorted";
+    previous = key;
+  }
+  return undefined;
+}
+
+function storedRepos(node: Node): string[] {
+  return repoKeysSchema.parse(node.attributes[workAttributes.repos]);
+}
+
+function repoFields(repos: string[] | undefined): { repos?: string[] } {
+  return repos === undefined ? {} : { repos };
+}
+
+function ownedWorkKind(node: Node, kind: "task" | "group"): boolean {
+  return (
+    node.reference === null &&
+    node.attributes[workAttributes.item] === true &&
+    node.attributes[workAttributes.kind] === kind
+  );
+}
+
+/** Propagate each key up the containment tree once per group, regardless of task state. */
+function groupRepoIndex(
+  nodes: readonly Node[],
+  parents: ReadonlyMap<string, string>,
+): Map<string, string[]> {
+  const groups = new Map<string, Set<string>>();
+  for (const node of nodes) if (ownedWorkKind(node, "group")) groups.set(node.id, new Set());
+  for (const node of nodes) {
+    if (!ownedWorkKind(node, "task")) continue;
+    for (const key of storedRepos(node)) {
+      let parent = parents.get(node.id);
+      while (parent !== undefined) {
+        const keys = groups.get(parent);
+        if (keys === undefined || keys.has(key)) break;
+        keys.add(key);
+        parent = parents.get(parent);
+      }
+    }
+  }
+  return new Map([...groups].map(([id, keys]) => [id, [...keys].toSorted()]));
+}
 
 function read(node: Node): WorkData {
   if (node.reference !== null)
@@ -1593,7 +1776,8 @@ function protect(graph: Graph, changes: readonly Mutation[], token: symbol | und
           throw new Fault("work-history", "Work evidence cannot be archived");
         if (
           token !== authority &&
-          canonical(before?.attributes[key] ?? null) !== canonical(after.attributes[key] ?? null)
+          (Object.hasOwn(before?.attributes ?? {}, key) !== Object.hasOwn(after.attributes, key) ||
+            canonical(before?.attributes[key] ?? null) !== canonical(after.attributes[key] ?? null))
         )
           throw new Fault("work-guard", "Work fields require the Work API");
       }

@@ -103,6 +103,8 @@ interface TaskBase extends ItemBase {
   created: Creation;
   /** Resources recorded on this task, excluding inherited ones. */
   resources: Resource[];
+  /** Explicit nonempty membership; absent when repositories are not configured. */
+  repos?: string[];
   /** Current responsible identity, or none. */
   assignee: string | null;
   /** Current reservation and its fencing token. */
@@ -169,6 +171,8 @@ export interface Group extends ItemBase {
   created: Creation;
   /** Resources shared with every contained item. */
   resources: Resource[];
+  /** Union across all descendant tasks; absent when repositories are not configured. */
+  repos?: string[];
 }
 
 export interface GatePolicy {
@@ -246,6 +250,8 @@ interface CreateBase {
 
 interface CreateTask extends CreateBase {
   kind: "task";
+  /** Required when repositories are configured; otherwise forbidden. */
+  repos?: readonly string[] | undefined;
   notes?: string | undefined;
   assignee?: string | undefined;
   audience?: Task["audience"] | undefined;
@@ -277,6 +283,8 @@ export interface UpdateItem {
   scale?: NonNullable<Task["scale"]> | undefined;
   /** Replaces the whole list. */
   precedent?: string[] | undefined;
+  /** Replaces all repository memberships on a task, including closed tasks. */
+  repos?: readonly string[] | undefined;
   /** Returns these fields to unassessed. */
   clear?: TaskAssessment[] | undefined;
   expectedRevision?: number | undefined;
@@ -320,6 +328,8 @@ export type WorkSummary = SummaryBase &
   (
     | {
         kind: "task" | "group" | "gate";
+        /** Explicit task membership or derived group union; absent for gates and disabled lakes. */
+        repos?: string[];
         gate: Pick<Gate, "probe" | "status"> | null;
       }
     | {
@@ -337,6 +347,8 @@ export interface ListOptions {
   purpose?: Purpose | undefined;
   /** Text in a resource name or target, including resources inherited from groups. */
   resource?: string | undefined;
+  /** Match any supplied repository key. */
+  repos?: readonly string[] | undefined;
   assignee?: string | undefined;
   origin?: Task["origin"] | undefined;
   audience?: Task["audience"] | undefined;
@@ -359,7 +371,9 @@ export interface WorkTopologyOptions {
   id?: string | undefined;
   /** Included lifecycle state; defaults to open. */
   state?: "open" | "closed" | "all" | undefined;
-  /** Return only identity, title, and state when true. */
+  /** Match any supplied repository key. */
+  repos?: readonly string[] | undefined;
+  /** Return identity, title, state and applicable repository membership when true. */
   lean?: boolean | undefined;
   /** Include local descriptions on non-lean nodes. */
   showDescription?: boolean | undefined;
@@ -375,7 +389,7 @@ export interface WorkGraphOptions extends WorkTopologyOptions {
 }
 
 export type WorkTopologyNode =
-  | Pick<WorkSummary, "id" | "title" | "state">
+  | (Pick<WorkSummary, "id" | "title" | "state"> & { repos?: string[] })
   | (Pick<WorkSummary, "id" | "title" | "state"> & {
       /** Remote endpoint marker retained even in lean graph output. */
       kind: "reference";
@@ -470,6 +484,8 @@ export interface WorkDetail {
 }
 
 export interface WorkStore {
+  /** Validate and canonicalize task membership without writing; undefined only when disabled. */
+  validateTaskRepos(repos: readonly string[] | undefined): string[] | undefined;
   create(input: CreateItem): WorkItem;
   get(id: string): WorkItem;
   update(id: string, input: UpdateItem): WorkItem;

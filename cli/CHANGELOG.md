@@ -6,6 +6,12 @@ All notable changes to Botlake CLI are documented in this file.
 
 ### Added
 
+- Require and filter Work repositories with --repo (unrelea)
+
+  In a lake that configures Work repositories, bl work create needs one or more --repo keys for every task, and bl work update --repo replaces a task's set, closed tasks included. bl work list, tree and graph accept repeated --repo and match any of the keys. bl about work lists the configured keys. Lakes without the configuration don't offer --repo.
+
+  - **Adoption (optional):** The option comes from the lake's Work extension, so it needs the runtime release that adds Work repositories rather than a new CLI. See the Work README for turning repositories on.
+
 - Discover Promise extension operations in bl (unrelea)
 
   Operations declared with @botlake/core/promise can derive arguments, help and schemas from Standard JSON Schema. They support both unary results and streams, alongside native and legacy operations. Native and Promise operations derive arguments for supported scalar fields and scalar arrays with distinct flag spellings. Derived arrays take one JSON argument, preserving the difference between [] and omission. Only the final positional can be optional or an array. Unsupported shapes fail registration; Promise authors can declare the command explicitly, and either API can use cli: false for JSON-only input.

@@ -24,6 +24,11 @@ Use meta.commands for authored choices and XState on transitions for their conse
 Each command state needs purpose exploration, implementation or review. Only implementations author criteria.
 A review needs its subject task ID. A command event supplies the completed visit ID in event.task.
 Record a review verdict with work assess before completing its visit.
+
+If the lake configures Work repositories, supply a nonempty list of keys in meta.repos or task().
+The rendered repos list replaces the static one. Groups and gates cannot declare repos.
+Omit repos in lakes without a repository catalog. See bl about work for configured keys.
+
 Split decisions from execution instead of burying conditional paths in task prose.
 Use distinct outcomes such as approved and not-approved rather than done for every decision.
 For example, an approval state's choice and transition metadata is:
@@ -74,4 +79,5 @@ Re-entry reuses an open gate, retries it when exhausted, and creates a new gate 
 Gate status explains evaluation but never affects readiness directly.
 workflow complete checkpoints a frozen frontier, then publishes the next Work atomically.
 Pending publication resumes on activation, show or a completion retry.
+Finish any pending publications before enabling Work repositories; frozen publications are not rewritten.
 `;

@@ -1,11 +1,12 @@
 import { z } from "zod";
 
-import { text } from "./node-model.ts";
+import { repoKeysSchema, text } from "./node-model.ts";
 import type { WorkSummary, WorkTopology, WorkTopologyNode } from "./types.ts";
 
 const commonInput = {
   id: text.optional(),
   state: z.enum(["open", "closed", "all"]).default("open"),
+  repos: repoKeysSchema.optional(),
   lean: z.boolean().default(false),
   showDescription: z.boolean().default(false),
   showCriteria: z.boolean().default(false),
@@ -50,7 +51,7 @@ export function projectTree(
       ? new Set(summaries.keys())
       : reachable(options.id, source.parentEdges, "forward");
   const matching = new Set(
-    [...scope].filter((id) => matchesState(required(summaries, id), options.state)),
+    [...scope].filter((id) => matchesFilters(required(summaries, id), options)),
   );
   if (options.id !== undefined) matching.add(options.id);
 
@@ -93,7 +94,7 @@ export function projectGraph(
           options.direction === "prerequisites" ? "forward" : "reverse",
         );
   const visible = new Set(
-    [...scope].filter((id) => matchesState(required(summaries, id), options.state)),
+    [...scope].filter((id) => matchesFilters(required(summaries, id), options)),
   );
   if (options.id !== undefined) visible.add(options.id);
 
@@ -160,9 +161,9 @@ function assemble(input: Assembly): WorkTopology {
 function nodeView(summary: WorkSummary, lean: boolean): WorkTopologyNode {
   if (!lean) return summary;
   const minimal = { id: summary.id, title: summary.title, state: summary.state };
-  return summary.kind === "reference"
-    ? { ...minimal, kind: summary.kind, reference: summary.reference }
-    : minimal;
+  if (summary.kind === "reference")
+    return { ...minimal, kind: summary.kind, reference: summary.reference };
+  return summary.repos === undefined ? minimal : { ...minimal, repos: summary.repos };
 }
 
 function reachable(
@@ -232,8 +233,13 @@ function compareSummaries(left: WorkSummary, right: WorkSummary): number {
   return title === 0 ? left.id.localeCompare(right.id) : title;
 }
 
-function matchesState(summary: WorkSummary, state: "open" | "closed" | "all"): boolean {
-  return state === "all" || summary.state === state;
+function matchesFilters(summary: WorkSummary, options: z.output<typeof treeInput>): boolean {
+  const { state, repos } = options;
+  return (
+    (state === "all" || summary.state === state) &&
+    (repos === undefined ||
+      (summary.kind !== "reference" && summary.repos?.some((key) => repos.includes(key)) === true))
+  );
 }
 
 function required<K, V>(map: ReadonlyMap<K, V>, key: K): V {
