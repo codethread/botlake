@@ -2,7 +2,7 @@
 
 This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.md) is separate.
 
-## Unreleased
+## 0.12.0
 
 ### Work tasks can name their repositories
 
