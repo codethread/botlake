@@ -357,17 +357,15 @@ const instanceLockCheck = Effect.fn("start.instanceLockCheck")(function* (
   const owns = (file: { readonly dev: bigint; readonly ino: bigint }) =>
     file.dev === held.dev && file.ino === held.ino;
   const check = Effect.gen(function* () {
-    if (
-      !(
-        owns(yield* descriptor) &&
-        owns(
-          yield* Effect.tryPromise({
-            try: () => stat(path, { bigint: true }),
-            catch: lost,
-          }),
-        )
+    if (!(
+      owns(yield* descriptor) &&
+      owns(
+        yield* Effect.tryPromise({
+          try: () => stat(path, { bigint: true }),
+          catch: lost,
+        }),
       )
-    )
+    ))
       return yield* Effect.fail(lost());
   });
   return { check };
