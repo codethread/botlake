@@ -4,6 +4,10 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+### Chat explains wait results
+
+The [Chat](extensions/ct-config/README.md#chat) primer and README no longer tell participants to stop on a wait timeout, and the primer no longer suggests a 180-second wait. They explain what `satisfied`, `timeout` and closure mean, and leave wait length and stopping to the meeting or task brief.
+
 ## 0.13.0
 
 ### Short shared conversations

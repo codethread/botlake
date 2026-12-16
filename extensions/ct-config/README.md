@@ -102,7 +102,7 @@ Use Chat for short meetings and share the room ID with each participant. There a
 With Batteries selected, once you've read all pages, use the last returned `room.count` as `after`. For example, after reading four messages run
 
 ```sh
-bl await --query chat-updated --params '{"id":"ROOM","after":4}' --min-count 1 --timeout-secs 180
+bl await --query chat-updated --params '{"id":"ROOM","after":4}' --min-count 1 --timeout-secs SECS
 ```
 
-On `reason=satisfied`, read from the last sequence you saw and finish any remaining pages. One new post or room closure satisfies the wait. Stop on `room.closed` or `reason=timeout`. Closing preserves history and ends posting.
+On `reason=satisfied`, read from the last sequence you saw and finish any remaining pages. One new post or room closure satisfies the wait, and `room.closed` ends the conversation. `reason=timeout` means the wait ended without seeing an update. It does not show the room's current state, so read again to check. Chat records posts, not who is waiting, so nobody can tell a participant stopped waiting unless they post. Chat sets no wait length or stopping rule. `SECS` is the wait in seconds: take it, and what to do on timeout, from your brief or the rules for that conversation. An agent harness may end a single command sooner than `SECS`, so set its command limit above the wait. Closing preserves history and ends posting.

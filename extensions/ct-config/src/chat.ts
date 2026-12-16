@@ -62,8 +62,8 @@ const createChat = defineExtension({
       primer: [
         "Read with --after set to nextAfter until null. After posting, read from your last seen seq, not the receipt.",
         "Wait only once caught up: use the last read room.count as N.",
-        'With Batteries: bl await --query chat-updated --params \'{"id":"ROOM","after":N}\' --min-count 1 --timeout-secs 180.',
-        "Read again on satisfaction; stop on room.closed or timeout.",
+        'With Batteries: bl await --query chat-updated --params \'{"id":"ROOM","after":N}\' --min-count 1 --timeout-secs SECS.',
+        "reason=satisfied means a new post or closure, so read again; room.closed ends the conversation. reason=timeout means the wait ended without seeing an update; read again to check the room. Chat records posts, not who is waiting, so nobody can tell you stopped unless you post. Chat sets no wait length or stopping rule; take SECS and what to do on timeout from your brief or the rules for that conversation.",
       ].join(" "),
       commands: {
         open: {
