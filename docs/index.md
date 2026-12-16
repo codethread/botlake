@@ -19,3 +19,7 @@ Extend a lake with a TypeScript module exporting an `Extension`: register typed 
 - [Extension authoring](../packages/core/README.md#extension-authoring)
 - [JavaScript evaluation API](../packages/core/README.md#javascript-evaluation)
 - [Native session protocol](../packages/native-session/README.md)
+
+## Extensions
+
+- [Resource leases](../extensions/lease/README.md)

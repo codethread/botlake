@@ -20,6 +20,8 @@ bl identity list
 
 Observed `session-end` closes the identity node. `session-start` and `agent-start` reactivate the same identity when a session resumes. Metadata and turn-end (`agent-end`) observations leave node state unchanged; a finished turn is not a finished session. Plain `identity startup` only registers or recovers an identity and does not reactivate it. State reflects received observations, not verified process liveness; missing end hooks leave state unchanged.
 
+Extensions can subscribe to `identitySessionEnded` (`identity.session-ended`) with `lake.onEmit`. The event supplies `{ holder }`, the identity name, and runs in the transaction that closes the session.
+
 ## Relationships
 
 `node-model.ts` declares `identityAttributes` and `identityRelations`, available from the package's public exports.

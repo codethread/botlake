@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { Runtime, isStream, type Context } from "@botlake/core";
 import { agentsChanged } from "@botlake/extension-agents";
-import { identity } from "@botlake/extension-identity";
+import { identity, identitySessionEnded } from "@botlake/extension-identity";
 import {
   work,
   workChanged,
@@ -190,6 +190,7 @@ test("public CLI streams filtered committed changes after a quiet ready handshak
       [
         "nodes.changed",
         agentsChanged.name,
+        identitySessionEnded.name,
         workAssignmentEstablished.name,
         workChanged.name,
         workGateChanged.name,

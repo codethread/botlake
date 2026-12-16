@@ -196,6 +196,7 @@ try {
   await mkdir(bin);
   const configuredExtensions: Record<string, string> = {
     "@botlake/extension-ct-config": "ctUi",
+    "@botlake/extension-lease": "lease",
     "@botlake/extension-references": "references",
     "@botlake/extension-agents": "agents",
     "@botlake/extension-mail-agents": "mailAgents",
@@ -210,6 +211,7 @@ try {
 export { priming as ctPriming, ui as ctUi } from "@botlake/extension-ct-config";
 import { references as createReferences } from "@botlake/extension-references";
 import { agents as createAgents, agentReferenceProjections } from "@botlake/extension-agents";
+import { leases as createLeases } from "@botlake/extension-lease";
 import { work as createWork, workReferenceProjections } from "@botlake/extension-work";
 import { workAgents as createWorkAgents } from "@botlake/extension-work-agents";
 import { workAutoBot as createWorkAutoBot } from "@botlake/extension-work-auto-bot";
@@ -217,6 +219,7 @@ import { mail as createMail } from "@botlake/extension-mail";
 import { mailAgents as createMailAgents } from "@botlake/extension-mail-agents";
 export const references = createReferences({projections: [...workReferenceProjections, ...agentReferenceProjections]});
 export const agents = createAgents({references});
+export const lease = createLeases({preview: {description: "Preview device", slots: 1}});
 export const mail = createMail();
 export const mailAgents = createMailAgents({agents, mail});
 export const work = createWork({references});

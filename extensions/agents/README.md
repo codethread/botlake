@@ -53,7 +53,7 @@ export default agents({
 
 - `providers` is the **complete registry**, not an addition to defaults. Omit it for all three ungated built-ins; `[]` registers none. Duplicate names are errors.
 - Any provider `flag` or alias `when` requires Flags selection; otherwise Flags need not activate. Only effective `true` enables a gate; missing/unset is false. `configureFlags` requires explicit booleans, not definition defaults. Persistent overrides survive restart; `bl flag reset NAME` restores the configured default.
-- Aliases accept a descriptor, a seat name, or a nonempty ordered candidate array. `parent` names a provider/alias; `{ provider: "pi" }` also works. Nearest model/effort/extraArgs replace inherited values; **systemPrompt never inherits**.
+- Aliases accept a descriptor, a seat name, or a nonempty ordered candidate array. `parent` names a provider/alias; `{ provider: "pi" }` also works. Nearest model/effort/extraArgs replace inherited values; **systemPrompt never inherits**. `unlisted: true` on any candidate hides the alias from the `bl agent catalog` list unless `--all`, whichever candidate is selected; it still resolves by name. Aliases that name it as `parent` stay listed.
 - The first candidate with an available condition and parent chain wins **before launch**. This is neither failure retry nor an installed-model probe. `when` accepts flag names and nested `and`/`or`/`not`, for example `["and", "model/openai", ["not", "maintenance"]]`. Unset flags are false.
 
 ```sh

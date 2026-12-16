@@ -4,6 +4,16 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+### Resource leases
+
+Select [`@botlake/extension-lease`](extensions/lease/README.md) with Identity to declare named resources and their slot counts. `bl lease` claims slots, checks fencing tokens, and releases claims when their native sessions end.
+
+[Identity](extensions/identity/README.md) now emits `identitySessionEnded` in the transaction that closes a session. Lease uses this event to free the holder’s slots before the close returns.
+
+### Keep seats out of the catalog list
+
+An Agents alias candidate accepts [`unlisted: true`](extensions/agents/README.md#catalog-and-routing), which hides the alias from the `bl agent catalog` list unless you pass `--all`. It still resolves by name.
+
 ### Chat explains wait results
 
 The [Chat](extensions/ct-config/README.md#chat) primer and README no longer tell participants to stop on a wait timeout, and the primer no longer suggests a 180-second wait. They explain what `satisfied`, `timeout` and closure mean, and leave wait length and stopping to the meeting or task brief.

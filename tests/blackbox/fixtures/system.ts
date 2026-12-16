@@ -285,6 +285,7 @@ async function setup(dir: string, bins: Executables, options: FixtureOptions): P
     for (const name of [
       "batteries",
       "identity",
+      "lease",
       "mail",
       "mail-identity",
       "mail-agents",

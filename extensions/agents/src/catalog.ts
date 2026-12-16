@@ -213,9 +213,17 @@ export class Catalog {
   }
 
   list(all = false): Record<string, unknown> {
-    const entries = [...this.providers.map((entry) => entry.name), ...this.aliases.keys()].map(
-      (name) => [name, this.availability(name)] as const,
+    const listed = [...this.aliases].filter(
+      ([, candidates]) =>
+        all ||
+        !candidates.some(
+          (candidate) => typeof candidate !== "string" && candidate.unlisted === true,
+        ),
     );
+    const entries = [
+      ...this.providers.map((entry) => entry.name),
+      ...listed.map(([name]) => name),
+    ].map((name) => [name, this.availability(name)] as const);
     return Object.fromEntries(
       entries
         .filter(([, resolved]) => all || resolved.available)
@@ -274,6 +282,8 @@ export class Catalog {
 function configSchemas<P extends z.ZodType>(prompt: P) {
   const descriptor = {
     doc: text.optional(),
+    /** Resolvable by name but omitted from catalog listings. */
+    unlisted: z.boolean().optional(),
     when: conditionSchema.optional(),
     ...settings,
     systemPrompt: prompt.optional(),

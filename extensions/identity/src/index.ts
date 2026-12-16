@@ -2,6 +2,7 @@ import {
   jsonSchema,
   Fault,
   requireValue,
+  defineEvent,
   defineOp,
   q,
   type Attributes,
@@ -20,6 +21,7 @@ import {
   sessionSchema,
   type NativeObservation,
 } from "@botlake/native-session";
+import * as Schema from "effect/Schema";
 import { match } from "ts-pattern";
 import { z } from "zod";
 
@@ -29,6 +31,12 @@ export { identityAttributes, identityRelations } from "./node-model.ts";
 export type { AttributionRelation } from "./node-model.ts";
 
 const authority = Symbol("identity");
+
+export const identitySessionEnded = defineEvent({
+  name: "identity.session-ended",
+  phase: "transactional",
+  schema: Schema.Struct({ holder: Schema.String }),
+});
 
 const text = z.compile(z.string().trim().min(1));
 
@@ -163,6 +171,8 @@ export function observeIdentity(ctx: Context, input: NativeObservation) {
         .exhaustive(),
       attributes,
     });
+    if (input.event === "session-end" && record.state !== "closed")
+      ctx.emit(identitySessionEnded, { holder: binding.identity });
 
     return binding;
   }, authority);
@@ -187,6 +197,7 @@ export function identity(): Extension {
     name: "identity",
     source: import.meta.url,
     activate(ctx) {
+      ctx.registerEvent(identitySessionEnded);
       ctx.graph.protect((changes, token) => {
         if (token === authority) return;
 

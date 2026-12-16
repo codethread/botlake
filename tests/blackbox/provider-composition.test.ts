@@ -351,3 +351,78 @@ export default agents({providers: [builtinProviders.pi({bin: ""})]});`,
     await host.close();
   }
 }, 60000);
+
+test("unlisted aliases leave the default catalog but stay resolvable by name", async () => {
+  const host = await system();
+  try {
+    const workspace = await host.workspace("unlisted", [
+      "@botlake/extension-batteries",
+      "@botlake/extension-identity",
+      "./agents.ts",
+    ]);
+    await Bun.write(
+      join(workspace, "agents.ts"),
+      `import {agents, builtinProviders} from "@botlake/extension-agents";
+export default agents({
+  providers: [builtinProviders.pi({command: ["true"]})],
+  aliases: {
+    lead: {parent: "pi", model: "lead-model", unlisted: true},
+    automation: {provider: "pi", unlisted: true},
+    fallback: [{parent: "pi"}, {parent: "pi", unlisted: true}],
+    worker: {parent: "lead"},
+    listed: {parent: "pi", unlisted: false},
+    shorthand: "pi",
+  },
+});`,
+    );
+    await host.botlake(["lake", "start", "--workspace", workspace]);
+    const listing = z.compile(
+      z.object({
+        providers: z.array(z.string()),
+        aliases: z.record(z.string(), z.json()),
+      }),
+    );
+    const catalog = (...args: string[]) =>
+      host.cli(["--workspace", workspace, "agent", "catalog", ...args]);
+    const names = async (...args: string[]) =>
+      Object.keys(listing.parse(await catalog(...args)).aliases);
+    expect(await names()).toEqual(["pi", "worker", "listed", "shorthand"]);
+    expect(await names("--all")).toEqual([
+      "pi",
+      "lead",
+      "automation",
+      "fallback",
+      "worker",
+      "listed",
+      "shorthand",
+    ]);
+    for (const name of ["lead", "automation", "fallback"])
+      expect(await catalog(name)).toMatchObject({
+        name,
+        available: true,
+        settings: { provider: "pi" },
+      });
+
+    const started = identifier.parse(
+      await host.bl(workspace, "agent", {
+        command: "start",
+        seat: "lead",
+        cwd: workspace,
+        prompt: "resolve",
+      }),
+    );
+    expect(
+      await host.bl(workspace, "await", {
+        query: "agent-run-settled",
+        params: { runId: started.id },
+        minCount: 1,
+        timeoutSecs: 10,
+      }),
+    ).toMatchObject({ reason: "satisfied" });
+    expect(
+      await host.bl(workspace, "agent", { command: "show", id: started.id, showSettings: true }),
+    ).toMatchObject({ settings: { provider: "pi", model: "lead-model" } });
+  } finally {
+    await host.close();
+  }
+}, 60000);
