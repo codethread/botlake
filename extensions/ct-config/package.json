@@ -20,7 +20,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@botlake/extension-ui": "^1.1.0",
+    "@botlake/extension-ui": "^2.0.0",
     "@botlake/extension-work-auto-bot": "workspace:^",
     "effect": "4.2.0",
     "zod": "^4.6.7"
