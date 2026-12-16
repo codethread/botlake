@@ -40,13 +40,6 @@
       "id": "development",
       "source": "https://github.com/codethread/agents",
       "ref": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
-      "path": "skillbox/ssj"
-    },
-    {
-      "type": "skills",
-      "id": "development",
-      "source": "https://github.com/codethread/agents",
-      "ref": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
       "path": "skillbox/discussion"
     },
     {
@@ -62,6 +55,16 @@
       "source": "mattpocock/skills",
       "path": "skills/productivity",
       "pick": ["writing-for-agents", "grill-me", "grilling"]
+    },
+    {
+      "type": "skillbox",
+      "id": "development",
+      "source": "https://github.com/codethread/agents",
+      "ref": "f028aa846c083d2979f62638c1c86a8b6c619704",
+      "bundles": ["ssj"],
+      "pick": {
+        "ssj": ["ssj", "ssj-coordinator", "ssj-worker"]
+      }
     }
   ],
   "install": ["botlake", "development"]

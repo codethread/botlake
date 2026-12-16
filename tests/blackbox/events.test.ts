@@ -100,12 +100,12 @@ test("assignment hooks share rollback while committed notifications remain lake-
     const unsubscribe = runtime.context.on(workChanged, () => {
       throw new Error("Observer failed");
     });
-    store.update(created.id, { notes: "Committed result" });
+    store.update(created.id, { description: "Committed result" });
     await runtime.drain();
-    expect(store.get(created.id)).toMatchObject({ notes: "Committed result" });
+    expect(store.get(created.id)).toMatchObject({ description: "Committed result" });
     expect(runtime.errors.map(String)).toEqual(["Error: Observer failed"]);
     unsubscribe();
-    store.update(created.id, { notes: "Still committed" });
+    store.update(created.id, { description: "Still committed" });
     await runtime.drain();
     expect(runtime.errors).toHaveLength(1);
     expect(observedContext).toBe(runtime.context);
@@ -122,14 +122,14 @@ test("assignment hooks share rollback while committed notifications remain lake-
     const before = changed.length;
     expect(() =>
       runtime.graph.atomic(() => {
-        store.update(created.id, { notes: "Never published" });
+        store.update(created.id, { description: "Never published" });
         runtime.context.emit(workChanged, { ids: ["rolled-back-notification"] });
         throw new Error("Abort outer transaction");
       }),
     ).toThrow("Abort outer transaction");
     await runtime.drain();
     expect(changed).toHaveLength(before);
-    store.update(created.id, { notes: "Visible" });
+    store.update(created.id, { description: "Visible" });
     await runtime.drain();
     expect(notification.parse((await iterator.next()).value).data.ids).toEqual([created.id]);
     const blockedRead = iterator.next();
@@ -241,7 +241,7 @@ test("public CLI streams filtered committed changes after a quiet ready handshak
       event: workChanged.name,
       data: { ids: [created.id] },
     });
-    await host.bl(workspace, "work", { command: "update", id: created.id, notes: "Result" });
+    await host.bl(workspace, "work", { command: "update", id: created.id, description: "Result" });
     expect(notification.parse((await lines.next()).value).data.ids).toEqual([created.id]);
     const failure = await host.cli(
       [...prefix, "events", "stream", "--event", workAssignmentEstablished.name],

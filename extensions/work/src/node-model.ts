@@ -20,7 +20,9 @@ export const workAttributes = {
   assessment: "work/assessment",
   /** Local brief, inherited by descendants of a group. */
   description: "work/description",
-  /** Conclusions, findings and references. Absent until recorded. */
+  /** An exploration's findings. Absent until recorded; no other purpose or kind has it. */
+  findings: "work/findings",
+  /** Retained read-only task text from before findings; never written. */
   notes: "work/notes",
   /** Participation mode for a task. */
   audience: "work/audience",
@@ -146,7 +148,13 @@ export const verdictSchema = z.enum(["approve", "changes-needed", "cannot-assess
 export const assessmentSchema = z.discriminatedUnion("status", [
   pendingSchema,
   notRecordedSchema,
-  z.object({ status: z.literal("recorded"), ...byAt, verdict: verdictSchema }),
+  z.object({
+    status: z.literal("recorded"),
+    ...byAt,
+    verdict: verdictSchema,
+    // Verdicts recorded before rationales existed have none.
+    rationale: text.nullable().default(null),
+  }),
 ]);
 /** Facts shared by tasks and groups, but not gates. */
 const contextData = { creator: creatorSchema, resources: z.array(resourceSchema) };
@@ -222,7 +230,7 @@ const taskData = {
   assignments: z.array(assignmentSchema),
 };
 const taskDataSchema = z.discriminatedUnion("purpose", [
-  z.object({ ...taskData, purpose: z.literal("exploration") }),
+  z.object({ ...taskData, purpose: z.literal("exploration"), findings: z.string().optional() }),
   z.object({
     ...taskData,
     purpose: z.literal("implementation"),

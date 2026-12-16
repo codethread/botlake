@@ -54,7 +54,7 @@ ctx.register(
 
 Source classifiers use only owned node fields and attributes. Edge predicates, query parameters and overlapping classifications fail explicitly. An unmatched source kind is null; Work prerequisites accept only `work/task` or `work/group`, and Agent follows accept only `agent/run`.
 
-Core provenance contains the owner lake UUID, workspace route, source node ID/revision, classification, observation time and current/stale/missing status. Source attributes, descriptions, prompts, histories and results remain remote. Generic updates, supersession and deletion reject references; `forget` removes the local import. Local notes and relationships remain local.
+Core provenance contains the owner lake UUID, workspace route, source node ID/revision, classification, observation time and current/stale/missing status. Source attributes, descriptions, prompts, histories and results remain remote. Generic updates, supersession and deletion reject references; `forget` removes the local import. Local relationships are not replicated.
 
 Streams subscribe before snapshots, coalesce selected invalidations, and refetch on reconnect. Disconnection and restart make observations stale. Confirmed source deletion retains a missing reference. Source reads are cancellable and bounded; `reconnectMs` defaults to 500 and `requestTimeoutMs` to 5000.
 

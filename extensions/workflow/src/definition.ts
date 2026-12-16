@@ -26,7 +26,6 @@ export const resolvedTaskSchema = z.compile(
     .object({
       attributes: z.record(z.string(), jsonSchema).optional(),
       acceptanceCriteria: z.array(text).optional(),
-      notes: z.string().optional(),
       assignee: text.optional(),
       audience: z.enum(["AFK", "HITL"]).optional(),
       commands: commandsSchema.optional(),

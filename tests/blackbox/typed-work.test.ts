@@ -106,7 +106,8 @@ test("a delivery is reviewed, reworked, accepted and closed as separate facts", 
   expect(await refused("work", "close", review)).toContain("work assess");
   expect(await bl("work", "show", build)).toMatchObject({ ready: false });
   // Closing a negative review frees the implementation without accepting it.
-  await bl("work", "assess", review, "changes-needed", "--by", "reviewer");
+  expect(await refused("work", "assess", review, "changes-needed")).toContain("rationale");
+  await bl("work", "assess", review, "changes-needed", "--rationale", "Fails", "--by", "reviewer");
   expect(await bl("work", "close", review, "--by", "reviewer")).toMatchObject({
     assessment: "recorded",
   });
@@ -115,7 +116,7 @@ test("a delivery is reviewed, reworked, accepted and closed as separate facts", 
   });
   expect(await bl("work", "show", build)).toMatchObject({
     item: { acceptance: { status: "pending" } },
-    reviews: [{ id: review, state: "closed", assessment: { verdict: "changes-needed" } }],
+    reviews: [{ id: review, state: "closed", assessment: { rationale: "Fails" } }],
   });
 
   // Rework by the same actor is another episode; the reopened review waits on it again.
@@ -138,9 +139,9 @@ test("a delivery is reviewed, reworked, accepted and closed as separate facts", 
   expect(await bl("work", "show", build)).toMatchObject({ ready: false });
   expect(await bl("work", "show", review)).toMatchObject({
     subject: { delivery: { revision: { head: "bbbbbbb" } } },
-    item: { assessment: { verdict: "changes-needed" } },
+    item: { assessment: { verdict: "changes-needed", rationale: "Fails" } },
   });
-  await bl("work", "assess", review, "approve", "--by", "reviewer");
+  await bl("work", "assess", review, "approve", "--rationale", "Fixed", "--by", "reviewer");
   await bl("work", "close", review, "--by", "reviewer");
 
   // Acceptance is its own decision and does not replace criteria or closure.
@@ -197,7 +198,7 @@ test("implementation closure allows a later decision; an inconclusive verdict co
   const build = await create("Restart the service", "--purpose", "implementation");
   expect(await bl("work", "close", build)).toMatchObject({ acceptance: "pending" });
   const review = await create("Check it", "--purpose", "review", "--subject", build);
-  await bl("work", "assess", review, "cannot-assess");
+  await bl("work", "assess", review, "cannot-assess", "--rationale", "No logs");
   expect(await bl("work", "close", review)).toMatchObject({ assessment: "recorded" });
   expect(await refused("work", "assess", review, "pending")).toContain("Reopen");
 
@@ -219,7 +220,7 @@ test("a cited review stays with its subject until the decision is revised", asyn
   const first = await create("First change", "--purpose", "implementation");
   const next = await create("Next change", "--purpose", "implementation");
   const review = await create("Check", "--purpose", "review", "--subject", first);
-  await bl("work", "assess", review, "approve");
+  await bl("work", "assess", review, "approve", "--rationale", "Checked");
   await bl("work", "decide", "accept", first, "--rationale", "Checked", "--review", review);
   await bl("work", "assess", review, "pending");
   expect(await refused("work", "update", review, "--subject", next)).toContain("cites");
@@ -306,7 +307,7 @@ test("subjects stay reviewable and cannot be forged through generic graph writes
   expect(await refused("edge", "remove", review, spike, "work/reviews")).toContain("Work API");
 
   // Correcting a purpose needs its recorded result withdrawn first.
-  await bl("work", "assess", review, "approve");
+  await bl("work", "assess", review, "approve", "--rationale", "Checked");
   expect(await refused("work", "update", review, "--purpose", "exploration")).toContain("pending");
   const other = await create("Another spike", "--purpose", "exploration");
   expect(await refused("work", "update", review, "--subject", other)).toContain("pending");
@@ -316,6 +317,39 @@ test("subjects stay reviewable and cannot be forged through generic graph writes
   await bl("work", "update", review, "--purpose", "exploration");
   expect(await bl("work", "show", spike)).toMatchObject({ reviews: [] });
   expect(await bl("work", "show", review)).not.toHaveProperty("item.subject");
+}, 30_000);
+
+test("only an exploration records findings, and they hold its purpose until cleared", async () => {
+  await using host = await lake();
+  const { bl, refused, create } = host;
+  const spike = await create("Compare engines", "--purpose", "exploration", "--findings", "A wins");
+  // A reviewer reads the subject's findings; a verdict needs its rationale and pending takes none.
+  const review = await create("Check it", "--purpose", "review", "--subject", spike);
+  const reviewed = await bl("work", "show", review, "--show-findings");
+  expect(reviewed).toMatchObject({ counts: { findingLines: 0 }, subject: { findings: "A wins" } });
+  expect(reviewed).not.toHaveProperty("item.findings");
+  for (const verdict of [
+    ["approve", "--rationale", " "],
+    ["pending", "--rationale", "No"],
+  ])
+    expect(await refused("work", "assess", review, ...verdict)).toContain("rationale");
+
+  const build = await create("Build it", "--purpose", "implementation");
+  const group = await create("Context", "--kind", "group");
+  expect(
+    await refused("work", "create", "Fix", "--purpose", "implementation", "--findings", "x"),
+  ).toContain("findings");
+  for (const id of [build, review, group])
+    expect(await refused("work", "update", id, "--findings", "x")).toContain("[work-purpose]");
+
+  // Changing purpose waits for findings to be cleared, which removes them.
+  const change = ["work", "update", spike, "--purpose", "implementation"];
+  expect(await refused(...change)).toMatch(/\[work-purpose\].*--findings ""/u);
+  await bl("work", "update", spike, "--findings", "");
+  expect(await bl("work", "show", spike, "--show-findings")).toMatchObject({
+    item: { findings: null },
+  });
+  await bl(...change);
 }, 30_000);
 
 // -- Private helpers --

@@ -97,8 +97,6 @@ export type Delivery =
 interface TaskBase extends ItemBase {
   /** Actionable leaf work. */
   kind: "task";
-  /** Conclusions, findings and references, not a transcript. */
-  notes: string | null;
   /** Attributed creation. */
   created: Creation;
   /** Resources recorded on this task, excluding inherited ones. */
@@ -128,9 +126,11 @@ interface RetainsCriteria {
   historicalCriteria: Criterion[];
 }
 
-/** Resolves uncertainty; the question is in the description and findings are in notes. */
+/** Resolves uncertainty; the question is in the description. */
 export interface Exploration extends TaskBase, RetainsCriteria {
   purpose: "exploration";
+  /** Answer to the question with its references; null until recorded. */
+  findings: string | null;
 }
 
 /** Carries out a change: code, merge, release or operations. */
@@ -252,7 +252,6 @@ interface CreateTask extends CreateBase {
   kind: "task";
   /** Required when repositories are configured; otherwise forbidden. */
   repos?: readonly string[] | undefined;
-  notes?: string | undefined;
   assignee?: string | undefined;
   audience?: Task["audience"] | undefined;
   origin?: Task["origin"] | undefined;
@@ -264,14 +263,15 @@ interface CreateTask extends CreateBase {
 
 export type CreateItem =
   | (CreateBase & { kind: "group" })
-  | (CreateTask & { purpose: "exploration" })
+  | (CreateTask & { purpose: "exploration"; findings?: string | undefined })
   | (CreateTask & { purpose: "implementation"; acceptanceCriteria?: string[] | undefined })
   | (CreateTask & { purpose: "review"; subject: string });
 
 export interface UpdateItem {
   title?: string | undefined;
   description?: string | undefined;
-  notes?: string | undefined;
+  /** Replaces an exploration's findings; "" removes them. */
+  findings?: string | undefined;
   /** Classify an older task or correct a purpose; criteria are always retained. */
   purpose?: Exclude<Purpose, "not-recorded"> | undefined;
   /** Subject of a review; required when the task becomes one. */
@@ -303,6 +303,12 @@ export interface DecideInput {
   rationale: string;
   /** Reviews of this task that informed the decision. */
   reviews?: string[] | undefined;
+}
+
+export interface AssessInput {
+  verdict: Verdict;
+  /** Why the subject earns this verdict. */
+  rationale: string;
 }
 
 interface SummaryBase {
@@ -458,6 +464,13 @@ export interface ReviewSubject {
   resources: SourcedResource[];
 }
 
+/** Read-only text kept from before purpose-specific records; never evidence of a decision. */
+export type HistoricalNote =
+  /** A task's retained `work/notes`. */
+  | { source: "work"; text: string }
+  /** A generic note node attached to the record; `node show ID` has its provenance. */
+  | { source: "graph"; id: string; at: string; text: string };
+
 export interface WorkDetail {
   item: WorkItem;
   context: Group[];
@@ -474,6 +487,8 @@ export interface WorkDetail {
   ready: boolean;
   history?:
     | {
+        /** Retained Work text first, then attached note nodes oldest first. */
+        notes: HistoricalNote[];
         assignments: Assignment[];
         criteria: { id: string; changes: CriterionChange[] }[];
         closures: Attribution[];
@@ -508,7 +523,7 @@ export interface WorkStore {
   /** Record the acceptance decision, or null to return it to pending. */
   decide(id: string, input: DecideInput | null, by?: string): Acceptance;
   /** Record the review verdict, or null to return it to pending. */
-  assess(id: string, verdict: Verdict | null, by?: string): Assessment;
+  assess(id: string, input: AssessInput | null, by?: string): Assessment;
   close(id: string, by?: string): WorkItem;
   abandon(id: string, reason: string, by?: string): AbandonmentResult;
   gates: {

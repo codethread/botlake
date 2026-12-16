@@ -881,7 +881,6 @@ export default {name:"help",activate(ctx){ctx.register(defineOp({name:"nested",i
         "archive",
         "burn",
         "list",
-        "note",
         "ready",
         "set-attributes",
         "show",

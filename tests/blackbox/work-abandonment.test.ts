@@ -53,7 +53,6 @@ const workItem = z.object({
   kind: z.string(),
   state: z.string(),
   revision: z.number(),
-  notes: z.string().nullable().optional(),
   assignment: z.unknown().nullable().optional(),
   acceptanceCriteria: z
     .array(
@@ -188,7 +187,6 @@ export const workflow = defineWorkflow({
         command: "show",
         id,
         showDescription: true,
-        showNotes: true,
         showCriteria: true,
         showHistory: true,
       });
@@ -343,7 +341,7 @@ export const workflow = defineWorkflow({
       .parse(
         await bl("work", { command: "claim", id: completed.id, assignee: "closer" }),
       ).assignment;
-    await bl("work", { command: "update", id: completed.id, notes: "Historical note" });
+    await bl("work", { command: "update", id: completed.id, description: "Historical note" });
     await bl("work", { command: "close", id: completed.id });
     const completedBefore = await showWork(completed.id);
     const gate = idResult.parse(

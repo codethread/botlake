@@ -34,6 +34,10 @@ All notable changes to Botlake CLI are documented in this file.
 
   Invalid graph inputs, such as a whitespace-only node title, have new diagnostic text. Error codes and structured details are unchanged.
 
+- Show node add in the bl usage example for --stdin (unrelea)
+
+  The usage example for --stdin and :stdin now pipes a title into bl node add, because Batteries no longer has a note command.
+
 ### Fixed
 
 - Allow lake configuration wrappers to delegate native activation (unrelea)

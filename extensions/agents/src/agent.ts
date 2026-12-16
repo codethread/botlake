@@ -75,7 +75,6 @@ export function registerAgent(ctx: Context, service: Agents): void {
         "Global --workspace selects the owner and its seats, while start's --cwd sets only the execution directory.",
         "Managed children inherit the owner's BL_WORKSPACE after cd. Use bl --workspace DEST agent start to record at DEST.",
         "Targets must be owned by the run's lake; imported references are read-only.",
-        "agent follow RUN_ID --from-workspace OWNER retains a summary.",
         "Wait, inspect activity and control the run at OWNER using its original ID.",
       ].join(" "),
       primer: [

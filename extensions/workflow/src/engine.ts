@@ -509,7 +509,6 @@ export function workflowService(ctx: Context, catalogue: Catalogue) {
             task.data.audience,
             task.data.origin,
             task.data.priority,
-            task.data.notes,
             task.data.attributes,
             task.data.repos,
           ].some((value) => value !== undefined)
@@ -1010,7 +1009,7 @@ function resolveGateProbe(run: Node, probes: ProbeDefinition[], key: string): st
 }
 
 function workerTask(meta: z.infer<typeof resolvedTaskSchema>): z.output<typeof createTaskInput> {
-  const { title, instructions, notes, assignee, audience, origin, priority } = meta;
+  const { title, instructions, assignee, audience, origin, priority } = meta;
   const { purpose, subject, acceptanceCriteria, repos } = meta;
   return parseInput(
     createTaskInput,
@@ -1018,7 +1017,6 @@ function workerTask(meta: z.infer<typeof resolvedTaskSchema>): z.output<typeof c
       kind: "task",
       title,
       description: instructions,
-      notes,
       assignee,
       audience,
       origin,

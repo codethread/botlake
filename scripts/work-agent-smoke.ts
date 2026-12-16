@@ -29,7 +29,6 @@ const taskDetail = z.object({
     kind: z.literal("task"),
     state: z.literal("open"),
     description: z.string().optional(),
-    notes: z.string().nullable().optional(),
     acceptanceCriteria: z.array(z.object({ condition: z.string() })).optional(),
     assignment: assignment.nullable(),
   }),
@@ -106,28 +105,35 @@ async function unavailable(): Promise<never> {
   throw new Error("This smoke must not execute a managed process");
 }
 
-function currentBinding(runtime: Runtime, task: string): z.output<typeof binding> {
-  const node = runtime.graph
+function findBinding(runtime: Runtime, task: string) {
+  return runtime.graph
     .all({ includeArchived: true })
     .find(
       (entry) =>
         entry.attributes[workAgentAttributes.binding] === true && bindingOf(entry).task === task,
     );
+}
+
+function requireBinding(runtime: Runtime, task: string) {
+  const node = findBinding(runtime, task);
   assert.ok(node !== undefined, `Missing binding for ${task}`);
-  return bindingOf(node);
+  return node;
+}
+
+function currentBinding(runtime: Runtime, task: string): z.output<typeof binding> {
+  return bindingOf(requireBinding(runtime, task));
 }
 
 function hasBinding(runtime: Runtime, task: string): boolean {
-  return runtime.graph
-    .all({ includeArchived: true })
-    .some(
-      (entry) =>
-        entry.attributes[workAgentAttributes.binding] === true && bindingOf(entry).task === task,
-    );
+  return findBinding(runtime, task) !== undefined;
 }
 
 function bindingOf(node: { attributes: Record<string, unknown> }): z.output<typeof binding> {
   return binding.parse(node.attributes[workAgentAttributes.value]);
+}
+
+function bindingWake(runtime: Runtime, node: string) {
+  return runtime.scheduler.pending().find((wake) => wake.key === `work-agents/${node}`);
 }
 
 async function directRuntime(
@@ -187,6 +193,52 @@ async function registerNative(
   );
 }
 
+async function registerRun(
+  runtime: Runtime,
+  session: string,
+  runId: string,
+  invocation: string,
+  cwd = process.cwd(),
+): Promise<z.output<typeof native>> {
+  return native.parse(
+    await runtime.invoke("agent", {
+      command: "native",
+      provider: "codex",
+      nativeSessionId: session,
+      cwd,
+      event: "agent-start",
+      runId,
+      invocation,
+    }),
+  );
+}
+
+function invocationOf(runtime: Runtime, run: string): string {
+  return z.string().parse(runtime.graph.show(run).attributes[agentAttributes.invocation]);
+}
+
+async function claimAs(
+  runtime: Runtime,
+  id: string,
+  assignee: string,
+  env: Record<string, string> = {},
+): Promise<z.output<typeof assignment>> {
+  return claim.parse(
+    await runtime.invoke("work", { command: "claim", id, assignee, by: assignee }, { env }),
+  ).assignment;
+}
+
+function bind(runtime: Runtime, task: string, run: string, token: string): Promise<unknown> {
+  return runtime.invoke("work-agent", { command: "bind", task, run, assignment: token });
+}
+
+async function assignmentOf(
+  runtime: Runtime,
+  id: string,
+): Promise<z.output<typeof assignment> | null> {
+  return taskDetail.parse(await runtime.invoke("work", { command: "show", id })).item.assignment;
+}
+
 async function directPhase(): Promise<string[]> {
   const dir = await mkdtemp(join(tmpdir(), "botlake-work-agent-smoke-"));
   const database = join(dir, "lake.sqlite");
@@ -205,14 +257,7 @@ async function directPhase(): Promise<string[]> {
     assert.equal(hasBinding(runtime, humanTask), false);
 
     const automatic = await createTask(runtime, "Automatically bind native assignment");
-    const automaticClaim = claim.parse(
-      await runtime.invoke("work", {
-        command: "claim",
-        id: automatic,
-        assignee: agent.identity,
-        by: agent.identity,
-      }),
-    ).assignment;
+    const automaticClaim = await claimAs(runtime, automatic, agent.identity);
     assert.deepEqual(currentBinding(runtime, automatic), {
       task: automatic,
       assignment: automaticClaim.id,
@@ -239,34 +284,15 @@ async function directPhase(): Promise<string[]> {
     );
 
     const wrongReference = await createTask(runtime, "Wrong run reference remains unbound");
-    const wrongReferenceClaim = claim.parse(
-      await runtime.invoke(
-        "work",
-        {
-          command: "claim",
-          id: wrongReference,
-          assignee: successor.identity,
-          by: successor.identity,
-        },
-        { env: { BL_RUN_REFERENCE: `${agent.runId}:wrong-invocation` } },
-      ),
-    ).assignment;
-    assert.equal(hasBinding(runtime, wrongReference), false);
-    await runtime.invoke("work-agent", {
-      command: "bind",
-      task: wrongReference,
-      run: successor.runId,
-      assignment: wrongReferenceClaim.id,
+    const wrongReferenceClaim = await claimAs(runtime, wrongReference, successor.identity, {
+      BL_RUN_REFERENCE: `${agent.runId}:wrong-invocation`,
     });
+    assert.equal(hasBinding(runtime, wrongReference), false);
+    await bind(runtime, wrongReference, successor.runId, wrongReferenceClaim.id);
     assert.equal(currentBinding(runtime, wrongReference).run, successor.runId);
 
     const unmatched = await createTask(runtime, "Unknown assignee remains unbound");
-    await runtime.invoke("work", {
-      command: "claim",
-      id: unmatched,
-      assignee: "unregistered-agent",
-      by: "unregistered-agent",
-    });
+    await claimAs(runtime, unmatched, "unregistered-agent");
     assert.equal(hasBinding(runtime, unmatched), false);
 
     const prerequisite = await createTask(runtime, "Prerequisite");
@@ -274,24 +300,11 @@ async function directPhase(): Promise<string[]> {
 
     const observed = await createTask(runtime, "Observe at expiry", {
       description: "keep this brief",
-      notes: "keep this finding",
       acceptanceCriteria: ["keep this criterion"],
       prerequisites: [prerequisite],
     });
-    const observedClaim = claim.parse(
-      await runtime.invoke("work", {
-        command: "claim",
-        id: observed,
-        assignee: agent.identity,
-        by: agent.identity,
-      }),
-    ).assignment;
-    await runtime.invoke("work-agent", {
-      command: "bind",
-      task: observed,
-      run: agent.runId,
-      assignment: observedClaim.id,
-    });
+    const observedClaim = await claimAs(runtime, observed, agent.identity);
+    await bind(runtime, observed, agent.runId, observedClaim.id);
     await runtime.invoke(
       "work-agent",
       { command: "heartbeat", task: observed, run: agent.runId, assignment: observedClaim.id },
@@ -323,10 +336,8 @@ async function directPhase(): Promise<string[]> {
     await runtime.stop();
     runtime = await directRuntime(database, clock, gate);
     const beforeObservation = currentBinding(runtime, observed);
-    const observedBinding = bindingNode(runtime, observed);
-    const oldWake = runtime.scheduler
-      .pending()
-      .find((wake) => wake.key === `work-agents/${observedBinding}`);
+    const observedBinding = requireBinding(runtime, observed).id;
+    const oldWake = bindingWake(runtime, observedBinding);
     assert.ok(oldWake !== undefined, "Restart did not restore the durable heartbeat wake");
     assert.equal(oldWake.at, beforeObservation.heartbeatAt + 1000);
 
@@ -361,69 +372,38 @@ async function directPhase(): Promise<string[]> {
       reason: "handoff",
       by: "smoke",
     });
-    const newClaim = claim.parse(
-      await runtime.invoke("work", {
-        command: "claim",
-        id: observed,
-        assignee: successor.identity,
-        by: successor.identity,
-      }),
-    ).assignment;
-    const staleWake = runtime.scheduler
-      .pending()
-      .find((wake) => wake.key === `work-agents/${observedBinding}`);
+    const newClaim = await claimAs(runtime, observed, successor.identity);
+    const staleWake = bindingWake(runtime, observedBinding);
     assert.ok(
       staleWake !== undefined,
       "Expected the old binding wake to remain fenced by its assignment token",
     );
     clock.advance(staleWake.at);
     await runtime.drain();
-    assert.equal(
-      taskDetail.parse(await runtime.invoke("work", { command: "show", id: observed })).item
-        .assignment?.id,
-      newClaim.id,
-    );
+    assert.equal((await assignmentOf(runtime, observed))?.id, newClaim.id);
     assert.equal(currentBinding(runtime, observed).status, "superseded");
 
     const expiring = await createTask(runtime, "Release only the matching token", {
       description: "retained description",
-      notes: "retained notes",
       acceptanceCriteria: ["retained criterion"],
       prerequisites: [prerequisite],
     });
-    const expiringClaim = claim.parse(
-      await runtime.invoke("work", {
-        command: "claim",
-        id: expiring,
-        assignee: agent.identity,
-        by: agent.identity,
-      }),
-    ).assignment;
-    await runtime.invoke("work-agent", {
-      command: "bind",
-      task: expiring,
-      run: agent.runId,
-      assignment: expiringClaim.id,
-    });
-    const expiringBinding = bindingNode(runtime, expiring);
-    const expiryWake = runtime.scheduler
-      .pending()
-      .find((wake) => wake.key === `work-agents/${expiringBinding}`);
+    const expiringClaim = await claimAs(runtime, expiring, agent.identity);
+    await bind(runtime, expiring, agent.runId, expiringClaim.id);
+    const expiringBinding = requireBinding(runtime, expiring).id;
+    const expiryWake = bindingWake(runtime, expiringBinding);
     assert.ok(expiryWake !== undefined, "Missing liveness wake");
     clock.advance(expiryWake.at);
     await runtime.drain();
     assert.equal(
-      taskDetail.parse(await runtime.invoke("work", { command: "show", id: expiring })).item
-        .assignment?.id,
+      (await assignmentOf(runtime, expiring))?.id,
       expiringClaim.id,
       "A quiet native session has not supplied evidence of exit",
     );
     const queuedEnd = gate.pause();
     const endRegistration = registerNative(runtime, "direct-agent", "agent", "session-end");
     await queuedEnd;
-    const recheck = runtime.scheduler
-      .pending()
-      .find((wake) => wake.key === `work-agents/${expiringBinding}`);
+    const recheck = bindingWake(runtime, expiringBinding);
     assert.ok(recheck !== undefined, "An uncertain session should remain scheduled for recheck");
     clock.advance(recheck.at);
     try {
@@ -438,14 +418,12 @@ async function directPhase(): Promise<string[]> {
         command: "show",
         id: expiring,
         showDescription: true,
-        showNotes: true,
         showCriteria: true,
         showHistory: true,
       }),
     );
     assert.equal(released.item.assignment, null);
     assert.equal(released.item.description, "retained description");
-    assert.equal(released.item.notes, "retained notes");
     assert.equal(released.item.acceptanceCriteria?.[0]?.condition, "retained criterion");
     assert.deepEqual(
       released.prerequisites.map(({ id }) => id),
@@ -456,22 +434,14 @@ async function directPhase(): Promise<string[]> {
     const endedTask = await createTask(runtime, "Cannot bind an ended session", {
       assignee: agent.identity,
     });
-    const endedAssignment = taskDetail.parse(
-      await runtime.invoke("work", { command: "show", id: endedTask }),
-    ).item.assignment;
+    const endedAssignment = await assignmentOf(runtime, endedTask);
     assert.ok(endedAssignment !== null);
     await assert.rejects(
-      runtime.invoke("work-agent", {
-        command: "bind",
-        task: endedTask,
-        run: agent.runId,
-        assignment: endedAssignment.id,
-      }),
+      bind(runtime, endedTask, agent.runId, endedAssignment.id),
       /has not ended/u,
     );
     assert.equal(
-      taskDetail.parse(await runtime.invoke("work", { command: "show", id: endedTask })).item
-        .assignment?.id,
+      (await assignmentOf(runtime, endedTask))?.id,
       endedAssignment.id,
       "Rejected ended-session binding must leave assignment intact",
     );
@@ -480,35 +450,18 @@ async function directPhase(): Promise<string[]> {
       audience: "HITL",
       assignee: agent.identity,
     });
-    const hitlAssignment = taskDetail.parse(
-      await runtime.invoke("work", { command: "show", id: hitl }),
-    ).item.assignment;
+    const hitlAssignment = await assignmentOf(runtime, hitl);
     assert.ok(hitlAssignment !== null);
-    await assert.rejects(
-      runtime.invoke("work-agent", {
-        command: "bind",
-        task: hitl,
-        run: successor.runId,
-        assignment: hitlAssignment.id,
-      }),
-      /AFK/u,
-    );
+    await assert.rejects(bind(runtime, hitl, successor.runId, hitlAssignment.id), /AFK/u);
 
     const human = await registerNative(runtime, "direct-human", "human");
     const humanAudience = await createTask(runtime, "Human-audience native", {
       assignee: human.identity,
     });
-    const humanAssignment = taskDetail.parse(
-      await runtime.invoke("work", { command: "show", id: humanAudience }),
-    ).item.assignment;
+    const humanAssignment = await assignmentOf(runtime, humanAudience);
     assert.ok(humanAssignment !== null);
     await assert.rejects(
-      runtime.invoke("work-agent", {
-        command: "bind",
-        task: humanAudience,
-        run: human.runId,
-        assignment: humanAssignment.id,
-      }),
+      bind(runtime, humanAudience, human.runId, humanAssignment.id),
       /agent-audience/u,
     );
 
@@ -516,11 +469,7 @@ async function directPhase(): Promise<string[]> {
       audience: "HITL",
       assignee: "human-owner",
     });
-    assert.equal(
-      taskDetail.parse(await runtime.invoke("work", { command: "show", id: untouched })).item
-        .assignment?.assignee,
-      "human-owner",
-    );
+    assert.equal((await assignmentOf(runtime, untouched))?.assignee, "human-owner");
     assert.deepEqual(runtime.errors, []);
     return [
       "automatic native binding and exact-reference rejection",
@@ -611,7 +560,11 @@ async function managedPhase(): Promise<string[]> {
         requires: ["work", "agents", "identity", "smoke-native-observation-gate"],
       },
     ]);
-    async function beginManagedTask(session: string, bind = true, automatic = false) {
+    async function exitWith(code: number) {
+      fact = { ...currentFact(), phase: "terminal", exit: { code, signal: null } };
+      await runtime.invoke("agent", { command: "reconcile" });
+    }
+    async function beginManagedTask(session: string, manualBind = true, automatic = false) {
       sessionId = session;
       const started = identifier.parse(
         await runtime.invoke("agent", {
@@ -621,47 +574,16 @@ async function managedPhase(): Promise<string[]> {
           prompt: "Wait quietly",
         }),
       );
-      const row = z
-        .object({ attributes: z.record(z.string(), z.json()) })
-        .parse(runtime.graph.show(started.id));
-      const invocation = z.string().parse(row.attributes[agentAttributes.invocation]);
-      const registered = native.parse(
-        await runtime.invoke("agent", {
-          command: "native",
-          provider: "codex",
-          nativeSessionId: session,
-          cwd: process.cwd(),
-          event: "agent-start",
-          runId: started.id,
-          invocation,
-        }),
-      );
+      const invocation = invocationOf(runtime, started.id);
+      const registered = await registerRun(runtime, session, started.id, invocation);
       const task = await createTask(runtime, session);
-      const assigned = claim.parse(
-        await runtime.invoke(
-          "work",
-          {
-            command: "claim",
-            id: task,
-            assignee: registered.identity,
-            by: registered.identity,
-          },
-          {
-            env: automatic
-              ? {
-                  BL_RUN_REFERENCE: `${started.id}:${invocation}`,
-                }
-              : {},
-          },
-        ),
-      ).assignment;
-      if (bind)
-        await runtime.invoke("work-agent", {
-          command: "bind",
-          task,
-          run: started.id,
-          assignment: assigned.id,
-        });
+      const assigned = await claimAs(
+        runtime,
+        task,
+        registered.identity,
+        automatic ? { BL_RUN_REFERENCE: `${started.id}:${invocation}` } : {},
+      );
+      if (manualBind) await bind(runtime, task, started.id, assigned.id);
       await runtime.drain();
       return {
         task,
@@ -697,8 +619,7 @@ async function managedPhase(): Promise<string[]> {
         lifecycleStatus.parse(await runtime.invoke("agent", { command: "retry", id: failed.id })),
         { id: failed.id, state: "running", substatus: "pending", settled: false },
       );
-      fact = { ...currentFact(), phase: "terminal", exit: { code: 0, signal: null } };
-      await runtime.invoke("agent", { command: "reconcile" });
+      await exitWith(0);
     }
     const managed = await beginManagedTask("managed-smoke", false, true);
     const { task, assigned } = managed;
@@ -718,25 +639,14 @@ async function managedPhase(): Promise<string[]> {
     clock.advance(60_000);
     await runtime.drain();
     assert.equal(
-      taskDetail.parse(
-        await runtime.invoke("work", {
-          command: "show",
-          id: task,
-        }),
-      ).item.assignment?.id,
+      (await assignmentOf(runtime, task))?.id,
       assigned.id,
       "A quiet managed process must retain ownership",
     );
-    fact = { ...currentFact(), phase: "terminal", exit: { code: 0, signal: null } };
-    await runtime.invoke("agent", { command: "reconcile" });
+    await exitWith(0);
     await runtime.drain();
     assert.equal(
-      taskDetail.parse(
-        await runtime.invoke("work", {
-          command: "show",
-          id: task,
-        }),
-      ).item.assignment,
+      await assignmentOf(runtime, task),
       null,
       "Confirmed managed exit releases ownership without an exit hook",
     );
@@ -744,10 +654,9 @@ async function managedPhase(): Promise<string[]> {
     // A committed settlement remains valid even if retry replaces the current run before delivery.
     succeeds = false;
     const retrying = await beginManagedTask("managed-retry");
-    fact = { ...currentFact(), phase: "terminal", exit: { code: 1, signal: null } };
     const queuedSettlement = gate.pause();
     try {
-      await runtime.invoke("agent", { command: "reconcile" });
+      await exitWith(1);
       await queuedSettlement;
       await runtime.invoke("agent", { command: "retry", id: retrying.runId });
     } finally {
@@ -755,79 +664,34 @@ async function managedPhase(): Promise<string[]> {
     }
     await runtime.drain();
     assert.equal(
-      taskDetail.parse(
-        await runtime.invoke("work", {
-          command: "show",
-          id: retrying.task,
-        }),
-      ).item.assignment,
+      await assignmentOf(runtime, retrying.task),
       null,
       "Retry must not erase a queued settlement's release evidence",
     );
     assert.equal(currentBinding(runtime, retrying.task).status, "released");
 
     // The retried invocation can acquire a fresh token; the previous binding cannot strand it.
-    const retriedRow = z
-      .object({ attributes: z.record(z.string(), z.json()) })
-      .parse(runtime.graph.show(retrying.runId));
-    assert.notEqual(retriedRow.attributes[agentAttributes.invocation], retrying.invocation);
-    await runtime.invoke("agent", {
-      command: "native",
-      provider: "codex",
-      nativeSessionId: sessionId,
-      cwd: process.cwd(),
-      event: "agent-start",
-      runId: retrying.runId,
-      invocation: retriedRow.attributes[agentAttributes.invocation],
-    });
-    const retriedClaim = claim.parse(
-      await runtime.invoke("work", {
-        command: "claim",
-        id: retrying.task,
-        assignee: retrying.identity,
-        by: retrying.identity,
-      }),
-    ).assignment;
-    await runtime.invoke("work-agent", {
-      command: "bind",
-      task: retrying.task,
-      run: retrying.runId,
-      assignment: retriedClaim.id,
-    });
+    const retriedInvocation = invocationOf(runtime, retrying.runId);
+    assert.notEqual(retriedInvocation, retrying.invocation);
+    await registerRun(runtime, sessionId, retrying.runId, retriedInvocation);
+    const retriedClaim = await claimAs(runtime, retrying.task, retrying.identity);
+    await bind(runtime, retrying.task, retrying.runId, retriedClaim.id);
     succeeds = true;
-    fact = { ...currentFact(), phase: "terminal", exit: { code: 0, signal: null } };
-    await runtime.invoke("agent", { command: "reconcile" });
+    await exitWith(0);
     await runtime.drain();
-    assert.equal(
-      taskDetail.parse(
-        await runtime.invoke("work", {
-          command: "show",
-          id: retrying.task,
-        }),
-      ).item.assignment,
-      null,
-    );
+    assert.equal(await assignmentOf(runtime, retrying.task), null);
 
     // Cancellation may be observed before binding; uncertain custody must still be bindable.
     // Delayed V1 settlement must not release a fresh V2 assignment on the same run.
     succeeds = false;
     const rebound = await beginManagedTask("managed-rebound");
-    fact = { ...currentFact(), phase: "terminal", exit: { code: 1, signal: null } };
     const delayedSettlement = gate.pause();
     let freshAssignment: z.output<typeof assignment>;
     try {
-      await runtime.invoke("agent", { command: "reconcile" });
+      await exitWith(1);
       await delayedSettlement;
       await runtime.invoke("agent", { command: "retry", id: rebound.runId });
-      await runtime.invoke("agent", {
-        command: "native",
-        provider: "codex",
-        nativeSessionId: sessionId,
-        cwd: process.cwd(),
-        event: "agent-start",
-        runId: rebound.runId,
-        invocation: runtime.graph.show(rebound.runId).attributes[agentAttributes.invocation],
-      });
+      await registerRun(runtime, sessionId, rebound.runId, invocationOf(runtime, rebound.runId));
       await runtime.invoke("work", {
         command: "release",
         id: rebound.task,
@@ -835,33 +699,19 @@ async function managedPhase(): Promise<string[]> {
         reason: "handoff before queued settlement",
         by: rebound.identity,
       });
-      freshAssignment = claim.parse(
-        await runtime.invoke("work", {
-          command: "claim",
-          id: rebound.task,
-          assignee: rebound.identity,
-          by: rebound.identity,
-        }),
-      ).assignment;
-      await runtime.invoke("work-agent", {
-        command: "bind",
-        task: rebound.task,
-        run: rebound.runId,
-        assignment: freshAssignment.id,
-      });
+      freshAssignment = await claimAs(runtime, rebound.task, rebound.identity);
+      await bind(runtime, rebound.task, rebound.runId, freshAssignment.id);
     } finally {
       gate.resume();
     }
     await runtime.drain();
     assert.equal(
-      taskDetail.parse(await runtime.invoke("work", { command: "show", id: rebound.task })).item
-        .assignment?.id,
+      (await assignmentOf(runtime, rebound.task))?.id,
       freshAssignment.id,
       "An old settlement event cannot supersede the latest invocation's binding",
     );
     succeeds = true;
-    fact = { ...currentFact(), phase: "terminal", exit: { code: 0, signal: null } };
-    await runtime.invoke("agent", { command: "reconcile" });
+    await exitWith(0);
     await runtime.drain();
 
     const uncertain = await beginManagedTask("managed-uncertain", false);
@@ -875,21 +725,8 @@ async function managedPhase(): Promise<string[]> {
       runtime.invoke("agent", { command: "retry", id: uncertain.runId }),
       /settled/u,
     );
-    await runtime.invoke("work-agent", {
-      command: "bind",
-      task: uncertain.task,
-      run: uncertain.runId,
-      assignment: uncertain.assigned.id,
-    });
-    assert.equal(
-      taskDetail.parse(
-        await runtime.invoke("work", {
-          command: "show",
-          id: uncertain.task,
-        }),
-      ).item.assignment?.id,
-      uncertain.assigned.id,
-    );
+    await bind(runtime, uncertain.task, uncertain.runId, uncertain.assigned.id);
+    assert.equal((await assignmentOf(runtime, uncertain.task))?.id, uncertain.assigned.id);
     fact = {
       ...fact,
       cancellation: { reason: "cancel", stop: "observed" },
@@ -898,18 +735,11 @@ async function managedPhase(): Promise<string[]> {
     await runtime.invoke("agent", { command: "reconcile" });
     await runtime.drain();
     assert.equal(
-      taskDetail.parse(
-        await runtime.invoke("work", {
-          command: "show",
-          id: uncertain.task,
-        }),
-      ).item.assignment,
+      await assignmentOf(runtime, uncertain.task),
       null,
       "A late binding must release when previously uncertain custody settles",
     );
-    const uncertainResult = z
-      .object({ attributes: z.record(z.string(), z.json()) })
-      .parse(runtime.graph.show(uncertain.runId));
+    const uncertainResult = runtime.graph.show(uncertain.runId);
     assert.equal(uncertainResult.attributes[agentAttributes.sessionConfirmed], true);
     assert.equal(uncertainResult.attributes[agentAttributes.error], undefined);
 
@@ -918,8 +748,7 @@ async function managedPhase(): Promise<string[]> {
     await runtime.invoke("agent", { command: "reconcile" });
     await runtime.drain();
     assert.equal(
-      taskDetail.parse(await runtime.invoke("work", { command: "show", id: unconfirmed.task })).item
-        .assignment?.id,
+      (await assignmentOf(runtime, unconfirmed.task))?.id,
       unconfirmed.assigned.id,
       "Missing exit evidence must retain ownership",
     );
@@ -927,12 +756,10 @@ async function managedPhase(): Promise<string[]> {
       runtime.invoke("agent", { command: "retry", id: unconfirmed.runId }),
       /settled/u,
     );
-    fact = { ...fact, exit: { code: 0, signal: null } };
-    await runtime.invoke("agent", { command: "reconcile" });
+    await exitWith(0);
     await runtime.drain();
     assert.equal(
-      taskDetail.parse(await runtime.invoke("work", { command: "show", id: unconfirmed.task })).item
-        .assignment,
+      await assignmentOf(runtime, unconfirmed.task),
       null,
       "An observed exit must settle previously unconfirmed custody",
     );
@@ -1008,32 +835,14 @@ async function missedSettlementPhase(): Promise<string[]> {
         prompt: "Original invocation",
       }),
     );
-    const invocation = z
-      .string()
-      .parse(runtime.graph.show(started.id).attributes[agentAttributes.invocation]);
-    const registered = native.parse(
-      await runtime.invoke("agent", {
-        command: "native",
-        provider: "codex",
-        nativeSessionId: "missed-settlement",
-        cwd: dir,
-        event: "agent-start",
-        runId: started.id,
-        invocation,
-      }),
-    );
+    const invocation = invocationOf(runtime, started.id);
+    const registered = await registerRun(runtime, "missed-settlement", started.id, invocation, dir);
     const task = await createTask(runtime, "Recover a missed settlement", {
       assignee: registered.identity,
     });
-    const assigned = taskDetail.parse(await runtime.invoke("work", { command: "show", id: task }))
-      .item.assignment;
+    const assigned = await assignmentOf(runtime, task);
     assert.ok(assigned !== null);
-    await runtime.invoke("work-agent", {
-      command: "bind",
-      task,
-      run: started.id,
-      assignment: assigned.id,
-    });
+    await bind(runtime, task, started.id, assigned.id);
     await runtime.drain();
     await runtime.stop();
 
@@ -1043,21 +852,14 @@ async function missedSettlementPhase(): Promise<string[]> {
     fact = { ...fact, phase: "terminal", exit: { code: 1, signal: null } };
     await runtime.invoke("agent", { command: "reconcile" });
     await runtime.invoke("agent", { command: "retry", id: started.id });
-    assert.notEqual(
-      runtime.graph.show(started.id).attributes[agentAttributes.invocation],
-      invocation,
-    );
-    assert.equal(
-      taskDetail.parse(await runtime.invoke("work", { command: "show", id: task })).item.assignment
-        ?.id,
-      assigned.id,
-    );
+    assert.notEqual(invocationOf(runtime, started.id), invocation);
+    assert.equal((await assignmentOf(runtime, task))?.id, assigned.id);
     await runtime.stop();
 
     runtime = await open(true);
     await runtime.drain();
     assert.equal(
-      taskDetail.parse(await runtime.invoke("work", { command: "show", id: task })).item.assignment,
+      await assignmentOf(runtime, task),
       null,
       "Restart must recover an old binding even after retry clears native identity",
     );
@@ -1068,17 +870,6 @@ async function missedSettlementPhase(): Promise<string[]> {
     await runtime?.stop();
     await rm(dir, { recursive: true, force: true });
   }
-}
-
-function bindingNode(runtime: Runtime, task: string): string {
-  const node = runtime.graph
-    .all({ includeArchived: true })
-    .find(
-      (entry) =>
-        entry.attributes[workAgentAttributes.binding] === true && bindingOf(entry).task === task,
-    );
-  assert.ok(node !== undefined, `Missing binding node for ${task}`);
-  return node.id;
 }
 
 async function packagedPhase(): Promise<string[]> {
@@ -1207,7 +998,6 @@ export default workAgents({ checkIntervalMs: 60000 });\n`,
         command: "show",
         id: target,
         showDescription: true,
-        showNotes: true,
         showCriteria: true,
         showHistory: true,
       }),

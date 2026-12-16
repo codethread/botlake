@@ -62,12 +62,6 @@ const inputSchema = z.compile(
     z.strictObject({ command: z.literal("ready"), ...selection }),
     z.strictObject({ command: z.literal("supersede"), id, replacement: id }),
     z.strictObject({ command: z.literal("burn"), ids: z.array(id).min(1) }),
-    z.strictObject({
-      command: z.literal("note"),
-      id,
-      text: id,
-      attributes: attributesSchema.optional(),
-    }),
     z.strictObject({ command: z.literal("archive"), id, keys: z.array(id).min(1) }),
     z.strictObject({ command: z.literal("subgraph"), id, relation: id.optional(), ...readOptions }),
   ]),
@@ -105,7 +99,7 @@ export function registerNode(ctx: Context): void {
         ],
         commands: {
           add: {
-            description: "Create a node, then use its returned id for notes, edges and updates",
+            description: "Create a node, then use its returned id for edges and updates",
             examples: ['bl node add "Investigate issue" --attributes \'{"priority":"p2"}\''],
             positionals: [{ name: "title", type: "string", required: true }],
             flags: {
@@ -217,18 +211,6 @@ export function registerNode(ctx: Context): void {
             examples: ["bl node burn ID"],
             positionals: [{ name: "ids", type: "string", multiple: true, required: true }],
           },
-          note: {
-            description: [
-              "Attach a note node via a notes edge; its text and timestamp cannot change.",
-              "Use --stdin and :stdin for multiline text.",
-            ].join(" "),
-            examples: ["printf 'Investigation notes' | bl --stdin node note ID :stdin"],
-            positionals: [
-              { name: "id", type: "string", required: true },
-              { name: "text", type: "string", required: true },
-            ],
-            flags: { attributes: { type: "json" } },
-          },
           archive: {
             description:
               "Hide keys from hot selection without deleting them; note text cannot be archived. Read with --include-archived",
@@ -304,8 +286,6 @@ function handleNode(input: NodeInput, ctx: Context): unknown {
       return ctx.graph.supersede(input.id, input.replacement);
     case "burn":
       return ctx.graph.burn(input.ids);
-    case "note":
-      return ctx.graph.note(input.id, input.text, input.attributes);
     case "archive":
       return ctx.graph.archive(input.id, input.keys);
     case "subgraph": {

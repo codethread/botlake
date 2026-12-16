@@ -497,10 +497,8 @@ export function cron(options: { jobs: Job[]; actions: Record<string, Action> }):
             "Unchanged definitions retain cadence, and retries accumulate attempts on the same occurrence.",
             "A disabled job retains its last nextAt, which is not a scheduled firing.",
           ].join(" "),
-          primer: [
-            "Check schedules with bl cron status and outcomes with bl cron history --job JOB_ID.",
+          primer:
             "Recovery is at least once, so deduplicate external effects using the occurrence id.",
-          ].join(" "),
           input: commandSchema,
           jsonSchema: { input: commandSchema, output: jsonSchema },
           output: jsonSchema,

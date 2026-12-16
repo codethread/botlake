@@ -199,7 +199,6 @@ function gateOperation(probes: Map<string, ProbeDefinition>, service: GateServic
     primer: [
       "When work is blocked on a machine-checkable condition, run bl gate create TITLE --probe KEY --dependent TASK.",
       "Find probe keys with bl gate probes. The dependent waits while the gate is open.",
-      "An exhausted gate needs retry, clear or dismissal.",
     ].join(" "),
     cli: {
       description: "Manage machine-checked Work gates",

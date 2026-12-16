@@ -96,11 +96,7 @@ export function workAgents(raw: WorkAgentsOptions): Extension {
             "Settled managed custody or a native session-end observation releases only that token.",
             "Silence triggers rechecking, never release; HITL assignments never bind.",
           ].join(" "),
-          primer: [
-            "AFK claims bind to your run when Agents can verify it; otherwise the task stays assigned but unbound.",
-            "Reclaiming as the same owner retries enrollment.",
-            "Use explicit bind or heartbeat only with the current assignment token and matching registered identity.",
-          ].join(" "),
+          primer: "Reclaim as the same owner to retry enrollment before binding manually.",
           cli: {
             description: "Bind or refresh verified Work-to-agent liveness",
             examples: [

@@ -31,7 +31,7 @@ import {
   updateInput,
 } from "./store.ts";
 import { treeInput } from "./topology.ts";
-import type { Resource, ReviewSubject, Task, WorkDetail, WorkItem, WorkStore } from "./types.ts";
+import type { Resource, ReviewSubject, WorkDetail, WorkItem, WorkStore } from "./types.ts";
 
 export {
   workAbandonment,
@@ -99,6 +99,7 @@ export type {
   GatePolicy,
   GateStatus,
   Group,
+  HistoricalNote,
   Implementation,
   ListOptions,
   Page,
@@ -122,18 +123,16 @@ export type {
   WorkTopologyOptions,
 } from "./types.ts";
 
-export const brief = [
-  "Use Botlake to track tasks, shared context groups, and machine-checked gates.",
-  "Before tracking work, run `bl prime work` once per session.",
-  "When work is blocked on a machine-checkable condition, create a gate with `bl gate create … --dependent TASK`.",
-].join("\n");
+export const brief =
+  "Use Botlake to track tasks, shared context groups, and machine-checked gates.";
 
 const about = [
   "Tasks express work, groups supply shared context, and gates evaluate trusted configured probes.",
-  "An exploration resolves uncertainty and its notes hold the findings.",
+  "An exploration resolves uncertainty and records findings.",
   "An implementation carries out a change, including merges, releases and operations, and owns criteria, delivery and acceptance.",
   "A review assesses its subject, whose criteria, delivery and resources are read there rather than copied.",
-  "Description is the brief, notes hold conclusions, and any criteria must be resolved before closure.",
+  "Description is the brief, and any criteria must be resolved before closure.",
+  "Notes recorded before this version are read with show --show-history.",
   "Delivery, review verdict, acceptance and closure are separate facts: none is inferred from another.",
   "Closing a review requires a verdict, including changes-needed or cannot-assess. Closing an implementation does not require acceptance.",
   "A review's subject does not affect readiness; make the implementation depend on the review, never the reverse.",
@@ -180,13 +179,14 @@ const createTask = {
 const deliver = { command: z.literal("deliver"), ...item, ...attribution };
 const [snapshot, change, version, unversioned] = deliverInput.shape.revision.options;
 const decide = { command: z.literal("decide"), ...item };
+const assess = { command: z.literal("assess"), ...item };
 const topologyInput = treeInput.extend({ format: z.enum(["json", "text"]).optional() });
 const linkInput = { from: text, to: text, relation, toWorkspace: text.optional() };
 const showInput = z.strictObject({
   command: z.literal("show"),
   ...item,
   showDescription: z.boolean().default(false),
-  showNotes: z.boolean().default(false),
+  showFindings: z.boolean().default(false),
   showCriteria: z.boolean().default(false),
   showContext: z.boolean().default(false),
   showHistory: z.boolean().default(false),
@@ -291,12 +291,10 @@ const input = z.compile(
       decideInput.extend({ ...decide, ...attribution }),
       z.strictObject({ ...decide, decision: z.literal("pending") }),
     ]),
-    z.strictObject({
-      command: z.literal("assess"),
-      ...item,
-      verdict: z.enum([...verdictSchema.options, "pending"]),
-      ...attribution,
-    }),
+    z.discriminatedUnion("verdict", [
+      z.strictObject({ ...assess, verdict: verdictSchema, rationale: text, ...attribution }),
+      z.strictObject({ ...assess, verdict: z.literal("pending"), ...attribution }),
+    ]),
     z.discriminatedUnion("operation", [
       z.strictObject({
         command: z.literal("criterion"),
@@ -367,17 +365,17 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
             "Claim before starting; a claim reserves responsibility, not proof of execution.",
             "When blocked on a machine-checkable condition, create a gate with bl gate create … --dependent TASK.",
             "New scope is new work, so create a task rather than widening the current one.",
-            "Give each task its purpose: exploration finds out, implementation changes something, review assesses another task.",
+            "Give each task its purpose; an exploration records its answer with --findings.",
             ...(hasRepos
               ? ["Every new task needs --repo KEY; see bl about work for exact keys."]
               : []),
             "Record worktrees, branches, PRs and plans with work resource add, not in prose.",
             "After changing something, record the revision with work deliver.",
             "To hand off for review, create it with --purpose review --subject TASK --dependent TASK, then release your assignment.",
-            "To review, put findings in notes, record a verdict with work assess, then close the review even if negative.",
+            "Record a review verdict and rationale with work assess. Negative reviews can also close.",
             "Ready again does not mean approved: read the reviews in work show, then rework or record work decide.",
             "When creating a task, set --complexity, --scale and --precedent if you can judge them; leave unset otherwise.",
-            "Record a concise outcome in notes. Close the task once its outcome is met, unless asked only to report.",
+            "Close the task once its outcome is met, unless asked only to report.",
             "Use work abandon ID --reason TEXT to withdraw work without claiming success.",
           ].join(" "),
           cli: {
@@ -424,7 +422,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                       "Task under review; required for reviews. It is not a prerequisite",
                   },
                   description: { type: "string", description: "Local brief (default empty)" },
-                  notes: { type: "string", description: "Initial task findings (default absent)" },
+                  findings: { type: "string", description: "Exploration findings (default none)" },
                   parent: {
                     type: "string",
                     description: "Context group; omitted leaves this item at the root",
@@ -474,7 +472,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                 description:
                   "Return metadata, counts, resources, reviews, participants and links; a review includes its subject",
                 examples: [
-                  "bl work show TASK --show-description --show-notes --show-criteria",
+                  "bl work show TASK --show-description --show-findings --show-criteria",
                   "bl work show GROUP --show-context --limit 50",
                 ],
                 positionals: [{ name: "id", type: "string", required: true }],
@@ -485,11 +483,11 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                     description:
                       "Include the local brief, and the subject's for a review (default false)",
                   },
-                  "show-notes": {
-                    key: "showNotes",
+                  "show-findings": {
+                    key: "showFindings",
                     type: "boolean",
                     description:
-                      "Include task findings, and the subject's for a review (default false)",
+                      "Include exploration findings, and the subject's for a review (default false)",
                   },
                   "show-criteria": {
                     key: "showCriteria",
@@ -507,7 +505,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                     key: "showHistory",
                     type: "boolean",
                     description:
-                      "Include assignment, criterion, closure and recovery history (default false)",
+                      "Include assignment, criterion, closure, recovery and note history (default false)",
                   },
                   "show-gate-config": {
                     key: "showGateConfig",
@@ -529,11 +527,11 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
               update: {
                 description:
                   (hasRepos
-                    ? "Edit open items, or notes, repositories and a missing purpose on closed tasks"
-                    : "Edit open items, or notes and a missing purpose on closed tasks") +
+                    ? "Edit open items, or findings, repositories and a missing purpose on closed tasks"
+                    : "Edit open items, or findings and a missing purpose on closed tasks") +
                   "; returns id and revision",
                 examples: [
-                  'bl work update TASK --notes "Findings and references"',
+                  'bl work update TASK --findings "Answer and references"',
                   "bl work update OLD_TASK --purpose implementation",
                 ],
                 positionals: [{ name: "id", type: "string", required: true }],
@@ -544,7 +542,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                     "Replace task repositories, even when closed; repeat for each key",
                   ),
                   description: { type: "string", description: "Replace local brief" },
-                  notes: { type: "string", description: "Replace task findings" },
+                  findings: { type: "string", description: 'Replace findings; "" clears them' },
                   purpose: {
                     type: "string",
                     description:
@@ -647,7 +645,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                   search: {
                     type: "string",
                     description:
-                      "Match local title, description, notes and own resources, and remote titles; view=all includes closed",
+                      "Match local title, description, findings, retained notes and own resources, and remote titles; view=all includes closed",
                   },
                   limit: {
                     type: "number",
@@ -853,9 +851,8 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                 },
               },
               assess: {
-                description:
-                  "Record a review's verdict; findings belong in its notes and closing it is separate",
-                examples: ["bl work assess REVIEW changes-needed"],
+                description: "Record a review's verdict and rationale; closing it is separate",
+                examples: ['bl work assess REVIEW changes-needed --rationale "Breaks the API"'],
                 positionals: [
                   { name: "id", type: "string", required: true },
                   {
@@ -866,6 +863,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                   },
                 ],
                 flags: {
+                  rationale: { type: "string", description: "Why; required for a verdict" },
                   by: {
                     type: "string",
                     description: "Assessor; defaults to the invocation caller",
@@ -877,12 +875,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                   "Close after resolving criteria and recording a verdict for reviews. Groups require all tasks closed.",
                 examples: ["bl work close TASK"],
                 positionals: [{ name: "id", type: "string", required: true }],
-                flags: {
-                  by: {
-                    type: "string",
-                    description: "Attribution; defaults to the invocation caller",
-                  },
-                },
+                flags: byFlag,
               },
               abandon: {
                 description:
@@ -902,10 +895,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                     required: true,
                     description: "Required nonempty reason retained with actor attribution",
                   },
-                  by: {
-                    type: "string",
-                    description: "Attribution; defaults to the invocation caller",
-                  },
+                  ...byFlag,
                 },
               },
               reopen: {
@@ -919,10 +909,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                     required: true,
                     description: "Required recovery reason",
                   },
-                  by: {
-                    type: "string",
-                    description: "Attribution; defaults to the invocation caller",
-                  },
+                  ...byFlag,
                 },
               },
               claim: {
@@ -935,10 +922,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                     type: "string",
                     description: "Responsible identity; defaults to the invocation caller",
                   },
-                  by: {
-                    type: "string",
-                    description: "Attribution; defaults to the invocation caller",
-                  },
+                  ...byFlag,
                 },
               },
               release: {
@@ -958,10 +942,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                     required: true,
                     description: "Required release reason",
                   },
-                  by: {
-                    type: "string",
-                    description: "Attribution; defaults to the invocation caller",
-                  },
+                  ...byFlag,
                 },
               },
               move: {
@@ -994,11 +975,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                     type: "string",
                     description: "Owner of TO; omitted treats TO as a local ID",
                   },
-                  relation: {
-                    type: "string",
-                    required: true,
-                    description: "depends-on or references",
-                  },
+                  ...relationFlag,
                 },
               },
               unlink: {
@@ -1015,11 +992,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                     type: "string",
                     description: "Owner of TO; alternatively pass the returned local reference ID",
                   },
-                  relation: {
-                    type: "string",
-                    required: true,
-                    description: "depends-on or references",
-                  },
+                  ...relationFlag,
                 },
               },
               criterion: {
@@ -1034,12 +1007,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                       { name: "id", type: "string", required: true },
                       { name: "condition", type: "string", required: true },
                     ],
-                    flags: {
-                      by: {
-                        type: "string",
-                        description: "Attribution; defaults to the invocation caller",
-                      },
-                    },
+                    flags: byFlag,
                   },
                   resolve: criterionCommand(
                     "Record an assessment, including unmet or no longer required; output retains the condition",
@@ -1191,7 +1159,9 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                   id: value.id,
                   assessment: store.assess(
                     value.id,
-                    value.verdict === "pending" ? null : value.verdict,
+                    value.verdict === "pending"
+                      ? null
+                      : { verdict: value.verdict, rationale: value.rationale },
                     value.by ?? invocation.identity ?? undefined,
                   ),
                 });
@@ -1308,6 +1278,13 @@ const assessmentFlags = {
     description: "small, medium or large: how much there is to do, regardless of difficulty",
   },
 };
+/** Creator, Assessor and Decision maker keep their own wording. */
+const byFlag = {
+  by: { type: "string" as const, description: "Attribution; defaults to the invocation caller" },
+};
+const relationFlag = {
+  relation: { type: "string" as const, required: true, description: "depends-on or references" },
+};
 const precedentFlags = {
   precedent: {
     type: "string" as const,
@@ -1408,40 +1385,39 @@ function projectItem({ description, ...workItem }: WorkItem, options: ShowOption
       return facts;
     })
     .with({ purpose: "implementation" }, { purpose: "not-recorded" }, (task) => {
+      const { resources: _resources, acceptanceCriteria: _criteria, ...facts } = task;
+      return { ...facts, ...expandedTask(task, options) };
+    })
+    .with({ purpose: "exploration" }, (task) => {
       const {
         resources: _resources,
-        notes: _notes,
-        acceptanceCriteria: _criteria,
+        findings: _findings,
+        historicalCriteria: _criteria,
         ...facts
       } = task;
       return { ...facts, ...expandedTask(task, options) };
     })
-    .with({ purpose: "exploration" }, { purpose: "review" }, (task) => {
-      const {
-        resources: _resources,
-        notes: _notes,
-        historicalCriteria: _criteria,
-        ...facts
-      } = task;
+    .with({ purpose: "review" }, (task) => {
+      const { resources: _resources, historicalCriteria: _criteria, ...facts } = task;
       return { ...facts, ...expandedTask(task, options) };
     })
     .exhaustive();
   return { ...projected, ...(options.showDescription ? { description } : {}) };
 }
 
-function expandedTask(task: CriteriaHolder & Pick<Task, "notes">, options: ShowOptions) {
+function expandedTask(task: CriteriaHolder & { findings?: string | null }, options: ShowOptions) {
   return {
-    ...(options.showNotes ? { notes: task.notes } : {}),
+    ...(options.showFindings && "findings" in task ? { findings: task.findings } : {}),
     ...(options.showCriteria ? taskCriteria(task) : {}),
   };
 }
 
-function contentCounts(workItem: WorkItem): { noteLines: number; criteria: number } {
-  if (workItem.kind !== "task") return { noteLines: 0, criteria: 0 };
-  const { notes } = workItem;
+function contentCounts(workItem: WorkItem): { findingLines: number; criteria: number } {
+  if (workItem.kind !== "task") return { findingLines: 0, criteria: 0 };
+  const findings = workItem.purpose === "exploration" ? workItem.findings : null;
   const { acceptanceCriteria, historicalCriteria } = taskCriteria(workItem);
   return {
-    noteLines: notes !== null && notes.length > 0 ? notes.split(/\r\n|\r|\n/u).length : 0,
+    findingLines: findings === null ? 0 : findings.split(/\r\n|\r|\n/u).length,
     criteria: (acceptanceCriteria ?? historicalCriteria ?? []).length,
   };
 }
@@ -1474,7 +1450,7 @@ function deliverCommand(
           { type: "string" as const, required: true, description: meaning },
         ]),
       ),
-      by: { type: "string", description: "Attribution; defaults to the invocation caller" },
+      ...byFlag,
     },
   };
 }
@@ -1558,11 +1534,6 @@ function criterionCommand(description: string, example: string) {
       { name: "criterion", type: "string" as const, required: true },
       { name: "text", type: "string" as const, required: true },
     ],
-    flags: {
-      by: {
-        type: "string" as const,
-        description: "Attribution; defaults to the invocation caller",
-      },
-    },
+    flags: byFlag,
   };
 }

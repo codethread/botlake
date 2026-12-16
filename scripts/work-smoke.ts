@@ -22,7 +22,7 @@ const task = z.object({
   description: z.string(),
   state: z.enum(["open", "closed"]),
   revision: z.number(),
-  notes: z.string().nullable(),
+  findings: z.string().nullable().optional(),
   created: z.object({ status: z.literal("recorded"), by: z.string() }),
   acceptanceCriteria: z.array(criterion).default([]),
   assignee: z.string().nullable(),
@@ -120,7 +120,7 @@ try {
         "show",
         id,
         "--show-description",
-        "--show-notes",
+        "--show-findings",
         "--show-criteria",
         "--show-context",
         ...(history ? ["--show-history"] : []),
@@ -134,17 +134,15 @@ try {
   };
   const ids = (result: z.infer<typeof page>) => result.items.map(({ id }) => id);
 
-  // Zero-criterion investigation, retained findings and retrospective contextual placement.
+  // Zero-criterion investigation, findings written after closing and retrospective placement.
   const investigation = await create("Compare engines", {
     purpose: "exploration",
     description: "Research-first scope",
   });
-  await call({
-    command: "update",
-    id: investigation,
-    notes: "Candidate X is unsuitable; candidate Y remains viable.",
-  });
   await close(investigation);
+  const findings = "Candidate X is unsuitable; candidate Y remains viable.";
+  await cli(["work", "update", investigation, "--findings", findings]);
+  assert.equal(task.parse((await show(investigation)).item).findings, findings);
   const scope = await create("Workflow engine", {
     kind: "group",
     description: "Build reusable user-authored control flow",
@@ -215,7 +213,7 @@ try {
   assert.equal((await show(nextGroup)).ready, true);
   await close(delivery);
   assert.ok(ids(await list({ view: "human", assignee: "human" })).includes(review));
-  await cli(["work", "assess", review, "approve", "--by", "human"]);
+  await cli(["work", "assess", review, "approve", "--rationale", "Ready", "--by", "human"]);
   await close(review);
   await close(scope);
   evidence.push(
@@ -368,6 +366,7 @@ try {
     ["AFK", "planned", "P2"],
   );
   const planned = await create("Immediate planned handoff", {
+    purpose: "exploration",
     audience: "HITL",
     assignee: "human",
     priority: "P0",
@@ -558,31 +557,31 @@ try {
 
   const humanQueue = ids(await list({ view: "human", assignee: "human" }));
   assert.ok(humanQueue.indexOf(planned) < humanQueue.indexOf(interruption));
-  const longNotes = Array.from({ length: 576 }, () =>
+  const longFindings = Array.from({ length: 576 }, () =>
     "Durable findings and supporting evidence. ".repeat(3),
   ).join("\n");
-  await call({ command: "update", id: planned, notes: longNotes });
+  await call({ command: "update", id: planned, findings: longFindings });
   const compact = await call({ command: "list", limit: 1 });
   const first = page.parse(compact);
   assert.ok(first.nextOffset !== null);
-  assert.ok(JSON.stringify(compact).length < longNotes.length / 10);
+  assert.ok(JSON.stringify(compact).length < longFindings.length / 10);
   const leanDetail = await cli(["work", "show", planned]);
   const compactDetail = z
     .object({
       item: z.object({
         id: z.string(),
         description: z.never().optional(),
-        notes: z.never().optional(),
+        findings: z.never().optional(),
         acceptanceCriteria: z.never().optional(),
       }),
-      counts: z.object({ noteLines: z.literal(576) }),
+      counts: z.object({ findingLines: z.literal(576) }),
       context: z.never().optional(),
       history: z.never().optional(),
     })
     .parse(leanDetail);
   assert.equal(compactDetail.item.id, planned);
   assert.ok(Buffer.byteLength(JSON.stringify(leanDetail)) < 1024);
-  assert.equal(task.parse((await show(planned)).item).notes, longNotes);
+  assert.equal(task.parse((await show(planned)).item).findings, longFindings);
   const collected: string[] = [];
   let offset: number | null = 0;
   while (offset !== null) {
@@ -651,7 +650,7 @@ try {
   assert.equal((await attributes())["nullable"], null);
   assert.equal(task.parse((await show(build)).item).assignment?.id, current.assignment.id);
   assert.equal((await show(x, true)).history?.criteria[0]?.changes.length, 5);
-  assert.equal(task.parse((await show(planned)).item).notes, longNotes);
+  assert.equal(task.parse((await show(planned)).item).findings, longFindings);
   evidence.push(
     "restart preserves task facts, criterion history, relationships and current assignment",
   );

@@ -33,7 +33,7 @@ Workspace operations:
   bl --json help OP              Force machine-readable help without schemas
 
 Examples (with Batteries selected):
-  printf 'notes' | bl --stdin node note NODE_ID :stdin
+  printf 'Title' | bl --stdin node add :stdin
   bl --payload attrs=attrs.json node add "Title" --attributes :payload/attrs
   printf '{"command":"add","title":"Title"}' | bl --input - node
 

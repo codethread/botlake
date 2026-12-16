@@ -71,20 +71,6 @@
         "tree": "d1a34da6321adde898a959840f7c65705131076d"
       }
     },
-    "[\"skills\",\"development\",\"https://github.com/codethread/agents\",\"skillbox/ssj\"]": {
-      "contribution": {
-        "type": "skills",
-        "id": "development",
-        "source": "https://github.com/codethread/agents",
-        "ref": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
-        "path": "skillbox/ssj"
-      },
-      "pin": {
-        "type": "git",
-        "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86",
-        "tree": "d1a34da6321adde898a959840f7c65705131076d"
-      }
-    },
     "[\"skills\",\"development\",\"https://github.com/codethread/agents\",\"skillbox/discussion\"]": {
       "contribution": {
         "type": "skills",
@@ -126,6 +112,23 @@
         "revision": "de544d8daf3a6da0c6e55fee8b0c136bef0b1b8e",
         "tree": "554a1a9f519faf64b6829ea59ba6374a9e10ebf3"
       }
+    },
+    "[\"skillbox\",\"development\",\"https://github.com/codethread/agents\",null]": {
+      "contribution": {
+        "type": "skillbox",
+        "id": "development",
+        "source": "https://github.com/codethread/agents",
+        "ref": "f028aa846c083d2979f62638c1c86a8b6c619704",
+        "bundles": ["ssj"],
+        "pick": {
+          "ssj": ["ssj", "ssj-coordinator", "ssj-worker"]
+        }
+      },
+      "pin": {
+        "type": "git",
+        "revision": "f028aa846c083d2979f62638c1c86a8b6c619704",
+        "tree": "a1ef9e7a97af626c3c481a4729f4013448321a23"
+      }
     }
   },
   "bundles": {
@@ -150,7 +153,7 @@
           "path": "skillbox/botlake/release"
         }
       ],
-      "sourceHash": "8a36802163846253df681fc109947d79a322f71ed7b2184110a1b4833e074397"
+      "sourceHash": "4417260f25ead340a206a0ead97725e6d8c52d86cba9e3373fb05be56d23ecef"
     },
     "development": {
       "members": [
@@ -292,14 +295,21 @@
           "directory": "ssj",
           "source": "https://github.com/codethread/agents",
           "path": "skillbox/ssj/ssj",
-          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
+          "revision": "f028aa846c083d2979f62638c1c86a8b6c619704"
         },
         {
-          "name": "ssj-mode",
-          "directory": "ssj-mode",
+          "name": "ssj-coordinator",
+          "directory": "ssj-coordinator",
           "source": "https://github.com/codethread/agents",
-          "path": "skillbox/ssj/ssj-mode",
-          "revision": "f10a48dc6a035a01fee23729a436adadb4d6cb86"
+          "path": "skillbox/ssj/ssj-coordinator",
+          "revision": "f028aa846c083d2979f62638c1c86a8b6c619704"
+        },
+        {
+          "name": "ssj-worker",
+          "directory": "ssj-worker",
+          "source": "https://github.com/codethread/agents",
+          "path": "skillbox/ssj/ssj-worker",
+          "revision": "f028aa846c083d2979f62638c1c86a8b6c619704"
         },
         {
           "name": "tmux",
@@ -323,14 +333,14 @@
           "revision": "de544d8daf3a6da0c6e55fee8b0c136bef0b1b8e"
         }
       ],
-      "sourceHash": "68284dc4c8bb5dd21d30adfc1839f179ad9427cb4fcf1be1f6b59a7d16973862"
+      "sourceHash": "df5d6c17abb8bbd738bdaebf48433254330d10045b0f07a18ac2e1b17a824192"
     }
   },
   "installed": {
     "botlake-ops": {
       "bundle": "botlake",
       "directory": "botlake-ops",
-      "hash": "de931010128c6eecbb95faf54e2f3f22d8c163090a8de2ca0656dfbe231e3ea8"
+      "hash": "5956506bcde3bb8331da78efce39f1fb1df1968cf19151c39fec577609e5b894"
     },
     "effect": {
       "bundle": "botlake",
@@ -440,12 +450,17 @@
     "ssj": {
       "bundle": "development",
       "directory": "ssj",
-      "hash": "4b1f0575537b23fc841be96687e11d44ec290afb221d93e2718035e726693369"
+      "hash": "86768924c04a9ad39c8cfdfcf43b6ba5512d3bd06d6b387f5f103dd9b4ec4ba0"
     },
-    "ssj-mode": {
+    "ssj-coordinator": {
       "bundle": "development",
-      "directory": "ssj-mode",
-      "hash": "eba917102a665df7384ef1662adfe81d54d71d1151cb30d42ece8eecce350929"
+      "directory": "ssj-coordinator",
+      "hash": "7cf7a19ea83906c91c558c201783ccd42022fb43cc63f58d3adb14ef42025676"
+    },
+    "ssj-worker": {
+      "bundle": "development",
+      "directory": "ssj-worker",
+      "hash": "d52aad00860fcd1f1facfae4102de405a0483a719368f21e41f2722bfdaa41a3"
     },
     "tmux": {
       "bundle": "development",

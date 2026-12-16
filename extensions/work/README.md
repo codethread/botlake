@@ -12,7 +12,7 @@ bl work create "Add the endpoint" --purpose implementation --parent GROUP --crit
 bl work list --view available
 bl work show TASK --show-description --show-context --show-criteria
 bl work claim TASK
-bl work update TASK --notes "Findings and supporting references"
+bl work update TASK --findings "Answer and supporting references"   # explorations
 bl work close TASK
 bl work abandon GROUP --reason "Scope is no longer appropriate"
 ```
@@ -27,13 +27,13 @@ Every new task states its intended result:
 
 | Purpose | Use it to | Its own facts |
 | --- | --- | --- |
-| `exploration` | Resolve uncertainty: debugging, spikes, prototypes, comparisons | None; put findings in notes |
+| `exploration` | Resolve uncertainty: debugging, spikes, prototypes, comparisons | Findings |
 | `implementation` | Carry out a change: code, merges, releases, operations | Criteria, current delivery, acceptance |
-| `review` | Assess an implementation or exploration | Subject, verdict; put findings in notes |
+| `review` | Assess an implementation or exploration | Subject, verdict and its rationale |
 
 Purpose, delivery, verdict, acceptance, readiness and closure are separate facts, and Work never infers one from another. `close` reports the acceptance or assessment status it leaves behind. Implementations can close before delivery or acceptance. Reviews require a verdict to close. You can still record results after closure. Reopen a task for scope edits.
 
-`update ID --purpose` corrects a purpose on open work. It keeps every criterion: an exploration or review shows them as `historicalCriteria`, and open ones must still be resolved before closure. A recorded delivery, decision or verdict must first be returned to `pending`.
+`update ID --purpose` corrects a purpose on open work. It keeps every criterion: an exploration or review shows them as `historicalCriteria`, and open ones must still be resolved before closure. A recorded delivery, decision or verdict must first be returned to `pending`, and findings cleared with `--findings ""`.
 
 ### Resources
 
@@ -91,8 +91,7 @@ bl work create "Review the endpoint" --purpose review --subject TASK --dependent
 bl work release TASK --assignment-id TOKEN --reason "Waiting for review"
 
 bl work show REVIEW --show-description --show-criteria      # includes the subject's facts
-bl work update REVIEW --notes "Findings"
-bl work assess REVIEW changes-needed                         # or approve, cannot-assess
+bl work assess REVIEW changes-needed --rationale "Why"      # or approve, cannot-assess
 bl work close REVIEW
 
 bl work show TASK                                            # reviews lists each verdict
@@ -222,15 +221,15 @@ Tasks can record how hard and how big they are, and what already exists to copy.
 
 Set them on `create` or `update`; updating `--precedent` replaces the whole list. `update ID --clear complexity --clear scale --clear precedent` returns fields to unassessed. `clear` needs at least one field. `show` reports unset fields as null and is the only place the precedent paths appear; `list`, `tree` and `graph` omit unset fields and report precedent as `precedentCount`, which is 0 when someone looked and found nothing. `list --complexity high --scale small` filters by either, including closed work with `--state all`; unassessed tasks never match. Groups and gates refuse these fields.
 
-Criteria are optional and belong to implementations. `criterion add TASK CONDITION` appends an immutable condition. `criterion resolve TASK CRITERION TEXT` records an assessment, including unmet or no longer required. Every added condition must be resolved before task closure; readiness is not a universal closure guard. Findings belong in notes; no global notes-presence rule applies.
+Criteria are optional and belong to implementations. `criterion add TASK CONDITION` appends an immutable condition. `criterion resolve TASK CRITERION TEXT` records an assessment, including unmet or no longer required. Every added condition must be resolved before task closure; readiness is not a universal closure guard.
 
 `reopen ID --reason TEXT` is recovery, not new scope. It retains previous criterion resolutions and closure history. Reopen closed containing groups first. Use `criterion correct` to append a corrected assessment or `criterion reopen` to restore an open condition explicitly. Neither operation erases the original condition or prior assessments. Corrections may annotate closed work; reopening a condition requires an open task. Completed scope normally becomes new work.
 
 Claim defaults its assignee to the normalized invocation caller; explicit `--assignee` and `--by` remain independent. `release TASK --assignment-id TOKEN --reason TEXT` changes only the matching current assignment. Stale releases return `released: false`. Closure releases its assignment and preserves history. Optional [Work Agents](../work-agents/README.md) binds assignment tokens to managed agent liveness.
 
-`show` returns lifecycle, assignment, results and readiness with counts for note lines, criteria, ancestors and relationships. Use `--show-notes` for the exact stored text, `--show-criteria` for current assessments, and `--show-history` for assignment, criterion, closure, abandonment and recovery history. `--show-description` includes the local brief; combine it with `--show-context` to include ancestor briefs. `--show-gate-config` includes gate parameters and retry policy.
+`show` returns lifecycle, assignment, results and readiness with counts for finding lines, criteria, ancestors and relationships. Use `--show-findings` for an exploration's findings, `--show-criteria` for current assessments, and `--show-history` for assignment, criterion, closure, abandonment and recovery history. History `notes` are read-only text from before findings, never evidence of a decision: a task's retained text (`source: "work"`), then note nodes attached to the record, oldest first (`source: "graph"`). `--show-description` includes the local brief; combine it with `--show-context` to include ancestor briefs. `--show-gate-config` includes gate parameters and retry policy.
 
-`prerequisites`, `references`, `resources`, `reviews`, `participants` and `members.items` share `--offset` and `--limit` (20 per collection by default, maximum 100). Continue at the top-level `nextOffset` until null, even if one collection is already empty. `members.nextOffset` refers only to members. Pages are not snapshots. `list --search TEXT` searches titles, descriptions, notes and own resources. With `--view all` it includes closed work unless `--state` narrows it; queue views remain open-only. Lists omit briefs and findings.
+`prerequisites`, `references`, `resources`, `reviews`, `participants` and `members.items` share `--offset` and `--limit` (20 per collection by default, maximum 100). Continue at the top-level `nextOffset` until null, even if one collection is already empty. `members.nextOffset` refers only to members. Pages are not snapshots. `list --search TEXT` searches titles, descriptions, findings, retained notes and own resources. With `--view all` it includes closed work unless `--state` narrows it; queue views remain open-only. Lists omit briefs and findings.
 
 ## Modelling work
 
@@ -246,8 +245,8 @@ Work stays small on purpose. Use the existing pieces before adding a field, type
 | A person's approval before an action such as merge | A HITL task at that boundary; acceptance records the decision but blocks nothing. It must not stop implementation, pull-request preparation or an honest review beforehand. |
 | A checkpoint across groups | A task that depends on the named delivery tasks, or on explicit closure of those groups. |
 | A task that grew too large | A group with new leaf tasks. Keep the original task and resolve its criteria explicitly; they do not move onto the group. |
-| A dependency that requires success | Nothing. The dependent reads the prerequisite's notes, then continues, reopens work, creates follow-on work or stops with an explanation. |
-| A close reason or acknowledgement state | Notes explain why work ended. Acknowledgement does not settle a need; close the task that does. |
+| A dependency that requires success | Nothing. The dependent reads the prerequisite's results, then continues, reopens work, creates follow-on work or stops with an explanation. |
+| A close reason or acknowledgement state | Findings, criterion resolutions, delivery or an abandonment reason. Acknowledgement does not settle a need; close the task that does. |
 
 Audience is participation mode, not an approval verdict. Origin records how work arose, not when it was created: a review created at the last minute is still planned. Priority is independent of both, and of complexity and scale.
 

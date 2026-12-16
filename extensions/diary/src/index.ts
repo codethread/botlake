@@ -5,6 +5,7 @@ import {
   defineOp,
   q,
   noteAttributes,
+  noteRelations,
   type Context,
   type Extension,
   type Node,
@@ -89,10 +90,8 @@ export function diary(): Extension {
             "Entries are immutable; corrections are new entries. Pages are not a shared snapshot.",
             "A diary is optional, not an automatic transcript or evidence for every task its author touched.",
           ].join(" "),
-          primer: [
+          primer:
             "Record useful experiments, intermediate findings and working history selectively.",
-            "Promote conclusions into the task's current summary at handoff or completion.",
-          ].join(" "),
           cli: {
             description: "Immutable working notes owned by native identity",
             examples: [
@@ -183,10 +182,18 @@ function addEntry(
   const identity = selectedIdentity(requestedIdentity);
   const owner = requireValue(resolveIdentity(ctx.graph, identity), "Unknown identity");
   const record = ctx.graph.atomic(() => {
-    const created = ctx.graph.note(owner.id, body, {
-      [diaryAttributes.entry]: true,
-      [identityAttributes.byIdentity]: identity,
+    const created = ctx.graph.add({
+      title: "Note",
+      state: "closed",
+      attributes: {
+        [noteAttributes.text]: body,
+        // The lake clock, which also stamps node times.
+        [noteAttributes.at]: new Date(ctx.clock.now()).toISOString(),
+        [diaryAttributes.entry]: true,
+        [identityAttributes.byIdentity]: identity,
+      },
     });
+    ctx.graph.connect(created.id, owner.id, noteRelations.notes);
     attribute(ctx, created.id, identity, identityRelations.attributed);
     return created;
   }, authority);

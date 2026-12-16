@@ -15,7 +15,6 @@ type WriteMethods =
   | "archive"
   | "connect"
   | "disconnect"
-  | "note"
   | "declareAcyclic";
 
 type ReadGraph = Pick<Graph, ReadMethods>;
@@ -91,7 +90,6 @@ export function createTransactions(
         archive: view.wrap(graph.archive.bind(graph)),
         connect: view.wrap(graph.connect.bind(graph)),
         disconnect: view.wrap(graph.disconnect.bind(graph)),
-        note: view.wrap(graph.note.bind(graph)),
         declareAcyclic: view.wrap(graph.declareAcyclic.bind(graph)),
       },
       db: {

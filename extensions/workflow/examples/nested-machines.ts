@@ -57,7 +57,7 @@ const worker = setup({
           title: `Verify ${context.branch}`,
           subject: context.implementation,
           bee: { kind: "reviewer" },
-          instructions: `Inspect the ${context.branch} result and its verification evidence. Record a verdict with work assess.`,
+          instructions: `Inspect the ${context.branch} result and its verification evidence. Record a verdict and rationale with work assess.`,
         }),
       },
       on: { VERIFIED: "done" },

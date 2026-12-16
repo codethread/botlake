@@ -285,16 +285,12 @@ export const workflow = defineWorkflow({ name: "native-values", version: "1.0.0"
   assert.equal(task(verifying, "Write docs"), docs);
   const checking = await complete(docs);
   const firstReview = task(checking, "Check docs");
-  await cli(["work", "update", firstReview, "--notes", "Changes requested: fix the usage example"]);
   const revised = await complete(firstReview, "revise");
+  assert.equal(workDetail.parse(await cli(["work", "show", firstReview])).item.state, "closed");
   const rewrite = task(revised, "Write docs");
   assert.notEqual(rewrite, docs);
   const secondReview = task(await complete(rewrite), "Check docs");
   assert.notEqual(secondReview, firstReview);
-  const oldReview = z
-    .object({ item: z.object({ state: z.literal("closed"), notes: z.string() }) })
-    .parse(await cli(["work", "show", firstReview, "--show-notes"]));
-  assert.match(oldReview.item.notes, /Changes requested/iu);
   const docsDone = await complete(secondReview, "approved");
   assert.equal(
     docsDone.tasks.some(({ title }) => title === "Hand off change"),
@@ -378,7 +374,7 @@ export const workflow = defineWorkflow({ name: "native-values", version: "1.0.0"
     );
     assert.deepEqual(await showRun(nested.run.id), nested);
     assert.equal(reviewItem.parse(await cli(["work", "show", review])).item.subject, subject);
-    await cli(["work", "assess", review, "approve"]);
+    await cli(["work", "assess", review, "approve", "--rationale", "Verified"]);
     nested = await complete(review);
   }
   nested = await complete(task(nested, "Summarize both branches"));
@@ -500,7 +496,7 @@ export const workflow = defineWorkflow({ name: "native-values", version: "1.0.0"
           "shared Work model, private execution, prerequisite gating and common assignment ledger",
           "normalized start and completion callers author initial and later tasks without changing assignees",
           "inert generic closure remains discoverable as a pending authored action",
-          "parallel branch independence, explicit outcomes, fresh revision visits and retained findings",
+          "parallel branch independence, explicit outcomes, fresh revision visits and closed consumed visits",
           "bounded action/decision pages with explicit continuation",
           "private checkpoint/result protection and consumed-visit recovery guard",
           "nested machines restore after restart and require a verdict before review completion",

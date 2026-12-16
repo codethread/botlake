@@ -54,7 +54,7 @@ export function workAutoBot(bindings: WorkAutoBotBindings): Extension {
       const work = bindings.work.instance(ctx);
       ctx.registerQuery("work-auto-bot-exhausted", {
         description:
-          "Tasks whose automatic worker recovery is terminal; inspect notes and Agents history",
+          "Tasks whose automatic worker recovery is terminal; reason in work-auto-bot/exhausted, debugger as the Oracle run serving the task",
         where: q.and(
           q.eq(q.attr(workAttributes.kind), "task"),
           q.exists(q.attr(workAutoBotAttributes.exhausted)),
@@ -135,29 +135,21 @@ export function workAutoBot(bindings: WorkAutoBotBindings): Extension {
       function exhaust(task: string, parent: Node, reason: string): void {
         // Like an exhausted gate: no timer resets the budget, no success is inferred, manual action remains possible.
         ctx.graph.setAttributes(task, { [workAutoBotAttributes.exhausted]: reason });
-        let diagnostic: string;
         try {
           if (!available("oracle")) throw new Fault("seat", "Oracle seat unavailable");
-          const oracle = agents.start({
+          agents.start({
             requestId: `work-auto-bot/${task}/oracle`,
             target: task,
             seat: "oracle",
             cwd: ctx.workspace,
             policy: "stop-on-complete",
-            prompt: `Automatic worker recovery for task ${task} is exhausted: ${reason}. You are the ONE automatic Oracle debugger admission, not a retry coordinator. Your debugger cwd is the owning lake workspace; the failed worker's retained cwd is ${text.parse(parent.attributes[a.cwd])}. Diagnose that worktree explicitly; do not silently relocate a native session. Re-read this task, its current blockers, notes and linked Agents continuation history (latest worker ${parent.id}). Claim this exact task using your own identity and retain assignment.id. Proactively investigate and fix the underlying cause; normal worker settlement did not prove task success or interruption. Use Work gates for machine-checkable waits. Only after diagnosis, create an unplanned HITL prerequisite for remaining human-only input, link it to this task and release only your exact assignment. Record evidence and the next responsible actor in task notes before stopping. Do not reset the automatic budget, spawn replacement workers or arrange automatic self-retries. If further execution is needed, document a specific manual recovery handoff. Close the original task only if its intended outcome is actually satisfied; submit an authored workflow outcome when applicable.`,
+            prompt: `Automatic worker recovery for task ${task} is exhausted: ${reason}. You are the ONE automatic Oracle debugger admission, not a retry coordinator. Your debugger cwd is the owning lake workspace; the failed worker's retained cwd is ${text.parse(parent.attributes[a.cwd])}. Diagnose that worktree explicitly; do not silently relocate a native session. Re-read this task, its current blockers and linked Agents continuation history (latest worker ${parent.id}). Claim this exact task using your own identity and retain assignment.id. Proactively investigate and fix the underlying cause; normal worker settlement did not prove task success or interruption. Use Work gates for machine-checkable waits. Only after diagnosis, create an unplanned HITL prerequisite for remaining human-only input, link it to this task and release only your exact assignment. Do not reset the automatic budget, spawn replacement workers or arrange automatic self-retries. If further execution is needed, end your result with the specific manual recovery action. Close the original task only if its intended outcome is actually satisfied; submit an authored workflow outcome when applicable.`,
           });
-          diagnostic = `One-shot Oracle debugger: ${oracle.id}. Inspect its custody/result with agent show. Oracle failure, missing session, cancellation or unfinished settlement requires explicit manual diagnosis/recovery; neither Mail nor polling will resume it automatically.`;
         } catch (error) {
-          diagnostic = `Oracle admission failed: ${String(error)}. Repair the Oracle seat/owning workspace and explicitly launch a debugger; no automatic reattempt.`;
-          ctx.graph.setAttributes(task, { [workAutoBotAttributes.error]: diagnostic });
-        }
-        const item = work.get(task);
-        if (item.kind === "task")
-          work.update(task, {
-            notes: [item.notes, `Automatic recovery exhausted: ${reason}. ${diagnostic}`]
-              .filter(Boolean)
-              .join("\n\n"),
+          ctx.graph.setAttributes(task, {
+            [workAutoBotAttributes.error]: `Oracle admission failed: ${String(error)}. Repair the Oracle seat/owning workspace and explicitly launch a debugger; no automatic reattempt.`,
           });
+        }
       }
 
       function scan(): void {
@@ -249,5 +241,5 @@ function cancelled(run: Node): boolean {
 }
 
 function workerPrompt(task: string): string {
-  return `Work assigned task ${task}. Re-read its current brief, context, blockers and notes; previous execution may have ended normally with unfinished work. Claim this exact task as your own identity and retain the returned assignment.id; a resumed identity does not retain a released assignment. Proactively resolve blockers. Seek Oracle counsel for conflicting blockers. Use Work gates for machine-checkable waits. Only after diagnosis, create an unplanned HITL prerequisite for remaining human-only input, link this task as depending on it, release only your exact assignment token, and stop. To intentionally pause automation, set work-auto-bot/auto-run false before stopping. When satisfied, submit the authored workflow outcome when applicable; otherwise close the satisfied task.`;
+  return `Work assigned task ${task}. Re-read its current brief, context and blockers; previous execution may have ended normally with unfinished work. Claim this exact task as your own identity and retain the returned assignment.id; a resumed identity does not retain a released assignment. Proactively resolve blockers. Seek Oracle counsel for conflicting blockers. Use Work gates for machine-checkable waits. Only after diagnosis, create an unplanned HITL prerequisite for remaining human-only input, link this task as depending on it, release only your exact assignment token, and stop. To intentionally pause automation, set work-auto-bot/auto-run false before stopping. When satisfied, submit the authored workflow outcome when applicable; otherwise close the satisfied task.`;
 }

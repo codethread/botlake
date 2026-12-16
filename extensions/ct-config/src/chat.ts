@@ -1,4 +1,5 @@
 import { defineExtension, Fault, noteAttributes, noteRelations, q, type Node } from "@botlake/core";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -138,12 +139,22 @@ const createChat = defineExtension({
           args: ["id", "text"],
           output: Schema.Struct({ id: Schema.NonEmptyString, seq: seqNumber }),
           handler: ({ id, text }, call) =>
-            lake.write(({ graph }) => {
+            lake.write(({ graph, now }) => {
               if (call.identity === null) throw new Fault("identity", "Chat requires --identity");
               const room = summary(graph.show(id));
               if (room.closed) throw new Fault("chat", "This chat is closed");
               const seq = room.count + 1;
-              graph.note(id, text, { [authorKey]: call.identity, [seqKey]: seq });
+              const posted = graph.add({
+                title: "Note",
+                state: "closed",
+                attributes: {
+                  [authorKey]: call.identity,
+                  [seqKey]: seq,
+                  [noteAttributes.text]: text,
+                  [noteAttributes.at]: DateTime.formatIso(DateTime.makeUnsafe(now)),
+                },
+              });
+              graph.connect(posted.id, id, noteRelations.notes);
               graph.update(id, { attributes: { [countKey]: seq } });
               return { id, seq };
             }),

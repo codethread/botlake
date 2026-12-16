@@ -19,7 +19,7 @@ const quiet = defineProbe({
 });
 const everything = {
   showDescription: true,
-  showNotes: true,
+  showFindings: true,
   showCriteria: true,
   showHistory: true,
 };
@@ -60,7 +60,6 @@ test("older Work gains explicit unknown states and keeps every recorded fact", a
         state: "closed",
         revision: 15,
         created: { status: "not-recorded", at: "2026-01-01T00:02:00.000Z" },
-        notes: "PR https://example.test/pr/7 merged.\nAll approved.",
         acceptanceCriteria: [
           { state: "resolved", resolution: { text: "Correction: covered by fuzzing" } },
           { state: "resolved", resolution: { text: "Docs fixed" } },
@@ -76,6 +75,7 @@ test("older Work gains explicit unknown states and keeps every recorded fact", a
         criteria: [{ changes: { length: 2 } }, { changes: { length: 3 } }],
         closures: [{ by: actor }, { by: "closer" }],
         reopenings: [{ by: "reporter", reason: "Regression found" }],
+        notes: [{ source: "work", text: "PR https://example.test/pr/7 merged.\nAll approved." }],
       },
     });
     expect(task).not.toHaveProperty("item.delivery");
@@ -169,26 +169,95 @@ test("older work classifies deliberately, without discarding criteria or inventi
   });
 });
 
+test("older text and attached notes stay read-only history beside fresh findings", async () => {
+  await lake(async (call, _refused, graph) => {
+    // A closed exploration as the previous runtime left it, with its text in work/notes.
+    const { id: spike } = z
+      .object({ id: z.string() })
+      .parse(await call({ command: "create", purpose: "exploration", title: "Compare" }));
+    await call({ command: "close", id: spike });
+    graph.db.query("INSERT INTO attributes VALUES (?, 'work/notes', ?, 0)").run(spike, '"B wins"');
+    // A verdict recorded before rationales existed reads as having none.
+    const { id: review } = z
+      .object({ id: z.string() })
+      .parse(await call({ command: "create", purpose: "review", subject: spike, title: "Check" }));
+    await call({ command: "assess", id: review, verdict: "approve", rationale: "Seeded" });
+    graph.db
+      .query(
+        "UPDATE attributes SET value = json_remove(value, '$.rationale') WHERE node_id = ? AND key = ?",
+      )
+      .run(review, "work/assessment");
+    expect(await call({ command: "show", id: spike })).toMatchObject({
+      reviews: [{ id: review, assessment: { verdict: "approve", rationale: null } }],
+    });
+    // Notes as graph.note stored them, a stray edge from something that is not one, and a
+    // note-shaped node whose time is not ISO.
+    const attach = (target: string, text: string, at: string) => {
+      const attributes = { "note/text": text, "note/at": at };
+      graph.connect(graph.add({ title: "Note", state: "closed", attributes }).id, target, "notes");
+      return { source: "graph", text, at };
+    };
+    const late = attach("legacy-done", "Second", "2026-01-01T00:31:00.000Z");
+    const early = attach("legacy-done", "First", "2026-01-01T00:30:00.000Z");
+    const retained = {
+      source: "work",
+      text: "PR https://example.test/pr/7 merged.\nAll approved.",
+    };
+    graph.connect("legacy-session", "legacy-group", "notes");
+    attach("legacy-group", "Undated", "yesterday");
+    for (const [id, notes] of [
+      ["legacy-done", [retained, early, late]],
+      ["legacy-group", [attach("legacy-group", "Group", "2026-01-01T00:32:00.000Z")]],
+      ["legacy-gate", [attach("legacy-gate", "Gate", "2026-01-01T00:33:00.000Z")]],
+    ] as const)
+      expect(await call({ command: "show", id, showHistory: true })).toMatchObject({
+        history: { notes },
+      });
+
+    // Fresh findings start empty and leave retained text alone, also after classification.
+    for (const [id, text] of [
+      [spike, "B wins"],
+      ["legacy-review", "LGTM, approve"],
+    ]) {
+      if (id === "legacy-review") await call({ command: "update", id, purpose: "exploration" });
+      expect(await call({ command: "show", id, showFindings: true })).toMatchObject({
+        item: { findings: null },
+      });
+      await call({ command: "update", id, findings: "Fresh answer" });
+      expect(await call({ command: "show", id, ...everything })).toMatchObject({
+        item: { findings: "Fresh answer" },
+        history: { notes: [{ source: "work", text }] },
+      });
+    }
+  });
+  const written = contents();
+  await lake(async () => {});
+  await lake(async () => {});
+  expect(contents()).toEqual(written);
+});
+
 // -- Private helpers --
 
 async function lake(
   run: (
     call: (input: unknown) => Promise<unknown>,
     refused: (input: unknown) => Promise<string>,
+    graph: Graph,
   ) => Promise<void>,
 ): Promise<void> {
   const runtime = new Runtime({ database, workspace: dir });
   await runtime.start([identity(), work({ probes: [quiet] })]);
   const call = (input: unknown) => runtime.invoke("work", input, { identity: "upgrader" });
   try {
-    await run(call, async (input) => {
+    const refused = async (input: unknown) => {
       try {
         await call(input);
       } catch (error) {
         return String(error);
       }
       throw new Error("Expected a refusal");
-    });
+    };
+    await run(call, refused, runtime.graph);
   } finally {
     await runtime.stop();
   }

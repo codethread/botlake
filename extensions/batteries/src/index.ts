@@ -128,10 +128,7 @@ export function batteries(queries: Record<string, NamedQuery> = {}): Extension {
             "A batch is one graph transaction. Local refs connect new and existing nodes.",
             "Domain guards still apply, and any failure rolls back every change.",
           ].join(" "),
-          primer: [
-            "Bind durable ids in refs and name new nodes with local refs.",
-            "Supply ordered edge operations and optional expectedRevision values.",
-          ].join(" "),
+          primer: "Supply ordered edge operations and optional expectedRevision values.",
           cli: {
             description: "Apply node and edge mutations atomically",
             examples: ["bl --input @batch.json batch"],
@@ -163,10 +160,8 @@ export function batteries(queries: Record<string, NamedQuery> = {}): Extension {
             "Declared acyclic relations reject cycles, and serves allows one target per source.",
             "Domain extensions may impose additional guards.",
           ].join(" "),
-          primer: [
-            "Add relationships with bl edge add FROM TO RELATION, then confirm them with bl edge list ID.",
+          primer:
             "Edges point from source to target: depends-on from dependent to prerequisite, parent-of from parent to child.",
-          ].join(" "),
           cli: {
             description: "Add, remove or inspect named graph edges",
             examples: ["bl edge add TASK_ID PREREQUISITE_ID depends-on", "bl edge list ID"],

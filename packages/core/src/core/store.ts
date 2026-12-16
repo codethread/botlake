@@ -18,7 +18,7 @@ import {
   requireValue,
   type Attributes,
 } from "./json.ts";
-import { dependencyAttributes, noteAttributes, noteRelations } from "./node-model.ts";
+import { dependencyAttributes, noteAttributes } from "./node-model.ts";
 import { compileQuery, type Predicate as QueryPredicate } from "./query.ts";
 import { sql } from "./sql.ts";
 import { inputs, rows, type Patch } from "./store-codecs.ts";
@@ -1055,25 +1055,6 @@ export class Graph {
     };
   }
 
-  note(target: string, text: string, attributes: Attributes = {}): Node {
-    inputs.text(text);
-
-    return this.atomic(() => {
-      this.show(target);
-      const note = this.add({
-        title: "Note",
-        state: "closed",
-        attributes: {
-          ...attributes,
-          [noteAttributes.text]: text,
-          [noteAttributes.at]: this.timestamp(),
-        },
-      });
-      this.connect(note.id, target, noteRelations.notes);
-
-      return note;
-    });
-  }
   batch(input: unknown): { refs: Record<string, string>; changes: Mutation[] } {
     const payload = inputs.batch(input);
     const bound = Object.values(payload.refs);

@@ -306,7 +306,7 @@ export default work({ probes: [defineProbe({
       tasks: z.array(z.object({ id: z.string(), title: z.string() })),
     });
     const afterGate = workflowView.parse(await cli(["workflow", "show", gated.run.id]));
-    const outcome = afterGate.tasks.find(({ title }) => title === "Record outcome");
+    const outcome = afterGate.tasks.find(({ title }) => title === "Confirm gate outcome");
     assert.ok(outcome !== undefined);
     const completedGate = workflowView.parse(
       await cli(["workflow", "complete", outcome.id, "done"]),

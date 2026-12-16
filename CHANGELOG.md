@@ -4,6 +4,19 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+### Work records findings, review rationales and read-only note history
+
+**Breaking for Work clients, prompts and workflow definitions that write or read task notes.** `--notes`, `--show-notes`, `item.notes`, `counts.noteLines` and the workflow task field `notes` are removed with no alias.
+
+- An exploration records findings with `work create` or `work update --findings TEXT` and shows them with `work show --show-findings` (`item.findings`, `counts.findingLines`). `--findings ""` removes them. Only an exploration accepts findings, and it cannot change purpose until they are cleared.
+- `work assess REVIEW VERDICT` requires `--rationale TEXT`, shown as `assessment.rationale` on the review and on its subject's `reviews`. Verdicts recorded earlier read `rationale: null`. `WorkStore.assess` takes `{ verdict, rationale }` or null.
+- Notes recorded before this version are read with `work show --show-history` as `history.notes`: a task's retained text, then note nodes attached to the record, oldest first. No Work or Diary command writes or changes them and nothing migrates; generic node and edge commands are unchanged and can still add or remove note nodes.
+- Work Auto Bot no longer appends an exhaustion note. The reason stays in `work-auto-bot/exhausted`, a failed Oracle admission in `work-auto-bot/error`, and the debugger is the run with request ID `work-auto-bot/TASK/oracle`.
+
+### Generic note writers are retired
+
+**Breaking for code that calls `Graph.note` and scripts that run `bl node note`.** `@botlake/core` removes `Graph.note`, and `@botlake/extension-batteries` removes `node note`. `noteAttributes` and `noteRelations` stay exported as the stored note format, which Core still keeps immutable. Diary and Chat write their own records in that format, so existing notes, diary entries and chat messages read unchanged and nothing migrates.
+
 ## 0.14.0
 
 ### Resource leases

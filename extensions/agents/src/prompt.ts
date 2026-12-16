@@ -3,11 +3,7 @@ import { z } from "zod";
 
 import type { ProviderName } from "./providers/contract.ts";
 
-export const brief = [
-  "Prefer Botlake for delegation unless the user requests native subagents.",
-  "Before delegating, run `bl prime agent` once per session.",
-  "All agents recieve accurate botlake process and policy in their system prompt, focus your guidance to inputs and outputs of the task, not botlake mechanics",
-].join("\n");
+export const brief = "Prefer Botlake for delegation unless the user requests native subagents.";
 
 export const systemPromptSchema = z.compile(
   z.union([

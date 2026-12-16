@@ -122,10 +122,10 @@ export const lake = createLake({ name: "chat", extensions: [batteries, chat] });
     });
     expect(
       await failure("node", {
-        command: "note",
-        id,
-        text: "forged",
-        attributes: { "chat/seq": 2, "chat/author": "first" },
+        command: "add",
+        title: "Note",
+        state: "closed",
+        attributes: { "note/text": "forged", "chat/seq": 2, "chat/author": "first" },
       }),
     ).toMatchObject({ code: "chat" });
 

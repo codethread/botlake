@@ -125,6 +125,14 @@
         "body": "An unexpected failure in the durable wake driver exits the affected lake runner with a diagnostic. The supervisor can replace that runner and redeliver from the existing wake rows; a handler failure still records a retry without stopping the lake.",
         "breaking": [],
         "adoption": []
+      },
+      {
+        "commit": "unreleased",
+        "category": "changed",
+        "summary": "Show node add in the bl usage example for --stdin",
+        "body": "The usage example for --stdin and :stdin now pipes a title into bl node add, because Batteries no longer has a note command.",
+        "breaking": [],
+        "adoption": []
       }
     ]
   },

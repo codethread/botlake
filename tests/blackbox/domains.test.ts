@@ -3,10 +3,18 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { sql, Runtime, ManualClock, type Context, type Extension } from "@botlake/core";
+import {
+  sql,
+  noteAttributes,
+  noteRelations,
+  Runtime,
+  ManualClock,
+  type Context,
+  type Extension,
+} from "@botlake/core";
 import { Cron, defineJob, nextFire } from "@botlake/extension-cron";
-import { diary } from "@botlake/extension-diary";
-import { identity } from "@botlake/extension-identity";
+import { diary, diaryAttributes } from "@botlake/extension-diary";
+import { identity, identityAttributes, identityRelations } from "@botlake/extension-identity";
 import { work } from "@botlake/extension-work";
 import { z } from "zod";
 
@@ -86,6 +94,70 @@ test("domain defaults use normalized caller identity without changing subjects",
       by: registered.identity,
     });
   });
+});
+
+test("Diary entries stored by the retired note helper and by Diary read alike", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "botlake-diary-"));
+  const database = join(dir, "world.db");
+  const clock = new ManualClock(1000);
+  const startup = { command: "startup", provider: "codex", nativeSessionId: "diarist" };
+  try {
+    // Seed the helper's exact stored form before Diary is active to guard its namespace.
+    const before = new Runtime({ database, clock });
+    await before.start([identity()]);
+    const { identity: name, nodeId } = z
+      .object({ identity: z.string(), nodeId: z.string() })
+      .parse(await before.invoke("identity", startup));
+    const old = before.graph.add({
+      title: "Note",
+      state: "closed",
+      attributes: {
+        [diaryAttributes.entry]: true,
+        [identityAttributes.byIdentity]: name,
+        [noteAttributes.text]: "Old entry",
+        [noteAttributes.at]: "1970-01-01T00:00:01.000Z",
+      },
+    });
+    before.graph.connect(old.id, nodeId, noteRelations.notes);
+    before.graph.connect(nodeId, old.id, identityRelations.attributed);
+    await before.stop();
+
+    clock.advance(2000);
+    const after = new Runtime({ database, clock });
+    await after.start([identity(), diary()]);
+    try {
+      const options = { identity: name };
+      const { id: fresh } = z
+        .object({ id: z.string() })
+        .parse(await after.invoke("diary", { command: "add", text: "New entry" }, options));
+      const entries = [
+        { id: old.id, at: "1970-01-01T00:00:01.000Z", text: "Old entry" },
+        { id: fresh, at: "1970-01-01T00:00:02.000Z", text: "New entry" },
+      ];
+      expect(await after.invoke("diary", { command: "list" }, options)).toEqual({
+        identity: name,
+        entries: entries.map(({ text, ...entry }) => ({ ...entry, preview: text })),
+        nextCursor: null,
+      });
+      for (const entry of entries)
+        expect(await after.invoke("diary", { command: "show", id: entry.id })).toEqual({
+          ...entry,
+          identity: name,
+        });
+      const stored = (id: string) => {
+        const { title, state, attributes } = after.graph.show(id);
+        const edges = after.graph
+          .edges(id)
+          .map((edge) => `${edge.relation} ${edge.from_id === id ? edge.to_id : edge.from_id}`);
+        return { title, state, keys: Object.keys(attributes).toSorted(), edges: edges.toSorted() };
+      };
+      expect(stored(fresh)).toEqual(stored(old.id));
+    } finally {
+      await after.stop();
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("calendar parser handles spring and fall DST and interval jobs retain cadence on restart", async () => {

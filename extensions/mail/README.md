@@ -11,7 +11,7 @@ bl --identity neo mail send trinity 'Review' 'Please review the patch' --urgent
 bl --identity trinity mail inbox
 bl --identity trinity mail read MESSAGE_ID
 bl --identity trinity mail ack MESSAGE_ID
-bl --identity trinity mail reply MESSAGE_ID 'Reviewed; see the task notes'
+bl --identity trinity mail reply MESSAGE_ID 'I can review this today'
 bl --identity neo mail list --from neo --ack=false
 bl --identity neo mail list --to trinity --status delivered --lean=false
 ```

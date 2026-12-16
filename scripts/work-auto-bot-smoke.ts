@@ -793,10 +793,10 @@ async function directPhase(): Promise<void> {
     await poll();
     assert.equal(runs(missingOwnerTask).length, 1);
     assert.equal(typeof runtime.graph.show(missingOwnerTask).attributes[attrs.exhausted], "string");
-    assert.equal(typeof runtime.graph.show(missingOwnerTask).attributes[attrs.error], "string");
-    const ownerItem = workService(runtime).get(missingOwnerTask);
-    assert.ok(ownerItem.kind === "task");
-    assert.equal(ownerItem.notes?.includes("Repair the Oracle seat/owning workspace"), true);
+    assert.match(
+      z.string().parse(runtime.graph.show(missingOwnerTask).attributes[attrs.error]),
+      /Repair the Oracle seat\/owning workspace/u,
+    );
     await poll();
     assert.equal(
       runs(missingOwnerTask).length,
@@ -902,11 +902,9 @@ export default workAutoBot({ agents, work });\n`,
       "satisfied",
     );
     const original = z
-      .object({ item: z.object({ state: z.string(), notes: z.string() }) })
-      .parse(await host.bl(workspace, "work", { command: "show", id: task, showNotes: true }));
+      .object({ item: z.object({ state: z.string() }) })
+      .parse(await host.bl(workspace, "work", { command: "show", id: task }));
     assert.equal(original.item.state, "open");
-    assert.ok(original.item.notes.includes("exhausted"));
-    assert.ok(original.item.notes.includes(oracle.id));
     await host.botlake(["lake", "restart", "--workspace", workspace]);
     await host.bl(workspace, "work", { command: "close", id: task, by: "smoke" });
     await host.bl(workspace, "work", {

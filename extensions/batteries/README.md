@@ -1,6 +1,6 @@
 # @botlake/extension-batteries
 
-Everyday graph operations: `node`, `edge`, `query`, `await` and `batch`. Node creation, reads, selection, updates, notes, archival, supersession, deletion and subgraphs live under `bl node`. Requires the `@botlake/core` peer package; no prerequisite extensions.
+Everyday graph operations: `node`, `edge`, `query`, `await` and `batch`. Node creation, reads, selection, updates, archival, supersession, deletion and subgraphs live under `bl node`. Requires the `@botlake/core` peer package; no prerequisite extensions.
 
 Select `"@botlake/extension-batteries"` in workspace `extensions`, or default-export `batteries(namedQueries)` from a local module. The package's default export is an inert, unconfigured Batteries extension. The `q` predicate builders belong to core, not Batteries.
 

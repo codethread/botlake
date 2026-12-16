@@ -86,10 +86,10 @@ const machine = setup({ types }).createMachine({
     },
     finish: {
       meta: {
-        title: "Record outcome",
+        title: "Confirm gate outcome",
         purpose: "implementation",
         commands: { done: "DONE" },
-        task: () => ({ instructions: "Record the gate outcome." }),
+        task: () => ({ instructions: "Check the gate result, then submit done." }),
       },
       on: { DONE: "done" },
     },

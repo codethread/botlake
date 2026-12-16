@@ -88,11 +88,9 @@ export function workflows(configuration: WorkflowOptions = {}): Extension {
           jsonSchema: { input, output: jsonSchema },
           about: workflowAbout,
           primer: [
-            "Start an authored definition to create a context Work group and its ready visits.",
             "Claim tasks with work claim, and inspect each task before completion for instructions and outcome schemas.",
-            "For review visits, record a verdict with work assess before completion.",
+            "For review visits, use work assess with a verdict and rationale before workflow complete.",
             "Submit an outcome with workflow complete; generic work close records closure only.",
-            "Use work abandon ID --reason TEXT (or workflow abandon) to withdraw without submitting an outcome.",
           ].join(" "),
           cli: {
             description: "Discover, start, inspect and explicitly advance authored workflows",

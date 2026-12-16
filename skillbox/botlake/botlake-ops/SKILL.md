@@ -29,21 +29,11 @@ Help, flags and examples define each command. `primer` and `about` describe the 
 
 ### Primer: for workers
 
-Nearly every agent runs `bl prime OP` before using an op, so each primer sentence costs context in every session. Keep it to the loop a worker runs: pick up, act, hand off, move on. For example, a task tracker's primer says how to find ready work, read its brief, claim it, record an outcome and close it, and stops there.
+Nearly every agent runs `bl prime OP` before using an op, so each primer sentence costs context in every session. Keep the primer to the worker loop and decisions command help cannot explain.
 
 ### About: for managers
 
 `about` is the depth an orchestrator reaches for when it plans: edge semantics, structuring large groups, automation such as gates, maintenance, and what results do _not_ prove. Only agents that ask pay for it, so it can run long when the op has that depth. When it doesn't, omit `about` (`bl about OP` falls back to `cli.description`). Avoid splitting a short primer into two halves to fill both fields.
-
-A long `about` may sit in a module-level constant at the top of the file, referenced from `defineOp`:
-
-```ts
-const about = [
-  "Tasks express work; groups supply shared context; gates evaluate configured probes and record their results.",
-  "Dependencies determine readiness, while references only retain connections.",
-  "Description is the brief, notes hold conclusions, and optional criteria constrain closure.",
-].join(" ");
-```
 
 ## Example
 
@@ -91,12 +81,8 @@ export function notes(): Extension {
           output: jsonSchema,
           jsonSchema: { input, output: jsonSchema },
           // A small, clearly defined op needs no about; bl about falls back to cli.description.
-          primer: [
-            "Skim with list, then read only the notes you need with show --show-body.",
-            "Notes are immutable: record a correction as a new note.",
-          ].join(" "),
           cli: {
-            description: "Record and read immutable notes",
+            description: "Read immutable notes",
             examples: [
               "bl note list",
               "bl note list --after NOTE_ID",

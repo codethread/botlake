@@ -3,6 +3,8 @@ import {
   dependencyAttributes,
   Fault,
   jsonSchema,
+  noteAttributes,
+  noteRelations,
   q,
   requireValue,
   sql,
@@ -38,7 +40,6 @@ import {
   type StoredCriterion,
   type StoredDelivery,
   type TaskData,
-  type Verdict,
   type WorkData,
   type WorkLinkRelation,
 } from "./node-model.ts";
@@ -51,6 +52,7 @@ import {
   type TopologySource,
 } from "./topology.ts";
 import type {
+  AssessInput,
   Assignment,
   Creation,
   CreateItem,
@@ -64,6 +66,7 @@ import type {
   JsonObject,
   GateTransition,
   Group,
+  HistoricalNote,
   Implementation,
   ListOptions,
   Page,
@@ -114,7 +117,6 @@ const createCommon = {
 const createTask = {
   kind: z.literal("task"),
   ...createCommon,
-  notes: z.string().optional(),
   assignee: text.optional(),
   audience: taskFields.audience.default("AFK"),
   origin: taskFields.origin.default("planned"),
@@ -123,7 +125,11 @@ const createTask = {
   ...assessmentFields,
 };
 export const createTaskInput = z.discriminatedUnion("purpose", [
-  z.strictObject({ ...createTask, purpose: z.literal("exploration") }),
+  z.strictObject({
+    ...createTask,
+    purpose: z.literal("exploration"),
+    findings: z.string().min(1).optional(),
+  }),
   z.strictObject({
     ...createTask,
     purpose: z.literal("implementation"),
@@ -162,7 +168,7 @@ export const updateInput = z.compile(
   z.strictObject({
     title: text.optional(),
     description: z.string().optional(),
-    notes: z.string().optional(),
+    findings: z.string().optional(),
     purpose: z.enum(["exploration", "implementation", "review"]).optional(),
     subject: text.optional(),
     audience: taskFields.audience.optional(),
@@ -204,6 +210,8 @@ const inspectInput = z.compile(
 );
 
 export const deliverInput = z.strictObject({ resource: text, revision: revisionSchema });
+const graphNote = z.object({ at: z.iso.datetime(), text: z.string() });
+const assessInput = z.strictObject({ verdict: verdictSchema, rationale: text });
 export const decideInput = z.strictObject({
   decision: z.enum(["accepted", "rejected"]),
   rationale: text,
@@ -278,7 +286,7 @@ export function initializeWorkStore(
               {
                 kind: "task",
                 ...base,
-                notes: input.notes ?? null,
+                notes: null,
                 audience: input.audience,
                 origin: input.origin,
                 priority: input.priority,
@@ -300,6 +308,8 @@ export function initializeWorkStore(
               input.purpose,
               "pending",
             );
+      if (data.kind === "task" && data.purpose === "exploration" && "findings" in input)
+        data.findings = input.findings;
       const node = graph.add({
         title: input.title,
         attributes: {
@@ -361,7 +371,6 @@ export function initializeWorkStore(
       created,
       resources: data.resources,
       ...repoFields(catalog === undefined ? undefined : storedRepos(node)),
-      notes: data.notes,
       assignee: assignment?.assignee ?? null,
       assignment,
       audience: data.audience,
@@ -374,9 +383,10 @@ export function initializeWorkStore(
     const criteria = data.criteria.map(criterionView);
     return match(data)
       .returnType<Task>()
-      .with({ purpose: "exploration" }, ({ purpose }) => ({
+      .with({ purpose: "exploration" }, ({ purpose, findings }) => ({
         ...task,
         purpose,
+        findings: findings ?? null,
         historicalCriteria: criteria,
       }))
       .with({ purpose: "implementation" }, ({ purpose, delivery, acceptance }) => ({
@@ -417,7 +427,7 @@ export function initializeWorkStore(
         throw new Fault("work-repos", "Only tasks have explicit Work repositories");
       const keys = input.repos === undefined ? undefined : validateTaskRepos(input.repos);
       // Correct attribution or add a missing purpose without reopening completed scope.
-      const recordable = new Set(["notes", "expectedRevision", "repos"]);
+      const recordable = new Set(["findings", "expectedRevision", "repos"]);
       if (data.kind === "task" && data.purpose === "not-recorded")
         for (const key of ["purpose", "subject"]) recordable.add(key);
       if (item.state === "closed" && Object.keys(input).some((key) => !recordable.has(key)))
@@ -425,7 +435,6 @@ export function initializeWorkStore(
       if (
         data.kind !== "task" &&
         [
-          input.notes,
           input.purpose,
           input.subject,
           input.audience,
@@ -444,7 +453,6 @@ export function initializeWorkStore(
           throw new Fault("work", `Cannot set and clear ${field} in one update`);
       if (input.description !== undefined) data.description = input.description;
       if (data.kind === "task") {
-        if (input.notes !== undefined) data.notes = input.notes;
         if (input.audience !== undefined) data.audience = input.audience;
         if (input.origin !== undefined) data.origin = input.origin;
         if (input.priority !== undefined) data.priority = input.priority;
@@ -464,6 +472,12 @@ export function initializeWorkStore(
         if (input.scale !== undefined) data.scale = input.scale;
         if (input.precedent !== undefined) data.precedent = input.precedent;
         for (const field of cleared) delete data[field];
+      }
+      if (input.findings !== undefined) {
+        if (data.kind !== "task" || data.purpose !== "exploration")
+          throw new Fault("work-purpose", "Only an exploration has findings");
+        if (input.findings === "") delete data.findings;
+        else data.findings = input.findings;
       }
       graph.update(id, {
         ...(input.title === undefined ? {} : { title: input.title }),
@@ -491,11 +505,12 @@ export function initializeWorkStore(
     if (
       (data.purpose === "implementation" &&
         (data.delivery.status === "recorded" || "by" in data.acceptance)) ||
-      (data.purpose === "review" && data.assessment.status === "recorded")
+      (data.purpose === "review" && data.assessment.status === "recorded") ||
+      (data.purpose === "exploration" && data.findings !== undefined)
     )
       throw new Fault(
         "work-purpose",
-        "Return this task's recorded delivery, acceptance or assessment to pending before changing its purpose",
+        'Return this task\'s recorded delivery, acceptance or assessment to pending, or clear its findings with --findings "", before changing its purpose',
       );
     if (purpose === "review") {
       if (reviewsOf(id).length > 0)
@@ -565,6 +580,7 @@ export function initializeWorkStore(
       ...(input.history
         ? {
             history: {
+              notes: historicalNotes(id, data),
               assignments: data.kind === "task" ? data.assignments : [],
               criteria:
                 data.kind === "task"
@@ -580,6 +596,27 @@ export function initializeWorkStore(
           }
         : {}),
     };
+  }
+
+  /** Retained Work text first, then note nodes attached to the record, oldest first. */
+  function historicalNotes(id: string, data: WorkData): HistoricalNote[] {
+    const attached = graph
+      .edges(id, noteRelations.notes)
+      .flatMap(({ from_id: noteId, to_id: target }) => {
+        if (target !== id) return [];
+        const { attributes } = graph.show(noteId, { includeArchived: true });
+        const note = graphNote.safeParse({
+          at: attributes[noteAttributes.at],
+          text: attributes[noteAttributes.text],
+        });
+        // Anything else linked by a stray edge is not a note.
+        return note.success ? [{ source: "graph" as const, id: noteId, ...note.data }] : [];
+      })
+      .toSorted((a, b) => (a.at === b.at ? a.id.localeCompare(b.id) : a.at.localeCompare(b.at)));
+    const retained = data.kind === "task" ? data.notes : null;
+    return retained === null || retained === ""
+      ? attached
+      : [{ source: "work", text: retained }, ...attached];
   }
 
   function subjectView(id: string): ReviewSubject {
@@ -687,20 +724,23 @@ export function initializeWorkStore(
           )
         : undefined;
     const matches = nodes
-      .map((node) => itemView(node, memberships?.get(node.id)))
-      .filter((item) => {
+      .map((node) => ({ node, item: itemView(node, memberships?.get(node.id)) }))
+      .filter(({ node, item }) => {
         if (
           repos !== undefined &&
           (item.kind === "gate" || item.repos?.some((key) => repos.includes(key)) !== true)
         )
           return false;
         if (input.parent !== undefined && parentOf(item.id) !== input.parent) return false;
+        const data = needle === undefined ? null : read(node);
         if (
           needle !== undefined &&
           ![
             item.title,
             item.description,
-            item.kind === "task" ? (item.notes ?? "") : "",
+            ...(data?.kind === "task"
+              ? [data.notes ?? "", data.purpose === "exploration" ? (data.findings ?? "") : ""]
+              : []),
             ...(item.kind === "gate" ? [] : item.resources.flatMap((entry) => resourceText(entry))),
           ].some((value) => value.toLowerCase().includes(needle))
         )
@@ -728,7 +768,7 @@ export function initializeWorkStore(
           return ready(item.id) && item.assignee === null && item.audience === "AFK";
         return ready(item.id) && item.audience === "HITL" && item.assignee === human;
       })
-      .map((item) => summarize(item));
+      .map(({ item }) => summarize(item));
     if (
       input.view === "all" &&
       repos === undefined &&
@@ -1194,23 +1234,23 @@ export function initializeWorkStore(
     }, authority);
   }
 
-  function assess(id: string, raw: Verdict | null, by?: string): Assessment {
-    const verdict = raw === null ? null : verdictSchema.parse(raw);
+  function assess(id: string, raw: AssessInput | null, by?: string): Assessment {
+    const input = raw === null ? null : assessInput.parse(raw);
     return graph.atomic(() => {
       const data = taskData(id);
       if (data.purpose !== "review")
         throw new Fault("work-purpose", "Only a review records a verdict", {
           purpose: data.purpose,
         });
-      if (verdict === null && graph.show(id).state === "closed")
+      if (input === null && graph.show(id).state === "closed")
         throw new Fault(
           "work-assessment",
           "Reopen the review before returning its verdict to pending",
         );
       data.assessment =
-        verdict === null
+        input === null
           ? { status: "pending" }
-          : { status: "recorded", ...attribution(by), verdict };
+          : { status: "recorded", ...attribution(by), ...input };
       save(id, data);
       return data.assessment;
     }, authority);
@@ -1594,6 +1634,7 @@ function read(node: Node): WorkData {
     reopenings: attributes[workAttributes.reopenings],
     abandonments: attributes[workAttributes.abandonments],
     notes: attributes[workAttributes.notes] ?? null,
+    findings: attributes[workAttributes.findings],
     audience: attributes[workAttributes.audience],
     origin: attributes[workAttributes.origin],
     priority: attributes[workAttributes.priority],
@@ -1643,7 +1684,9 @@ function attributesFor(data: WorkData): Attributes {
       ? { [workAttributes.delivery]: data.delivery, [workAttributes.acceptance]: data.acceptance }
       : {}),
     ...(data.purpose === "review" ? { [workAttributes.assessment]: data.assessment } : {}),
-    ...(data.notes === null ? {} : { [workAttributes.notes]: data.notes }),
+    ...(data.purpose === "exploration" && data.findings !== undefined
+      ? { [workAttributes.findings]: data.findings }
+      : {}),
     [workAttributes.audience]: data.audience,
     [workAttributes.origin]: data.origin,
     [workAttributes.priority]: data.priority,
@@ -1663,6 +1706,8 @@ function inapplicableAttributes(data: WorkData): Attributes {
       ? {}
       : { [workAttributes.delivery]: null, [workAttributes.acceptance]: null }),
     ...(data.purpose === "review" ? {} : { [workAttributes.assessment]: null }),
+    // Deleted unless attributesFor writes it, so cleared findings leave no row.
+    [workAttributes.findings]: null,
   };
 }
 

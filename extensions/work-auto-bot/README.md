@@ -30,7 +30,7 @@ bl node update TASK --attributes '{"work-auto-bot/auto-run":false}'
 
 On startup and every second, admission atomically rechecks that the task is local, open, graph-ready, unassigned, AFK and opted in. References, groups, gates, HITL, blocked/assigned work and active writers never launch. Seats and provider flags must be enabled. [Work Agents](../work-agents/README.md), when selected, releases the exact worker assignment on confirmed settlement; without it, assignments require explicit token-fenced release.
 
-Workers re-read the current brief/blockers and claim the exact task. A resumed native identity does **not** retain its released assignment. Prompts do not assume interruption: a previous run may have ended normally with unfinished work. Machine waits use Work gates; human-only input is a last resort after diagnosis. Intentional pauses should set `auto-run` false before stopping.
+A resumed native identity must reclaim its released assignment.
 
 ## Recovery budget
 
@@ -60,11 +60,9 @@ Stopped-but-unsettled runs, quiet activity and external sessions without an end 
 
 ## Exhaustion and errors
 
-Exhaustion persists `work-auto-bot/exhausted` and appends an actionable note visible in `bl work show TASK --show-notes`. The `work-auto-bot-exhausted` query also finds exhausted tasks. Like an exhausted gate, it is terminal for automation, not success or automatic task closure.
+Exhaustion persists the reason in `work-auto-bot/exhausted`, and the `work-auto-bot-exhausted` query finds exhausted tasks. Like an exhausted gate, it is terminal for automation, not success or automatic task closure.
 
-One Oracle debugger request, `work-auto-bot/TASK/oracle`, serves the original task from the **owning lake workspace**. This distinct fresh debugger receives the failed worker's retained cwd/run in its prompt so it can diagnose even a deleted worker worktree; the worker's native session is never relocated. Its prompt requires proactive investigation/fixes, gates for machine waits, evidence and an explicit next actor before stopping. HITL prerequisites are only for remaining human-only input after diagnosis. It must not reset the budget or arrange replacement workers/self-retries.
-
-Oracle has **one admission, no automatic continuations**, including through Mail. Failed preparation/execution, cancellation, absent session or unfinished normal settlement requires explicit manual diagnosis/recovery. Notes identify the run to inspect; its existing Agents history remains the custody/result authority. If the Oracle seat or owning lake workspace is unavailable, the failed admission is latched visibly; repair it and explicitly start a debugger. No stale timer or automatic Oracle retry is created.
+The one-shot Oracle serves the task from the owning lake workspace and receives the failed worker's retained cwd and run ID without relocating its session. Find the run with `bl edge list TASK --relation serves` and match `agent/request-id` to `work-auto-bot/TASK/oracle` using `bl node show RUN`. Read its result or error with `bl agent show RUN --show-result --show-error`. Oracle has no automatic continuation, including through Mail; a failed or unfinished run needs manual recovery.
 
 Malformed settings and initial admission failures persist `work-auto-bot/error`; active writers and temporarily disabled worker seats pause all automatic admission, including Oracle escalation. A rejected continuation exhausts early into the same one-shot Oracle path. If the worker worktree is missing, the native continuation fails and the distinct Oracle diagnoses from the owning workspace. An unavailable owning workspace prevents Oracle admission and records repair/manual-recovery instructions. After fixing an initial admission error, clear it explicitly:
 

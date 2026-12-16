@@ -35,10 +35,10 @@ import { z } from "zod";
 export default defineWorkflow({
   name: "review",
   version: "1.0.0",
-  description: "Review a change and record findings",
+  description: "Review a change and record a verdict",
   inputSchema: z.object({ change: z.string() }),
   commandSchemas: { done: z.object({}) },
-  runBrief: ({ change }) => ({ title: `Review ${change}`, description: "Record findings." }),
+  runBrief: ({ change }) => ({ title: `Review ${change}`, description: "Record a verdict." }),
   machine: setup<{ change: string }, { type: "DONE" }>({}).createMachine({
     context: ({ input }) => z.object({ change: z.string() }).parse(input),
     initial: "review",
@@ -50,8 +50,7 @@ export default defineWorkflow({
           commands: { done: "DONE" },
           task: ({ context }: { context: { change: string } }) => ({
             subject: context.change,
-            instructions:
-              "Review the task, record findings in notes and a verdict with work assess.",
+            instructions: "Review the task and record a verdict with work assess --rationale.",
           }),
         },
         on: { DONE: "done" },
@@ -76,7 +75,7 @@ Select `./.botlake/workflow.ts` and its Identity/Work prerequisites in `.botlake
 
 Each definition requires `name`, `version`, `description`, `machine`, `inputSchema`, `commandSchemas` and `runBrief`; optionally `probes`, `describe`, `validateCommand` and `inputConstraints`. `runBrief` receives parsed input and returns a title and description for the run's context group. A titled XState state publishes Work: `meta.task` renders its instructions and optional task fields; `meta.commands` maps explicit choices to events. Commandless titled states publish groups.
 
-Every state with commands publishes a task, so it must supply a Work `purpose` in `meta` or from `task`: `exploration`, `implementation` (which can add `acceptanceCriteria: string[]`) or `review` (which needs a `subject` task ID). Notes, assignee, audience, origin and priority are optional and take Work's defaults. A task that lacks its purpose's fields is refused before the run is checkpointed.
+Every state with commands publishes a task, so it must supply a Work `purpose` in `meta` or from `task`: `exploration`, `implementation` (which can add `acceptanceCriteria: string[]`) or `review` (which needs a `subject` task ID). Assignee, audience, origin and priority are optional and take Work's defaults. A task that lacks its purpose's fields is refused before the run is checkpointed.
 
 If the lake configures Work repositories, every new worker visit needs a nonempty list of keys from `bl about work`. Set `repos: ["api", "web"]` in `meta`, or return `repos` from `task()` to replace the static list. Workflow does not infer repositories from a task's subject or parent. Groups and gates cannot declare `repos`, and tasks in lakes without a repository catalog must omit it. Finish any pending Workflow publications before enabling Work repositories; Workflow does not rewrite frozen publications.
 

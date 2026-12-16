@@ -255,11 +255,6 @@ export function configureFlags(settings: readonly FlagSetting[]): Extension {
             "The consuming extension defines each flag's meaning and when changes take effect.",
             "Resetting a database-only flag removes it.",
           ].join(" "),
-          primer: [
-            "Inspect values and overrides with bl flag list or get.",
-            "Set a value, persistently unset it, or reset an override to its configured default.",
-            "New or unset flags need --description.",
-          ].join(" "),
           input: commandSchema,
           output: outputSchema,
           jsonSchema: { input: commandSchema, output: outputSchema },

@@ -1,7 +1,6 @@
 export const workflowAbout = `# Workflow authoring
 
 Botlake projects authored XState machines into Work tasks, groups and gates.
-Use bl about workflow for authoring and configuration; bl prime workflow is the execution runbook.
 
 ## Organize and register
 

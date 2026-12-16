@@ -147,18 +147,6 @@ test("packaged references keep source facts read-only and gate Work through disc
         })
       ).code,
     ).toBe("reference-read-only");
-    const note = identifier.parse(
-      await host.bl(consumer, "node", {
-        command: "note",
-        id: imported.id,
-        text: "Local coordination evidence",
-      }),
-    );
-    expect(
-      z
-        .object({ reference: z.null() })
-        .parse(await host.bl(consumer, "node", { command: "show", id: note.id })).reference,
-    ).toBeNull();
     expect(
       observedNode.parse(await host.bl(consumer, "node", { command: "show", id: imported.id }))
         .attributes,

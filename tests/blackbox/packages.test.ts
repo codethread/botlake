@@ -165,7 +165,9 @@ test("lake info and status report core-owned versions per lake", async () => {
       new Response(primer.stderr).text(),
     ]);
     expect(primerExit, primerError).toBe(0);
-    const documentationUrl = /Read (file:\/\/\S+) for core documentation/u.exec(primerOutput)?.[1];
+    const documentationUrl = /For extension authors and runtime debugging: (file:\/\/\S+)/u.exec(
+      primerOutput,
+    )?.[1];
     expect(documentationUrl).toBeDefined();
     if (documentationUrl === undefined) throw new Error(primerOutput);
     expect(fileURLToPath(documentationUrl)).toEndWith("@botlake/core/README.md");

@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import {
   noteAttributes,
+  noteRelations,
   Runtime,
   ManualClock,
   defineOp,
@@ -68,7 +69,8 @@ test("graph mutations, archive selection, stale writes and atomic rollback throu
     const replacement = graph.add({ title: "replacement" });
     graph.supersede(b.id, replacement.id);
     expect(graph.edge(a.id, replacement.id, "depends-on")).not.toBeNull();
-    const note = graph.note(a.id, "immutable");
+    const note = graph.add({ title: "Note", attributes: { [noteAttributes.text]: "immutable" } });
+    graph.connect(note.id, a.id, noteRelations.notes);
     expect(() => graph.update(note.id, { attributes: { [noteAttributes.text]: null } })).toThrow(
       "Immutable",
     );
@@ -86,7 +88,12 @@ test("archival preserves immutable evidence and burn records each deletion exact
     async (runtime) => {
       const graph = runtime.graph;
       const target = graph.add({ title: "target" });
-      const note = graph.note(target.id, "source", { scratch: "extra" });
+      const note = graph.add({
+        title: "Note",
+        state: "closed",
+        attributes: { [noteAttributes.text]: "source", scratch: "extra" },
+      });
+      graph.connect(note.id, target.id, noteRelations.notes);
       await runtime.drain();
       events.length = 0;
       expect(

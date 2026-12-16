@@ -243,8 +243,6 @@ export function identity(): Extension {
             "Omitted startup seat, model and effort use the caller's BL_AGENT_SEAT, BL_MODEL and BL_EFFORT.",
             "Explicit values win.",
           ].join(" "),
-          primer:
-            "Use startup to register or recover a native session, show to inspect an identity, and list to find others.",
           input: commandSchema,
           output: jsonSchema,
           jsonSchema: { input: commandSchema, output: jsonSchema },

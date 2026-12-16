@@ -19,3 +19,4 @@
 - [10. Botlake is an Effect repo](adr/0010-effect-repo.md)
 - [11. Extensions have two authoring APIs](adr/0011-two-extension-apis.md)
 - [12. Tasks name their repositories from a lake's catalog](adr/0012-task-repositories.md)
+- [13. Work records results by purpose, not in generic notes](adr/0013-purpose-specific-work-records.md)

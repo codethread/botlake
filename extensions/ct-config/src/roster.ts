@@ -12,7 +12,6 @@ const botlakePrompt = [
   coreBrief,
   workBrief,
   "Outside a worktree, write scratch to `/tmp/agents/<your Botlake identity>/`.",
-  "Record findings worth keeping in your Botlake task notes.",
 ].join("\n");
 
 const communicationPrompts = {
