@@ -1,6 +1,6 @@
 {
   "name": "@botlake/extension-mail",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "description": "Graph-native direct mail and observable delivery state.",
   "license": "MIT",
   "repository": {

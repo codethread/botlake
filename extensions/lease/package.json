@@ -1,6 +1,6 @@
 {
   "name": "@botlake/extension-lease",
-  "version": "0.13.1",
+  "version": "0.14.0",
   "description": "Named, bounded resource claims with fencing tokens.",
   "license": "MIT",
   "repository": {
