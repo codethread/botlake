@@ -4,6 +4,10 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+### Short shared conversations
+
+Select [Chat from ct-config](extensions/ct-config/README.md#chat) to let people and agents post to one ordered transcript. With Batteries, participants can wait for a new message or room closure.
+
 ## 0.12.0
 
 ### Work tasks can name their repositories

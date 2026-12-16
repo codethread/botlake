@@ -23,6 +23,7 @@ import { workAutoBot as createWorkAutoBot } from "@botlake/extension-work-auto-b
 import { delayProbe } from "./delay-probe.ts";
 import { agentPrimer, roster, rosterFlags } from "./roster.ts";
 
+export { chat } from "./chat.ts";
 export { delayProbe } from "./delay-probe.ts";
 export { agentPrimer, roster, rosterFlags } from "./roster.ts";
 

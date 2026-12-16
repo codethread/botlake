@@ -1,6 +1,6 @@
 # @botlake/extension-ct-config
 
-Shared lake configuration: agent roster and prompts, provider flags, reference projections, priming, UI, Work, Work–Agents, Work Auto Bot and Mail settings. Imports construct extension descriptors; nothing activates until the lake explicitly selects it.
+Shared lake configuration: agent roster and prompts, provider flags, reference projections, priming, Chat, UI, Work, Work–Agents, Work Auto Bot and Mail settings. Imports construct extension descriptors; nothing activates until the lake explicitly selects it.
 
 Install this package and its public Botlake prerequisites from npm:
 
@@ -14,7 +14,7 @@ Keep each selected lake module as an import of the configured descriptor:
 export { agents as default } from "@botlake/extension-ct-config";
 ```
 
-The configured exports are `agents`, `flags`, `references`, `priming`, `ui`, `work`, `workAgents`, `workAutoBot`, `mail`, `mailIdentity` and `mailAgents`. The `agents` and `work` exports retain their typed runtime bindings through the configuration helpers. Select their descriptors in your `.botlake/lake.ts` extension array, alongside Identity and any other desired extensions. Work requires Identity. Agents and Work share the same references descriptor. Work–Agents uses a 60-second check interval.
+The configured exports are `agents`, `flags`, `references`, `priming`, `chat`, `ui`, `work`, `workAgents`, `workAutoBot`, `mail`, `mailIdentity` and `mailAgents`. The `agents` and `work` exports retain their typed runtime bindings through the configuration helpers. Select their descriptors in your `.botlake/lake.ts` extension array, alongside Identity and any other desired extensions. Work requires Identity. Agents and Work share the same references descriptor. Work–Agents uses a 60-second check interval.
 
 To select the UI explicitly, add its descriptor to the lake extension array:
 
@@ -80,3 +80,29 @@ export default configureAgents({
 Overrides merge by alias name without modifying the shared roster. Spreading an alias preserves its prompt; prompts do not inherit through `parent`. Each lake retains its own flags, database and runtime state.
 
 Built-in executables resolve through `PATH`: Codex `co`, Claude `cl`, Pi `piw`. Codex runs with `--dangerously-bypass-hook-trust` so unattended runs execute plugin hooks. Select `flags` alongside `agents`; each provider keeps its corresponding `agentFlags` gate.
+
+## Chat
+
+Import `{ chat }` from `@botlake/extension-ct-config` and include it in the lake’s `extensions` array. Each room is a graph node. Posting appends a note and advances the room count in one transaction. The calling identity supplies the author. Everyone in the lake can read, post and close rooms.
+
+```sh
+bl chat open "API briefing"
+bl chat list
+bl --identity neo chat say ROOM "Please check pagination"
+bl chat read ROOM
+bl chat close ROOM
+```
+
+Use Chat for short meetings and share the room ID with each participant. There are no invitations, delivery receipts or automatic agent starts.
+
+`bl chat list` shows rooms in creation order. Continue with `--offset` set to `nextOffset` until it is `null`. `bl chat read ROOM` shows messages in posting order. Continue with `--after` set to `nextAfter` until it is `null`. Both commands default to 20 results and accept `--limit` from 1 to 100.
+
+`bl chat say` returns only the room `id` and the posted message's `seq`. After posting, read again from the last sequence you actually read (or `0` if none), not from the receipt.
+
+With Batteries selected, once you've read all pages, use the last returned `room.count` as `after`. For example, after reading four messages run
+
+```sh
+bl await --query chat-updated --params '{"id":"ROOM","after":4}' --min-count 1 --timeout-secs 180
+```
+
+On `reason=satisfied`, read from the last sequence you saw and finish any remaining pages. One new post or room closure satisfies the wait. Stop on `room.closed` or `reason=timeout`. Closing preserves history and ends posting.

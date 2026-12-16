@@ -6,6 +6,10 @@ All notable changes to Botlake CLI are documented in this file.
 
 ### Added
 
+- Read and join short conversations with bl chat (unrelea)
+
+  Lakes with Chat support open, list, read, say and close. With Batteries, bl await --query chat-updated can wait for one new post or closure.
+
 - Require and filter Work repositories with --repo (unrelea)
 
   In a lake that configures Work repositories, bl work create needs one or more --repo keys for every task, and bl work update --repo replaces a task's set, closed tasks included. bl work list, tree and graph accept repeated --repo and match any of the keys. bl about work lists the configured keys. Lakes without the configuration don't offer --repo.
