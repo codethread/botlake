@@ -1,6 +1,6 @@
 {
   "name": "botlake-identity",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Native Claude session attribution for Botlake",
   "hooks": "./.claude-plugin/hooks.json"
 }

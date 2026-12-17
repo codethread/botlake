@@ -27,3 +27,23 @@ Adapters report compact [run activity](../../extensions/agents/README.md#run-act
 - Inside a managed run (`BL_RUN_REFERENCE`) Claude and Codex hooks report no usage; the run's settlement does.
 
 Database unavailability retains deterministic local identity and reports a tracking warning on stderr; it does not block native work. Without executed hooks, Botlake cannot inject context or observe unmanaged sessions. Managed output can still establish identity, labeled `agent/integration: output`. GUI support depends on that specific host executing the integration; installation alone proves nothing.
+
+## Capture dialogue locally
+
+To opt in on this machine, disable any other writers to the same dialogue directories, then create the local marker:
+
+```sh
+state="${XDG_STATE_HOME:-$HOME/.local/state}"
+mkdir -p "$state/botlake"
+touch "$state/botlake/dialogue.enabled"
+```
+
+Use an absolute, non-symlinked state path. Remove the marker to stop capture; existing logs stay on disk. Capture works without a lake and does not change Identity registration or Mail. Logs contain visible prompts and replies, file/tool details and lifecycle events; treat them as sensitive. New files are private. Check permissions on any pre-existing logs before reusing them.
+
+Each harness appends to `$state/<harness>-dialogue/<session-id>.jsonl`, where `<harness>` is `codex`, `claude` or `pi`. Records preserve the [Agents dialogue v1 fields](https://github.com/codethread/agents/blob/main/plugins/harness/README.md#schema-v1) and add `botlake` evidence:
+
+- `managed` and `run_id` describe an applicable `BL_RUN_REFERENCE`, not lake reachability.
+- `mode` comes from Pi's context or Claude's `CLAUDE_CODE_ENTRYPOINT`; Codex leaves it null. `source` comes from Pi's `input` event; other harnesses leave it null. Even Pi print and JSON runs can report `interactive`. None of these fields alone identifies a human.
+- `transcript_path` is the harness-supplied session path, when available. Missing evidence stays null.
+
+Pi records the input before Pi expands skills and templates, not the expanded prompt or a typed Mail message. Replies and file events use the initiating input's ID when available; a queued input can make that association ambiguous. Codex and Claude use the IDs and final text supplied by their hooks. A missing callback may leave a submission without a reply; a repeated Stop can yield more than one reply for the same prompt.
