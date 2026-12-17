@@ -779,11 +779,11 @@ export class Graph {
           .query(sql`
             SELECT *
             FROM edges
-            WHERE (? IS NULL OR from_id = ? OR to_id = ?)
+            WHERE ${id === undefined ? "1 = 1" : "(from_id = ? OR to_id = ?)"}
               AND (? IS NULL OR relation = ?)
             ORDER BY from_id, to_id, relation
           `)
-          .all(id ?? null, id ?? null, id ?? null, relation ?? null, relation ?? null),
+          .all(...(id === undefined ? [] : [id, id]), relation ?? null, relation ?? null),
       )
       .map((edge) => ({ ...edge, attributes: object(edge.attributes) }));
   }
@@ -972,19 +972,22 @@ export class Graph {
     }, this.referenceAuthority);
   }
 
-  burn(ids: string[]): Node[] {
+  /** Set snapshot to false to reserve the IDs without retaining the deleted content. */
+  burn(ids: string[], { snapshot = true }: { snapshot?: boolean } = {}): Node[] {
     if (new Set(ids).size !== ids.length) throw new Fault("burn", "Duplicate node to burn");
 
     return this.atomic(() => {
       const records = ids.map((id) => {
         const node = this.show(id);
-        const attributes = this.db
-          .query(sql`
-            SELECT key, value, archived
-            FROM attributes
-            WHERE node_id = ?
-          `)
-          .all(id);
+        const attributes = snapshot
+          ? this.db
+              .query(sql`
+                SELECT key, value, archived
+                FROM attributes
+                WHERE node_id = ?
+              `)
+              .all(id)
+          : null;
         return { node, attributes, edges: this.edges(id) };
       });
 
@@ -995,7 +998,7 @@ export class Graph {
             INSERT INTO burns (node_id, snapshot, at)
             VALUES (?, ?, ?)
           `)
-          .run(record.node.id, encode(record), this.now());
+          .run(record.node.id, encode(snapshot ? record : null), this.now());
         this.record({ kind: "node", before: record.node, after: null });
         for (const edge of record.edges)
           removedEdges.set(encode([edge.from_id, edge.to_id, edge.relation]), edge);

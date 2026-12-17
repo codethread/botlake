@@ -15,12 +15,13 @@ import {
   type Node,
   type Predicate,
 } from "@botlake/core";
+import { identityRetentionRequested } from "@botlake/extension-identity";
 import { match } from "ts-pattern";
 import { z } from "zod";
 
 import { workAssignmentEstablished, workGateChanged } from "./events.ts";
 import { transitionGate } from "./gates.ts";
-import { migrateUntypedWork } from "./migration.ts";
+import { migrateUntypedWork, retainExistingParticipants } from "./migration.ts";
 import {
   configuredReposSchema,
   repoKeysSchema,
@@ -243,6 +244,7 @@ export function initializeWorkStore(
       ? undefined
       : new Set(configuredReposSchema.parse(configuredRepos));
   migrateUntypedWork(graph);
+  retainExistingParticipants(ctx);
   if (catalog !== undefined) assertHistoricalRepos(graph, catalog);
   graph.protect((changes, token) => {
     protect(graph, changes, token);
@@ -970,22 +972,14 @@ export function initializeWorkStore(
                 },
               );
             if (previous === undefined) {
-              data.abandonments.push({
-                by: actor,
-                at: new Date(ctx.clock.now()).toISOString(),
-                reason: parsedReason,
-              });
+              data.abandonments.push({ ...attribution(actor), reason: parsedReason });
               graph.setAttributes(itemId, attributesFor(data));
             }
           }
           return;
         }
 
-        const abandoned = {
-          by: actor,
-          at: new Date(ctx.clock.now()).toISOString(),
-          reason: parsedReason,
-        };
+        const abandoned = { ...attribution(actor), reason: parsedReason };
         data.abandonments.push(abandoned);
         data.closures.push({ by: actor, at: abandoned.at });
         if (data.kind === "task") {
@@ -1077,7 +1071,7 @@ export function initializeWorkStore(
       if (data.kind !== "gate") throw new Fault("work-gate", "Expected a gate");
       data.status = transition.to;
       if (transition.to.status === "cleared" || transition.to.status === "dismissed") {
-        data.closures.push({ by: transition.to.by, at: transition.to.at });
+        data.closures.push(attribution(transition.to.by, transition.to.at));
       }
       graph.setAttributes(id, attributesFor(data));
       graph.update(id, {
@@ -1461,20 +1455,17 @@ export function initializeWorkStore(
     graph.setAttributes(id, attributesFor(data));
   }
 
-  function attribution(by?: string) {
-    return {
-      by: text.parse(requireValue(by, "Supply --by or caller identity")),
-      at: new Date(ctx.clock.now()).toISOString(),
-    };
+  function attribution(by?: string, at = new Date(ctx.clock.now()).toISOString()) {
+    const actor = text.parse(requireValue(by, "Supply --by or caller identity"));
+    ctx.emit(identityRetentionRequested, { holder: actor });
+    return { by: actor, at };
   }
 
   function newAssignment(assignee: string, by?: string): Assignment {
-    return {
-      id: crypto.randomUUID(),
-      assignee: text.parse(assignee),
-      ...attribution(by),
-      release: null,
-    };
+    const owner = text.parse(assignee);
+    const assigned = attribution(by);
+    if (owner !== assigned.by) ctx.emit(identityRetentionRequested, { holder: owner });
+    return { id: crypto.randomUUID(), assignee: owner, ...assigned, release: null };
   }
 
   function releaseCurrent(data: TaskData, reason: string, by?: string): void {

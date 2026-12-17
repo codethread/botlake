@@ -1,6 +1,7 @@
-import { q, sql, type Graph } from "@botlake/core";
+import { q, sql, type Context, type Graph } from "@botlake/core";
+import { identityRetentionRequested } from "@botlake/extension-identity";
 
-import { workAttributes } from "./node-model.ts";
+import { text, workAttributes } from "./node-model.ts";
 
 const notRecorded = { status: "not-recorded" };
 
@@ -41,4 +42,32 @@ export function migrateUntypedWork(graph: Graph): void {
       }
     })
     .immediate();
+}
+
+/** Credits predating retention requests still link participants, even on archived items. */
+export function retainExistingParticipants(ctx: Context): void {
+  ctx.graph.atomic(() => {
+    const credits = ctx.graph.db.query(sql`
+      SELECT DISTINCT credit.atom
+      FROM attributes AS record
+      CROSS JOIN json_tree(record.value) AS credit
+      WHERE record.node_id IN (SELECT node_id FROM attributes WHERE key = ?)
+        AND record.key IN (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        AND credit.key IN ('by', 'assignee')
+        AND credit.type = 'text' AND credit.atom <> ''
+    `);
+    const names = credits.values(
+      workAttributes.item,
+      workAttributes.creator,
+      workAttributes.delivery,
+      workAttributes.acceptance,
+      workAttributes.assessment,
+      workAttributes.criteria,
+      workAttributes.assignments,
+      workAttributes.closures,
+      workAttributes.reopenings,
+      workAttributes.abandonments,
+    );
+    for (const [name] of names) ctx.emit(identityRetentionRequested, { holder: text.parse(name) });
+  });
 }

@@ -263,7 +263,9 @@ Claude and Codex report totals for the whole native session. Botlake subtracts t
 agents({ activity: { retentionMs: 7 * 24 * 60 * 60 * 1000 } }); // Default: seven days.
 ```
 
-Retention starts at managed settlement or external session end, never mere quiet. Expiry removes events/search entries but retains a tombstone with dates, count and native reference. Late observations cannot repopulate it.
+An external session is visible from startup. If its only stream contains exactly `session-started` then `session-ended`, with no turn ID, details or usage, Agents discards the isolated run, identity and stream at close. The close reply still returns the original IDs, but they no longer resolve and cannot be reused. This rule concerns reported activity only; Botlake never deletes the native transcript.
+
+Managed runs, earlier streams, additional graph links, and references from run starters, lease claims, Work participation or Work Agents bindings keep the history. Retention starts at managed settlement or external session end, never mere quiet. Expiry removes events/search entries but retains a tombstone with dates, count and native reference. Late observations cannot repopulate it.
 
 ## Native integration
 

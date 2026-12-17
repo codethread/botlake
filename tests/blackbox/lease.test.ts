@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { Runtime } from "@botlake/core";
 import identityExtension, { observeIdentity } from "@botlake/extension-identity";
 import { leases } from "@botlake/extension-lease";
+import { sessionIdentity } from "@botlake/native-session";
 import { z } from "zod";
 
 import { system } from "./fixtures/system.ts";
@@ -257,6 +258,7 @@ export const lake = createLake({ extensions: [identity, agents${select ? `, leas
     const onlineClaim = await take(online);
     const onlineScanner = await take(online, "scanner");
     await observe("online", "session-end");
+    expect(await cli("identity", "show", online)).toMatchObject({ state: "closed" });
     expect(await check(onlineClaim.token)).toMatchObject({
       held: false,
       ended: { event: "session-end", actor: online, reason: "native session ended" },
@@ -267,18 +269,36 @@ export const lake = createLake({ extensions: [identity, agents${select ? `, leas
     });
     expect(await check(bob.token)).toMatchObject({ held: true, holder: "bob" });
 
+    const early = sessionIdentity({ provider: "pi", nativeSessionId: "early" });
+    const earlyClaim = await take(early, "scanner");
+    expect(await take(early, "scanner")).toEqual({ ...earlyClaim, existing: true });
+    expect(await cli("identity", "list")).toMatchObject({
+      identities: [{ identity: online }],
+      total: 1,
+    });
+    expect(await observe("early", "session-start")).toBe(early);
+
     const offline = await observe("offline", "session-start");
     const offlineClaim = await take(offline);
     expect(offlineClaim.slot).toBe(0);
     await configure(false);
     await lake("restart");
     expect(await failure("lease", "list")).toMatchObject({ code: "not-found" });
+    await observe("early", "session-end");
     await observe("offline", "session-end");
+    expect(await cli("identity", "show", offline)).toMatchObject({ state: "closed" });
+    expect(await cli("agent", "activity", "peek", offline)).toMatchObject({
+      stream: { eventCount: 2 },
+    });
     await configure(true);
     await lake("restart");
     expect(await check(offlineClaim.token)).toMatchObject({
       held: false,
       ended: { event: "session-end", actor: offline, reason: "native session ended" },
+    });
+    expect(await check(earlyClaim.token, "scanner")).toMatchObject({
+      held: false,
+      ended: { event: "session-end", actor: early, reason: "native session ended" },
     });
     expect(await check(bob.token)).toMatchObject({ held: true, slot: 1, holder: "bob" });
   } finally {

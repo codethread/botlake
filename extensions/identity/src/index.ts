@@ -5,6 +5,7 @@ import {
   defineEvent,
   defineOp,
   q,
+  sql,
   type Attributes,
   type Graph,
   type Node,
@@ -31,9 +32,16 @@ export { identityAttributes, identityRelations } from "./node-model.ts";
 export type { AttributionRelation } from "./node-model.ts";
 
 const authority = Symbol("identity");
+const identityKeys = new Set<string>(Object.values(identityAttributes));
 
 export const identitySessionEnded = defineEvent({
   name: "identity.session-ended",
+  phase: "transactional",
+  schema: Schema.Struct({ holder: Schema.String }),
+});
+
+export const identityRetentionRequested = defineEvent({
+  name: "identity.retention-requested",
   phase: "transactional",
   schema: Schema.Struct({ holder: Schema.String }),
 });
@@ -192,12 +200,60 @@ export function recordParticipation(
   );
 }
 
+/** A closed session whose only participation in this run was external. */
+export function isUnretainedExternalParticipant(
+  graph: Graph,
+  nodeId: string,
+  runId: string,
+): boolean {
+  const record = graph.show(nodeId);
+  const attributes = record.attributes;
+  const holder = attributes[identityAttributes.id];
+  const edge = graph.edge(nodeId, runId, identityRelations.performed);
+  return (
+    record.state === "closed" &&
+    record.reference === null &&
+    attributes[identityAttributes.session] === true &&
+    attributes[identityAttributes.activity] === "ended" &&
+    attributes[identityAttributes.lastEvent] === "session-end" &&
+    attributes[identityAttributes.byIdentity] === undefined &&
+    Object.keys(attributes).every((key) => identityKeys.has(key)) &&
+    edge?.attributes["invocation"] === "external" &&
+    Object.keys(edge.attributes).length === 1 &&
+    typeof holder === "string" &&
+    graph.db.query(sql`SELECT 1 FROM identity_retained_names WHERE holder = ?`).get(holder) === null
+  );
+}
+
+/** Agents must remove its stream first. Refusal rolls back the entire close. */
+export function retireExternalIdentity(ctx: Context, nodeId: string, runId: string): void {
+  ctx.graph.atomic(() => {
+    if (
+      !isUnretainedExternalParticipant(ctx.graph, nodeId, runId) ||
+      ctx.graph.edges(nodeId).length !== 1
+    )
+      throw new Fault("identity", "Expected an isolated closed external participant");
+    ctx.graph.burn([nodeId], { snapshot: false });
+  }, authority);
+}
+
 export function identity(): Extension {
   return {
     name: "identity",
     source: import.meta.url,
     activate(ctx) {
+      ctx.graph.db.run(sql`
+        CREATE TABLE IF NOT EXISTS identity_retained_names (
+          holder TEXT PRIMARY KEY
+        ) WITHOUT ROWID
+      `);
       ctx.registerEvent(identitySessionEnded);
+      ctx.registerEvent(identityRetentionRequested);
+      ctx.on(identityRetentionRequested, ({ holder }) => {
+        ctx.graph.db
+          .query(sql`INSERT OR IGNORE INTO identity_retained_names (holder) VALUES (?)`)
+          .run(holder);
+      });
       ctx.graph.protect((changes, token) => {
         if (token === authority) return;
 

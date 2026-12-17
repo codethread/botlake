@@ -3,13 +3,30 @@ import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { Runtime, ManualClock, sql, type Invocation, type Processes } from "@botlake/core";
+import {
+  Fault,
+  Runtime,
+  ManualClock,
+  isFault,
+  q,
+  sql,
+  type Invocation,
+  type Processes,
+} from "@botlake/core";
 import { agents, resolveSessionContext, runActivityRelations } from "@botlake/extension-agents";
 import { configureFlags } from "@botlake/extension-flags";
 import { identity, identityAttributes } from "@botlake/extension-identity";
-import { sessionIdentity } from "@botlake/native-session";
+import { work } from "@botlake/extension-work";
+import { workAgents } from "@botlake/extension-work-agents";
+import {
+  sessionIdentity,
+  type NativeEvent,
+  type RunUsage,
+  type registrationSchema,
+} from "@botlake/native-session";
 import { z } from "zod";
 
+import { rejected } from "./assert.ts";
 import { system } from "./fixtures/system.ts";
 
 const detail = z.object({
@@ -325,6 +342,275 @@ test("run activity pages and searches SQL events, preserves live streams, and ex
     await runtime.stop();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+testExternalSession(
+  "removes standalone empty history on shutdown",
+  async ({ runtime, native, list }) => {
+    const { identity: actor, nodeId, runId } = await native("session-start");
+    const { stream, events } = await list(runId);
+    const handles = () =>
+      runtime.graph.count({ where: q.inArray("id", [runId, nodeId, stream.id]) });
+    expect(handles()).toBe(3);
+    expect(await runtime.invoke("identity", { command: "show", identity: actor })).toMatchObject({
+      id: nodeId,
+    });
+    expect(stream.endedAt).toBeNull();
+    expect(events.map(({ kind }) => kind)).toEqual(["session-started"]);
+
+    expect(await native("session-end")).toEqual({ identity: actor, nodeId, runId });
+    for (const id of [runId, nodeId, stream.id])
+      expect(runtime.graph.tombstones(id)).toMatchObject([{ node_id: id, snapshot: "null" }]);
+
+    const headerReachable = await list(stream.id).then(
+      () => true,
+      (error: unknown) => {
+        if (isFault(error) && error.code === "activity") return false;
+        throw error;
+      },
+    );
+    const remaining = page
+      .pick({ events: true })
+      .parse(await runtime.invoke("agent", { command: "activity", operation: "list" }));
+    expect({
+      graphHandles: handles(),
+      headerReachable,
+      lifecycleEvents: remaining.events.map(({ kind }) => kind),
+      expiryWakePending: runtime.scheduler
+        .pending()
+        .some(({ key }) => key === `agents/activity/${stream.id}`),
+    }).toEqual({
+      graphHandles: 0,
+      headerReachable: false,
+      lifecycleEvents: [],
+      expiryWakePending: false,
+    });
+  },
+);
+
+testExternalSession(
+  "rolls back the entire close on burn refusal",
+  async ({ runtime, native, list }) => {
+    const { runId, nodeId } = await native("session-start");
+    const opened = await list(runId);
+    runtime.graph.protect((changes) => {
+      if (
+        changes.some(
+          (change) =>
+            change.kind === "node" && change.before?.id === runId && change.after === null,
+        )
+      )
+        throw new Fault("retain", "Keep this run");
+    });
+    expect(await rejected(native("session-end"))).toMatchObject({ code: "retain" });
+    expect(await list(runId)).toEqual(opened);
+    expect(runtime.graph.show(nodeId).state).toBe("active");
+    for (const id of [runId, nodeId, opened.stream.id]) {
+      expect(runtime.graph.edges(id)).toHaveLength(2);
+      expect(runtime.graph.tombstones(id)).toEqual([]);
+    }
+  },
+);
+
+testExternalSession("retains a boundary carrying a turn ID", async ({ native, list }) => {
+  const { runId } = await native("session-start", { turnId: "turn" });
+  await native("session-end");
+  expect((await list(runId)).events[0]?.turnId).toBe("turn");
+});
+
+testExternalSession(
+  "retains a completed tool reported only at shutdown",
+  async ({ native, list }) => {
+    const { runId } = await native("session-start");
+    await native("session-end", {
+      activity: [
+        { kind: "tool-ended", tool: "read", callId: "a", summary: "", outcome: "completed" },
+      ],
+    });
+    expect((await list(runId)).events.map(({ kind }) => kind)).toEqual([
+      "session-started",
+      "tool-ended",
+      "session-ended",
+    ]);
+  },
+);
+
+testExternalSession("keeps end-only history on repeated shutdown", async ({ native, list }) => {
+  const closed = await native("session-end");
+  expect(await native("session-end")).toEqual(closed);
+  expect((await list(closed.runId)).events.map(({ kind }) => kind)).toEqual([
+    "session-ended",
+    "session-ended",
+  ]);
+});
+
+testExternalSession("retains the starter of another run", async ({ runtime, native, list }) => {
+  const { identity: starter, runId, nodeId } = await native("session-start");
+  await runtime.invoke(
+    "agent",
+    { command: "start", seat: "claude", cwd: process.cwd(), prompt: "Check" },
+    { identity: starter },
+  );
+  await native("session-end");
+  expect(runtime.graph.show(nodeId).state).toBe("closed");
+  expect((await list(runId)).stream.endedAt).not.toBeNull();
+});
+
+testExternalSession("retains a turn without message text", async ({ native, list }) => {
+  const { runId } = await native("session-start");
+  await native("agent-start", { turnId: "turn" });
+  await native("agent-end", { turnId: "turn" });
+  await native("session-end");
+
+  const { events } = await list(runId);
+  expect(events.map(({ kind }) => kind)).toEqual([
+    "session-started",
+    "turn-started",
+    "turn-ended",
+    "session-ended",
+  ]);
+});
+
+testExternalSession(
+  "retains earlier history after an empty reopen",
+  async ({ runtime, native, list }) => {
+    const opened = await native("session-start");
+    await native("agent-start", {
+      activity: [{ kind: "message", role: "user", summary: "Investigate VPN access" }],
+    });
+    await native("agent-end");
+    await native("session-end");
+    const earlier = await list(opened.runId);
+
+    expect(await native("session-start")).toEqual(opened);
+    const reopened = await list(opened.runId);
+    expect(reopened.stream.id).not.toBe(earlier.stream.id);
+    expect(reopened.events.map(({ kind }) => kind)).toEqual(["session-started"]);
+    await native("session-end");
+
+    expect(runtime.graph.show(opened.runId).id).toBe(opened.runId);
+    expect(
+      await runtime.invoke("identity", { command: "show", identity: opened.identity }),
+    ).toMatchObject({ id: opened.nodeId });
+    expect(earlier.events.map(({ summary }) => summary)).toContain("Investigate VPN access");
+    expect(await list(earlier.stream.id)).toEqual(earlier);
+  },
+);
+
+testExternalSession("retains a stream with an outside link", async ({ runtime, native, list }) => {
+  const { runId } = await native("session-start");
+  const { stream } = await list(runId);
+  const note = runtime.graph.add({ title: "Session reference" });
+  runtime.graph.connect(note.id, stream.id, "references");
+  await native("session-end");
+
+  expect(runtime.graph.edge(note.id, stream.id, "references")).not.toBeNull();
+  const closed = await list(runId);
+  expect(closed.stream.id).toBe(stream.id);
+  expect(closed.events.map(({ kind }) => kind)).toEqual(["session-started", "session-ended"]);
+});
+
+test.each(["creator", "assignee"])(
+  "Work retains the %s without a Work Agents binding",
+  async (role) => {
+    const runtime = new Runtime({ database: ":memory:", processes });
+    try {
+      await runtime.start([identity(), agents(), work()]);
+      const native = (event: NativeEvent) =>
+        runtime.invoke("agent", {
+          command: "native",
+          provider: "pi",
+          nativeSessionId: role,
+          cwd: process.cwd(),
+          event,
+        });
+      const { identity: name, nodeId, runId } = binding.parse(await native("session-start"));
+      const { id } = z.object({ id: z.string() }).parse(
+        await runtime.invoke("work", {
+          command: "create",
+          title: "Session participation",
+          ...(role === "creator"
+            ? { kind: "group", by: name }
+            : { purpose: "implementation", by: "lead", assignee: name }),
+        }),
+      );
+      await native("session-end");
+      const participant = { name, nodeId, kind: "identity", roles: [role] };
+      expect(await runtime.invoke("work", { command: "show", id })).toMatchObject({
+        participants:
+          role === "creator"
+            ? [participant]
+            : [{ name: "lead", kind: "named", roles: ["creator", "assigner"] }, participant],
+      });
+      expect(runtime.graph.show(nodeId).state).toBe("closed");
+      const { stream } = page.parse(
+        await runtime.invoke("agent", { command: "activity", operation: "list", id: runId }),
+      );
+      expect(stream.endedAt).not.toBeNull();
+    } finally {
+      await runtime.stop();
+    }
+  },
+);
+
+test("external native session retains an assignment binding and releases work on close", async () => {
+  const runtime = new Runtime({ database: ":memory:", processes });
+  try {
+    await runtime.start([identity(), agents(), work(), workAgents({ checkIntervalMs: 1000 })]);
+    const native = (event: NativeEvent) =>
+      runtime.invoke("agent", {
+        command: "native",
+        provider: "pi",
+        nativeSessionId: "worker",
+        cwd: process.cwd(),
+        audience: "agent",
+        event,
+      });
+    const { identity: assignee, nodeId, runId } = binding.parse(await native("session-start"));
+    const { id } = z.object({ id: z.string() }).parse(
+      await runtime.invoke(
+        "work",
+        {
+          command: "create",
+          title: "Session assignment",
+          purpose: "implementation",
+          by: "lead",
+          assignee,
+        },
+        { env: {} },
+      ),
+    );
+    const show = () => runtime.invoke("work", { command: "show", id });
+    expect(await show()).toMatchObject({ item: { assignment: { assignee } } });
+    await native("session-end");
+    await runtime.drain();
+    expect(runtime.graph.show(nodeId).state).toBe("closed");
+    expect(runtime.graph.show(runId).id).toBe(runId);
+    expect(await show()).toMatchObject({ item: { assignment: null } });
+  } finally {
+    await runtime.stop();
+  }
+});
+
+testExternalSession("retains usage reported only at shutdown", async ({ runtime, native }) => {
+  const { runId } = await native("session-start");
+  const usage = {
+    scope: "session",
+    inputTokens: 10,
+    outputTokens: 5,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    totalTokens: 15,
+    cost: null,
+  } satisfies RunUsage;
+  await native("session-end", { activity: [{ kind: "usage", usage }] });
+
+  const activity = await runtime.invoke("agent", {
+    command: "activity",
+    operation: "peek",
+    id: runId,
+  });
+  expect(activity).toMatchObject({ latestUsage: usage });
 });
 
 test("packed native plugins report tools, visible message excerpts and harness-reported usage through the public CLI", async () => {
@@ -664,3 +950,42 @@ await emit("agent_end");await emit("session_shutdown");`,
     await host.close();
   }
 }, 60000);
+
+type NativeDetails = Pick<z.input<typeof registrationSchema>, "activity" | "turnId">;
+
+function testExternalSession(
+  name: string,
+  verify: (fixture: {
+    runtime: Runtime;
+    native: (event: NativeEvent, details?: NativeDetails) => Promise<z.infer<typeof binding>>;
+    list: (id: string) => Promise<z.infer<typeof page>>;
+  }) => Promise<void>,
+): void {
+  test(`external native session ${name}`, async () => {
+    const dir = await mkdtemp(join(tmpdir(), "botlake-external-activity-"));
+    const clock = new ManualClock(1000);
+    const runtime = new Runtime({ database: join(dir, "lake.sqlite"), clock, processes });
+    try {
+      await runtime.start([identity(), agents({ activity: { retentionMs: 100 } })]);
+      await verify({
+        runtime,
+        native: async (event, details) =>
+          binding.parse(
+            await runtime.invoke("agent", {
+              command: "native",
+              provider: "codex",
+              nativeSessionId: "external-activity",
+              cwd: dir,
+              event,
+              ...details,
+            }),
+          ),
+        list: async (id) =>
+          page.parse(await runtime.invoke("agent", { command: "activity", operation: "list", id })),
+      });
+    } finally {
+      await runtime.stop();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+}

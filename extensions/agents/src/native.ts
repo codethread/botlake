@@ -97,13 +97,14 @@ export class NativeSessions {
       });
       const external = run.attributes[agentAttributes.external] === true;
 
-      recordParticipation(
-        this.ctx,
-        binding.identity,
-        run.id,
-        external ? "external" : text.parse(input.invocation),
-      );
-      this.activity.observe(this.ctx.graph.show(run.id), input, binding);
+      // Check the original links before repairing any missing participation on close.
+      if (this.activity.observe(run, input, binding) === "retained")
+        recordParticipation(
+          this.ctx,
+          binding.identity,
+          run.id,
+          external ? "external" : text.parse(input.invocation),
+        );
       return {
         identity: binding.identity,
         nodeId: binding.nodeId,

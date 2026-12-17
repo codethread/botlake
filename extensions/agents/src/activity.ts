@@ -1,5 +1,9 @@
 import { Fault, q, sql, type Context, type Node } from "@botlake/core";
 import {
+  isUnretainedExternalParticipant,
+  retireExternalIdentity,
+} from "@botlake/extension-identity";
+import {
   providerSchema,
   runUsageSchema,
   type NativeRegistration,
@@ -16,6 +20,20 @@ import {
   runActivityEventSchema,
 } from "./node-model.ts";
 
+const externalRunKeys = new Set<string>([
+  agentAttributes.run,
+  agentAttributes.external,
+  agentAttributes.provider,
+  agentAttributes.sessionId,
+  agentAttributes.cwd,
+  agentAttributes.state,
+  agentAttributes.identity,
+  agentAttributes.audience,
+  agentAttributes.sessionConfirmed,
+  agentAttributes.integration,
+  agentAttributes.observation,
+  agentAttributes.activity,
+]);
 const headers = z.compile(z.array(runActivityStreamSchema));
 const events = z.compile(z.array(runActivityEventSchema));
 const totals = z.compile(z.object({ usage: z.string() }));
@@ -175,8 +193,8 @@ export class RunActivity {
     run: Node,
     input: NativeRegistration,
     identity: { identity: string; nodeId: string },
-  ): void {
-    this.ctx.graph.atomic(() => {
+  ): "retained" | "discarded" {
+    return this.ctx.graph.atomic(() => {
       const reference = run.attributes[agentAttributes.activity];
       let stream = typeof reference === "string" ? this.header(reference) : null;
       if (
@@ -186,7 +204,7 @@ export class RunActivity {
           run.attributes[agentAttributes.external] === true)
       )
         stream = this.header(this.create(run, input.invocation ?? null));
-      if (stream.expiredAt !== null) return;
+      if (stream.expiredAt !== null) return "retained";
       this.ctx.graph.db
         .query(sql`
         UPDATE run_activity SET identity = ?, session_id = ?,
@@ -200,8 +218,6 @@ export class RunActivity {
           input.capabilities === undefined ? null : JSON.stringify(input.capabilities),
           stream.id,
         );
-      if (this.ctx.graph.edge(stream.id, identity.nodeId, runActivityRelations.identity) === null)
-        this.ctx.graph.connect(stream.id, identity.nodeId, runActivityRelations.identity);
 
       const kind = boundaries[input.event];
       const boundary =
@@ -214,8 +230,21 @@ export class RunActivity {
           ? [...details, ...boundary]
           : [...boundary, ...details];
       this.append(stream, rows);
-      if (input.event === "session-end" && run.attributes[agentAttributes.external] === true)
+      if (input.event === "session-end" && run.attributes[agentAttributes.external] === true) {
+        if (this.isIsolatedEmptySession(run, stream, identity)) {
+          const { graph } = this.ctx;
+          graph.db.query(sql`DELETE FROM run_activity_events WHERE activity_id = ?`).run(stream.id);
+          graph.db.query(sql`DELETE FROM run_activity WHERE id = ?`).run(stream.id);
+          graph.burn([stream.id], { snapshot: false });
+          retireExternalIdentity(this.ctx, identity.nodeId, run.id);
+          graph.burn([run.id], { snapshot: false });
+          return "discarded";
+        }
         this.end(stream.id);
+      }
+      if (this.ctx.graph.edge(stream.id, identity.nodeId, runActivityRelations.identity) === null)
+        this.ctx.graph.connect(stream.id, identity.nodeId, runActivityRelations.identity);
+      return "retained";
     }, this.authority);
   }
 
@@ -276,6 +305,85 @@ export class RunActivity {
   }
 
   // -- Private helpers --
+
+  // The header is from before shutdown; read the events after appending final details.
+  private isIsolatedEmptySession(
+    run: Node,
+    stream: Stream,
+    identity: { identity: string; nodeId: string },
+  ): boolean {
+    if (
+      stream.eventCount !== 1 ||
+      stream.lastObservedAt === null ||
+      stream.endedAt !== null ||
+      stream.expiresAt !== null ||
+      stream.invocation !== null ||
+      stream.run !== run.id ||
+      stream.identity !== identity.identity ||
+      stream.provider !== run.attributes[agentAttributes.provider] ||
+      stream.sessionId !== run.attributes[agentAttributes.sessionId] ||
+      run.attributes[agentAttributes.identity] !== identity.identity ||
+      run.attributes[agentAttributes.state] !== "external" ||
+      run.attributes[agentAttributes.integration] !== "native" ||
+      run.attributes[agentAttributes.sessionConfirmed] !== true ||
+      run.state !== "active" ||
+      run.reference !== null ||
+      !Object.keys(run.attributes).every((key) => externalRunKeys.has(key))
+    )
+      return false;
+
+    const { graph } = this.ctx;
+    const empty = graph.db
+      .query(sql`
+        SELECT 1 FROM run_activity AS current
+        WHERE current.id = ? AND current.event_count = 2
+          AND (
+            SELECT json_group_array(kind ORDER BY sequence)
+            FROM run_activity_events WHERE activity_id = current.id
+          ) = json_array('session-started', 'session-ended')
+          AND NOT EXISTS (
+            SELECT 1 FROM run_activity_events
+            WHERE activity_id = current.id AND (
+              turn_id IS NOT NULL OR call_id IS NOT NULL OR tool IS NOT NULL OR role IS NOT NULL
+              OR summary <> '' OR outcome IS NOT NULL OR truncated <> 0 OR usage IS NOT NULL
+            )
+          )
+          AND NOT EXISTS (SELECT 1 FROM run_activity_totals WHERE activity_id = current.id)
+          AND NOT EXISTS (
+            SELECT 1 FROM run_activity AS other
+            WHERE other.id <> current.id AND (
+              other.run_id = current.run_id OR other.identity = current.identity
+              OR (other.session_id = current.session_id AND other.provider = current.provider)
+            )
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM attributes
+            WHERE archived = 0 AND key = ? AND value = json_quote(current.identity)
+          )
+      `)
+      .get(stream.id, agentAttributes.starter);
+    if (empty === null) return false;
+
+    const handle = graph.show(stream.id);
+    const links = graph.edges(stream.id);
+    return (
+      handle.state === "closed" &&
+      handle.reference === null &&
+      handle.attributes[runActivityAttributes.stream] === true &&
+      Object.keys(handle.attributes).length === 1 &&
+      links.length === 2 &&
+      links.every(
+        (link) => link.from_id === stream.id && Object.keys(link.attributes).length === 0,
+      ) &&
+      links.some((link) => link.to_id === run.id && link.relation === runActivityRelations.run) &&
+      links.some(
+        (link) => link.to_id === identity.nodeId && link.relation === runActivityRelations.identity,
+      ) &&
+      graph.edges(run.id).length === 2 &&
+      graph.edges(identity.nodeId).length === 2 &&
+      isUnretainedExternalParticipant(graph, identity.nodeId, run.id)
+    );
+  }
 
   private append(stream: Stream, entries: Entry[]): void {
     if (entries.length === 0) return;

@@ -2,6 +2,7 @@ import { defineExtension, Fault, q, type ReadTx } from "@botlake/core";
 import identityExtension, {
   identityAttributes,
   identitySessionEnded,
+  identityRetentionRequested,
 } from "@botlake/extension-identity";
 import * as Schema from "effect/Schema";
 
@@ -58,6 +59,7 @@ export const leases = defineExtension({
         store.initialize(tx);
         // Reconcile sessions that closed while lease cleanup was inactive.
         for (const holder of store.holders(tx)) {
+          tx.emit(identityRetentionRequested, { holder });
           const closed = tx.graph.all({
             where: q.and(
               q.eq("state", "closed"),
@@ -133,6 +135,7 @@ export const leases = defineExtension({
             lake.write((tx) => {
               const { slots } = definitionFor(name);
               const holder = callerIdentity(call.identity);
+              tx.emit(identityRetentionRequested, { holder });
               const held = store.claims(tx, name);
               const mine = held.find((claim) => claim.holder === holder);
               if (mine !== undefined) return { ...mine, existing: true };

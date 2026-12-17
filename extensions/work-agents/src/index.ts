@@ -5,7 +5,7 @@ import {
   resolveAssignmentRun,
   type AgentLiveness,
 } from "@botlake/extension-agents";
-import { resolveIdentity } from "@botlake/extension-identity";
+import { identityRetentionRequested, resolveIdentity } from "@botlake/extension-identity";
 import { workAssignmentEstablished, workStore, type Assignment } from "@botlake/extension-work";
 import { z } from "zod";
 
@@ -293,6 +293,7 @@ function createService(ctx: Context, options: WorkAgentsOptions) {
         "work-agent",
         "Only an AFK assignment matching the agent run identity and current token can bind",
       );
+    if (agent.invocation === null) ctx.emit(identityRetentionRequested, { holder: agent.identity });
     const existing = bindings().find((entry) => active(entry) && entry.value.task === input.task);
     if (existing !== undefined) {
       if (
@@ -454,6 +455,8 @@ function createService(ctx: Context, options: WorkAgentsOptions) {
       if (entry.value.status !== "active") continue;
       const current = run(entry.value.run);
       ctx.graph.atomic(() => {
+        if (entry.value.invocation === null)
+          ctx.emit(identityRetentionRequested, { holder: entry.value.identity });
         check(entry, current);
         schedule(binding(ctx.graph.show(entry.node.id)));
       }, authority);

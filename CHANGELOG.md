@@ -4,6 +4,8 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+[Agents](extensions/agents/README.md#run-activity) now discards isolated external sessions that report only startup and shutdown. Their run, identity and activity IDs stay reserved. Managed runs, prior activity and referenced sessions are retained. `Graph.burn(ids, { snapshot: false })` reserves IDs without saving deleted content; ordinary burns still keep full snapshots.
+
 ## 0.15.1
 
 `@botlake/extension-ct-config` now requires `@botlake/extension-ui` 2.0.0. Lakes still select the preset's `ui` descriptor explicitly. Code that uses the UI package's Work contracts directly must replace generic notes with exploration findings and review rationale; existing notes are available as read-only history.

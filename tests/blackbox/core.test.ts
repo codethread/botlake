@@ -148,7 +148,11 @@ test("archival preserves immutable evidence and burn records each deletion exact
       await runtime.invoke("node", { command: "burn", ids: [target.id, note.id] });
       await runtime.drain();
       expect(graph.tombstones(target.id)).toHaveLength(1);
-      expect(graph.tombstones(note.id)).toHaveLength(1);
+      const [burn] = z.tuple([z.object({ snapshot: z.string() })]).parse(graph.tombstones(note.id));
+      expect(JSON.parse(burn.snapshot)).toMatchObject({
+        node: { id: note.id, attributes: note.attributes },
+        edges: [{ from_id: note.id, to_id: target.id }],
+      });
       expect(events).toHaveLength(1);
       expect(events[0]?.changes.filter((change) => change.kind === "node")).toHaveLength(2);
       expect(events[0]?.changes.filter((change) => change.kind === "edge")).toHaveLength(1);
