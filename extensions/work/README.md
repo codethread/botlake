@@ -47,6 +47,20 @@ bl work list --resource owner/repo:feature --show-resources
 
 Members inherit their groups' resources. `show` and `--show-resources` list own resources first, then the nearest group's outwards, each with the `source` item that records it. `list --resource TEXT` matches inherited resources; `--search` matches only where they are recorded. These are separate from `work link`, which relates work items to each other.
 
+### Icebox
+
+Icebox takes work out of focus without closing it.
+
+```sh
+bl work icebox GROUP                       # hide the group and everything in it
+bl work icebox TASK --thaw                 # restore one item
+bl work list --include-iced --state all    # reveal
+```
+
+A request sets `iced` on the target and every task and nested group it currently contains, open and closed, in one transaction, and returns how many records `changed`. No history of earlier values is kept. Work added or moved later keeps its own value, any member can thaw alone, and repeating a request reapplies it to the current members. Gates and remote references are never marked and cannot be targets.
+
+`list` (including queues and search), `tree` and `graph` hide iced work unless `--include-iced` is given. An explicit `tree` or `graph` root still appears, `tree` keeps iced ancestors of visible work as context, and links to hidden nodes count in `omittedLinks`. `show`, `dependencies`, `diagnose` and relationship summaries hide nothing; they report `iced`. Lifecycle, readiness, blockers, assignments, links, gates and running agents do not change.
+
 ### Repositories
 
 A lake can require every task to name the repositories it belongs to, from a fixed list of keys in its configuration:

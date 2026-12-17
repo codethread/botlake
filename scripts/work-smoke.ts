@@ -56,6 +56,7 @@ const summary = z.strictObject({
   complexity: z.string().optional(),
   scale: z.string().optional(),
   precedentCount: z.number().optional(),
+  iced: z.boolean().optional(),
   parent: z.string().nullable(),
   gate: z.object({ probe: z.string(), status: z.unknown() }).nullable(),
 });

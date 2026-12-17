@@ -6,6 +6,12 @@ All notable changes to Botlake CLI are documented in this file.
 
 ### Added
 
+- Put work out of focus with bl work icebox (unrelea)
+
+  bl work icebox ID hides a task, or a group and its current tasks and groups, without changing lifecycle, readiness, assignments or links, and --thaw restores them. bl work list, tree and graph leave iced work out unless you pass --include-iced, and task and group JSON has an iced boolean.
+
+  - **Adoption (optional):** Update the lake’s Work extension. Existing CLI binaries work unchanged.
+
 - See external Codex API estimates in bl agent activity (unrelea)
 
   Peek and targeted list return estimatedCost separately from reported usage and cost. It updates at Stop, with a final catch-up at SessionEnd. Only the lake's Agents extension needs updating; existing CLI binaries and native hooks work unchanged.

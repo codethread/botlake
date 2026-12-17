@@ -23,7 +23,7 @@ export function formatRepoKeys(repos: readonly string[]): string {
 export function renderWorkTopology(
   view: WorkTopology,
   columns: number | null,
-  repoFiltered: boolean,
+  filtered: { repo: boolean; iced: boolean },
 ): string {
   const heading =
     view.view === "tree"
@@ -78,7 +78,8 @@ export function renderWorkTopology(
       const reference = remote
         ? ` [reference: ${inline(node.reference.workspace)}:${inline(node.reference.nodeId)}, ${node.reference.status}]`
         : "";
-      const label = `${entry.prefix}${branch}${inline(node.title)}${reference}${lean ? ` [${node.state}${isContext ? ", context" : ""}]` : ""}`;
+      const flags = `${node.state}${"iced" in node && node.iced ? ", iced" : ""}${isContext ? ", context" : ""}`;
+      const label = `${entry.prefix}${branch}${inline(node.title)}${reference}${lean ? ` [${flags}]` : ""}`;
       lines.push(
         `${label}${" ".repeat(Math.max(2, idColumn - displayWidth(label)))}${inline(node.id)}`,
       );
@@ -104,11 +105,15 @@ export function renderWorkTopology(
     }
   }
   if (view.nodes.length === 0) lines.push("No matching work.");
-  if (view.omittedLinks > 0)
+  if (view.omittedLinks > 0) {
+    const others = [...(filtered.repo ? ["repo"] : []), ...(filtered.iced ? ["iced"] : [])];
+    const last = others.pop();
+    const named = last === undefined ? "state" : `${["state", ...others].join(", ")} or ${last}`;
     lines.push(
       "",
-      `${view.omittedLinks} link${view.omittedLinks === 1 ? "" : "s"} omitted by the ${repoFiltered ? "state or repo" : "state"} filter.`,
+      `${view.omittedLinks} link${view.omittedLinks === 1 ? "" : "s"} omitted by the ${named} filter.`,
     );
+  }
   return lines.join("\n");
 }
 
@@ -145,6 +150,7 @@ function renderDetails(
     ...(node.kind === "group" ? ["group"] : []),
     ...(node.kind === "gate" ? ["gate"] : []),
     node.state,
+    ...(node.iced === true ? ["iced"] : []),
     ...(node.state === "open" ? [node.ready ? "ready" : "waiting"] : []),
     ...(context ? ["context"] : []),
   ];

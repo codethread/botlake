@@ -194,7 +194,7 @@ try {
   );
   assert.deepEqual(edgeKeys(lean), diamond.toSorted());
   for (const node of lean.nodes)
-    assert.deepEqual(Object.keys(node).toSorted(), ["id", "state", "title"]);
+    assert.deepEqual(Object.keys(node).toSorted(), ["iced", "id", "state", "title"]);
 
   const expanded = topology(
     await cli(["work", "graph", root, "--state", "all", "--show-description", "--show-criteria"]),

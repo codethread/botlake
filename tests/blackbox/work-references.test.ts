@@ -18,6 +18,7 @@ const gateStatus = z.discriminatedUnion("status", [
   z.looseObject({ status: z.literal("cleared"), message: z.string() }),
 ]);
 const observed = address.extend({
+  iced: z.boolean().optional(),
   title: z.string(),
   state: z.enum(["open", "closed"]),
   gate: z.object({ probe: z.string(), status: z.unknown() }).nullable(),
@@ -38,6 +39,7 @@ const dependencyPage = z.strictObject({
     id: z.string(),
     title: z.string(),
     state: z.enum(["open", "closed"]),
+    iced: z.boolean().optional(),
     gate: z.object({ probe: z.string(), status: z.unknown() }).nullable(),
   }),
   prerequisites: z.strictObject({
@@ -218,6 +220,7 @@ test("packaged Work diagnoses live cross-lake cycles and reports bounded, offlin
     relation: "depends-on",
   });
 
+  await host.bl(second, "work", { command: "icebox", id: secondTask });
   const result = await diagnose(host, first, firstTask);
   expect(result).toMatchObject({
     complete: true,
@@ -231,6 +234,11 @@ test("packaged Work diagnoses live cross-lake cycles and reports bounded, offlin
   if (cycle === undefined) throw new Error("Expected cross-lake cycle");
   expect(cycle.path).toHaveLength(3);
   expect(cycle.path[0]).toEqual(cycle.path.at(-1));
+  // Each observation carries its owner's Icebox value.
+  expect(Object.fromEntries(cycle.members.map((node) => [node.nodeId, node.iced]))).toEqual({
+    [firstTask]: false,
+    [secondTask]: true,
+  });
   expect(new Set(cycle.members.map((node) => `${node.lakeId}:${node.nodeId}`))).toEqual(
     new Set([`${firstOwner.lakeId}:${firstTask}`, `${secondOwner.lakeId}:${secondTask}`]),
   );

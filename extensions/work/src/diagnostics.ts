@@ -12,6 +12,8 @@ const dependencySchema = z.object({
     id: z.string(),
     title: z.string(),
     state: z.enum(["open", "closed"]),
+    // Absent for gates, and from owners that predate Icebox.
+    iced: z.boolean().optional(),
     gate: z
       .object({
         probe: z.string(),
@@ -52,6 +54,8 @@ export interface ObservedWork extends WorkAddress {
   title: string;
   /** Source lifecycle observed during traversal. */
   state: "open" | "closed";
+  /** Source visibility; absent for gates and from owners without Icebox. */
+  iced?: boolean | undefined;
   /** Probe evidence when this observation is a gate. */
   gate: {
     probe: string;
@@ -69,6 +73,8 @@ export interface WorkDependencyPage {
     id: string;
     title: string;
     state: "open" | "closed";
+    /** Present for tasks and groups that report Icebox. */
+    iced?: boolean | undefined;
     gate: {
       probe: string;
       status: GateStatus;
@@ -148,6 +154,11 @@ export function workDependencies(
       id: node.id,
       title: node.title,
       state: node.state === "closed" ? "closed" : "open",
+      ...(fullNode.attributes[workAttributes.kind] === "gate"
+        ? {}
+        : {
+            iced: z.boolean().default(false).parse(fullNode.attributes[workAttributes.iced]),
+          }),
       gate:
         fullNode.attributes[workAttributes.kind] === "gate"
           ? {
@@ -236,6 +247,7 @@ export async function diagnoseWork(
           workspace: page.workspace,
           title: page.node.title,
           state: page.node.state,
+          ...(page.node.iced === undefined ? {} : { iced: page.node.iced }),
           gate: page.node.gate,
         });
         if (page.prerequisites.items.length > remaining) {

@@ -101,6 +101,8 @@ interface TaskBase extends ItemBase {
   created: Creation;
   /** Resources recorded on this task, excluding inherited ones. */
   resources: Resource[];
+  /** Hidden from normal listings; independent of lifecycle and readiness. */
+  iced: boolean;
   /** Explicit nonempty membership; absent when repositories are not configured. */
   repos?: string[];
   /** Current responsible identity, or none. */
@@ -171,6 +173,8 @@ export interface Group extends ItemBase {
   created: Creation;
   /** Resources shared with every contained item. */
   resources: Resource[];
+  /** Hidden from normal listings; members keep their own value. */
+  iced: boolean;
   /** Union across all descendant tasks; absent when repositories are not configured. */
   repos?: string[];
 }
@@ -327,6 +331,8 @@ interface SummaryBase {
   scale?: NonNullable<Task["scale"]>;
   /** Entries in the precedent list: 0 means none were found; absent means unassessed. */
   precedentCount?: number;
+  /** Present on local tasks and groups; absent for gates and references. */
+  iced?: boolean;
   parent: string | null;
 }
 
@@ -362,6 +368,8 @@ export interface ListOptions {
   scale?: NonNullable<Task["scale"]> | undefined;
   search?: string | undefined;
   parent?: string | undefined;
+  /** Also match iced tasks and groups, which are otherwise hidden. */
+  includeIced?: boolean | undefined;
   limit?: number | undefined;
   offset?: number | undefined;
 }
@@ -379,7 +387,9 @@ export interface WorkTopologyOptions {
   state?: "open" | "closed" | "all" | undefined;
   /** Match any supplied repository key. */
   repos?: readonly string[] | undefined;
-  /** Return identity, title, state and applicable repository membership when true. */
+  /** Also show iced tasks and groups; explicit roots and ancestor context always show. */
+  includeIced?: boolean | undefined;
+  /** Return identity, title, state, iced and applicable repository membership when true. */
   lean?: boolean | undefined;
   /** Include local descriptions on non-lean nodes. */
   showDescription?: boolean | undefined;
@@ -395,7 +405,7 @@ export interface WorkGraphOptions extends WorkTopologyOptions {
 }
 
 export type WorkTopologyNode =
-  | (Pick<WorkSummary, "id" | "title" | "state"> & { repos?: string[] })
+  | (Pick<WorkSummary, "id" | "title" | "state" | "iced"> & { repos?: string[] })
   | (Pick<WorkSummary, "id" | "title" | "state"> & {
       /** Remote endpoint marker retained even in lean graph output. */
       kind: "reference";
@@ -454,8 +464,17 @@ export interface ReviewSummary {
   id: string;
   title: string;
   state: "open" | "closed";
+  iced: boolean;
   assignee: string | null;
   assessment: Assessment;
+}
+
+export interface IceboxResult {
+  id: string;
+  /** Requested visibility, now held by the target and its current task and group descendants. */
+  iced: boolean;
+  /** Records written; 0 when all already matched. */
+  changed: number;
 }
 
 /** Current facts of a review's subject, read from the subject rather than copied. */
@@ -524,6 +543,7 @@ export interface WorkStore {
   decide(id: string, input: DecideInput | null, by?: string): Acceptance;
   /** Record the review verdict, or null to return it to pending. */
   assess(id: string, input: AssessInput | null, by?: string): Assessment;
+  icebox(id: string, iced: boolean): IceboxResult;
   close(id: string, by?: string): WorkItem;
   abandon(id: string, reason: string, by?: string): AbandonmentResult;
   gates: {

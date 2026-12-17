@@ -150,6 +150,9 @@ const about = [
   "Abandon is terminal withdrawal: it preserves completed history and cooperates with Workflow to stop pending actions.",
   "Release requires the current assignment token, so stale observations cannot clear a newer owner.",
   "List defaults to open work; search includes closed work.",
+  "Icebox takes work out of focus without changing lifecycle, readiness, assignment, links or gates.",
+  "It sets the target and its current task and group members, open and closed; work added or moved later keeps its own value, and a member can thaw alone.",
+  "List, search, tree and graph hide iced work unless --include-iced; show and relationship summaries still report it.",
   "Tasks may record complexity (low, medium, high: how hard for the agent, counting what it can copy), scale (small, medium, large: how much to do) and precedent (files to copy as path or path:line from the git root, or absolute for another repo; --no-precedent means none exist; list and tree show only a precedentCount, show has the paths). Unset means unassessed.",
 ].join(" ");
 
@@ -221,6 +224,7 @@ const input = z.compile(
         "Direction requires an id",
       ),
     showInput,
+    z.strictObject({ command: z.literal("icebox"), ...item, thaw: z.boolean().default(false) }),
     z.strictObject({ command: z.literal("close"), ...item, ...attribution }),
     z.strictObject({ command: z.literal("abandon"), ...item, reason: text, ...attribution }),
     z.strictObject({ command: z.literal("reopen"), ...item, reason: text, ...attribution }),
@@ -611,6 +615,7 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                     description:
                       "Match resource names or targets, including those inherited from groups",
                   },
+                  ...includeIcedFlag,
                   "show-resources": {
                     key: "showResources",
                     type: "boolean",
@@ -870,6 +875,20 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                   },
                 },
               },
+              icebox: {
+                description:
+                  "Hide a task, or a group and its current members, from listings, or restore with --thaw; returns id, iced and changed",
+                examples: ["bl work icebox GROUP", "bl work icebox TASK --thaw"],
+                positionals: [
+                  { name: "id", type: "string", required: true, description: "Task or group" },
+                ],
+                flags: {
+                  thaw: {
+                    type: "boolean",
+                    description: "Restore instead of hiding (default false)",
+                  },
+                },
+              },
               close: {
                 description:
                   "Close after resolving criteria and recording a verdict for reviews. Groups require all tasks closed.",
@@ -1047,11 +1066,10 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                     : (format ?? (invocation.terminal.isTTY ? "text" : "json"));
                 return selectedFormat === "text"
                   ? invocation.output.text(
-                      renderWorkTopology(
-                        result,
-                        invocation.terminal.columns,
-                        options.repos !== undefined,
-                      ),
+                      renderWorkTopology(result, invocation.terminal.columns, {
+                        repo: options.repos !== undefined,
+                        iced: !options.includeIced,
+                      }),
                     )
                   : jsonSchema.parse(result);
               }
@@ -1101,6 +1119,8 @@ export function work(configuration: WorkOptions = {}): RuntimeExtension<WorkStor
                     : page,
                 );
               }
+              case "icebox":
+                return jsonSchema.parse(store.icebox(value.id, !value.thaw));
               case "close": {
                 const result = store.close(value.id, value.by ?? invocation.identity ?? undefined);
                 return {
@@ -1278,6 +1298,13 @@ const assessmentFlags = {
     description: "small, medium or large: how much there is to do, regardless of difficulty",
   },
 };
+const includeIcedFlag = {
+  "include-iced": {
+    key: "includeIced",
+    type: "boolean" as const,
+    description: "Also show iced tasks and groups (default false)",
+  },
+};
 /** Creator, Assessor and Decision maker keep their own wording. */
 const byFlag = {
   by: { type: "string" as const, description: "Attribution; defaults to the invocation caller" },
@@ -1355,13 +1382,14 @@ function projectWorkDetail(detail: WorkDetail, options: ShowOptions) {
 
 /** What a reviewer needs from the subject; show it directly for its own lifecycle. */
 function projectSubject(subject: ReviewSubject["item"], options: ShowOptions) {
-  const { id, title, kind, purpose, state, assignee, repos } = subject;
+  const { id, title, kind, purpose, state, iced, assignee, repos } = subject;
   return {
     id,
     title,
     kind,
     purpose,
     state,
+    iced,
     assignee,
     ...(repos === undefined ? {} : { repos }),
     ...(subject.purpose === "implementation"
@@ -1493,6 +1521,7 @@ function topologyFlags(hasRepos: boolean) {
       hasRepos,
       "Match any supplied key; repeat to select more. An explicit root still appears",
     ),
+    ...includeIcedFlag,
     format: {
       type: "string" as const,
       description:
@@ -1501,14 +1530,14 @@ function topologyFlags(hasRepos: boolean) {
     state: {
       type: "string" as const,
       description: hasRepos
-        ? "open (default), closed or all; omittedLinks counts scoped links crossing the state or repo filter"
-        : "open (default), closed or all; omittedLinks counts scoped links crossing this filter",
+        ? "open (default), closed or all; omittedLinks counts scoped links crossing the state, repo or iced filter"
+        : "open (default), closed or all; omittedLinks counts scoped links crossing the state or iced filter",
     },
     lean: {
       type: "boolean" as const,
       description: hasRepos
-        ? "Only id, title, state and applicable repos per node; overrides detail flags, preserves edges"
-        : "Only id, title and state per node (default false); overrides detail flags, preserves edges",
+        ? "Only id, title, state, iced and applicable repos per node; overrides detail flags, preserves edges"
+        : "Only id, title, state and iced per node (default false); overrides detail flags, preserves edges",
     },
     "show-description": {
       short: "sd",

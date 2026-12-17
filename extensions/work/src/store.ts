@@ -68,6 +68,7 @@ import type {
   GateTransition,
   Group,
   HistoricalNote,
+  IceboxResult,
   Implementation,
   ListOptions,
   Page,
@@ -203,6 +204,7 @@ export const listInput = z.compile(
     scale: taskFields.scale,
     search: text.optional(),
     parent: text.optional(),
+    includeIced: z.boolean().default(false),
     ...pagination,
   }),
 );
@@ -280,6 +282,7 @@ export function initializeWorkStore(
         closures: [],
         reopenings: [],
         abandonments: [],
+        iced: false,
       };
       const data: WorkData =
         input.kind === "group"
@@ -364,6 +367,7 @@ export function initializeWorkStore(
         kind: "group",
         created,
         resources: data.resources,
+        iced: data.iced,
         ...repoFields(catalog === undefined ? undefined : (knownGroupRepos ?? groupRepos(node.id))),
       };
     const assignment = currentAssignment(data);
@@ -372,6 +376,7 @@ export function initializeWorkStore(
       kind: "task" as const,
       created,
       resources: data.resources,
+      iced: data.iced,
       ...repoFields(catalog === undefined ? undefined : storedRepos(node)),
       assignee: assignment?.assignee ?? null,
       assignment,
@@ -635,8 +640,8 @@ export function initializeWorkStore(
       .flatMap((edge) => {
         const review = get(edge.from_id);
         if (review.kind !== "task" || review.purpose !== "review") return [];
-        const { title, state, assignee, assessment } = review;
-        return [{ id: review.id, title, state, assignee, assessment }];
+        const { title, state, iced, assignee, assessment } = review;
+        return [{ id: review.id, title, state, iced, assignee, assessment }];
       });
   }
 
@@ -685,7 +690,7 @@ export function initializeWorkStore(
       origin: item.kind === "task" ? item.origin : null,
       priority: item.kind === "task" ? item.priority : null,
       ...(item.kind === "task" ? assessed(item) : {}),
-      ...(item.kind === "gate" ? {} : repoFields(item.repos)),
+      ...(item.kind === "gate" ? {} : { iced: item.iced, ...repoFields(item.repos) }),
       parent: parentOf(item.id),
       gate: item.kind === "gate" ? { probe: item.probe, status: item.status } : null,
     };
@@ -728,6 +733,7 @@ export function initializeWorkStore(
     const matches = nodes
       .map((node) => ({ node, item: itemView(node, memberships?.get(node.id)) }))
       .filter(({ node, item }) => {
+        if (!input.includeIced && item.kind !== "gate" && item.iced) return false;
         if (
           repos !== undefined &&
           (item.kind === "gate" || item.repos?.some((key) => repos.includes(key)) !== true)
@@ -877,6 +883,7 @@ export function initializeWorkStore(
         origin: data.kind === "task" ? data.origin : null,
         priority: data.kind === "task" ? data.priority : null,
         ...(data.kind === "task" ? assessed(data) : {}),
+        ...(data.kind === "gate" ? {} : { iced: data.iced }),
         ...repoFields(
           memberships === undefined || data.kind === "gate"
             ? undefined
@@ -909,6 +916,25 @@ export function initializeWorkStore(
         };
       }),
     };
+  }
+
+  /** Set the target and its current task and group descendants; a repeat converges. */
+  function icebox(id: string, iced: boolean): IceboxResult {
+    return graph.atomic(() => {
+      const target = graph.show(id);
+      const { kind } = read(target);
+      if (kind === "gate") throw new Fault("work-gate", "Only tasks and groups can be iced");
+      const scope = kind === "group" ? graph.subgraph(id, workRelations.parentOf).nodes : [target];
+      let changed = 0;
+      for (const node of scope) {
+        const data = read(node);
+        if (data.kind === "gate" || data.iced === iced) continue;
+        // A merge patch deletes the key on thaw; setAttributes would store the null.
+        graph.update(node.id, { attributes: { [workAttributes.iced]: iced ? true : null } });
+        changed += 1;
+      }
+      return { id, iced, changed };
+    }, authority);
   }
 
   function close(id: string, by?: string): WorkItem {
@@ -1490,6 +1516,7 @@ export function initializeWorkStore(
     list,
     tree,
     graph: topologyGraph,
+    icebox,
     close,
     abandon,
     gates: { create: createGate, apply: applyGate, get: getGate },
@@ -1629,6 +1656,7 @@ function read(node: Node): WorkData {
     audience: attributes[workAttributes.audience],
     origin: attributes[workAttributes.origin],
     priority: attributes[workAttributes.priority],
+    iced: attributes[workAttributes.iced],
     complexity: attributes[workAttributes.complexity],
     scale: attributes[workAttributes.scale],
     precedent: attributes[workAttributes.precedent],

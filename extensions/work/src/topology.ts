@@ -7,6 +7,7 @@ const commonInput = {
   id: text.optional(),
   state: z.enum(["open", "closed", "all"]).default("open"),
   repos: repoKeysSchema.optional(),
+  includeIced: z.boolean().default(false),
   lean: z.boolean().default(false),
   showDescription: z.boolean().default(false),
   showCriteria: z.boolean().default(false),
@@ -160,7 +161,12 @@ function assemble(input: Assembly): WorkTopology {
 
 function nodeView(summary: WorkSummary, lean: boolean): WorkTopologyNode {
   if (!lean) return summary;
-  const minimal = { id: summary.id, title: summary.title, state: summary.state };
+  const minimal = {
+    id: summary.id,
+    title: summary.title,
+    state: summary.state,
+    ...(summary.iced === undefined ? {} : { iced: summary.iced }),
+  };
   if (summary.kind === "reference")
     return { ...minimal, kind: summary.kind, reference: summary.reference };
   return summary.repos === undefined ? minimal : { ...minimal, repos: summary.repos };
@@ -234,8 +240,9 @@ function compareSummaries(left: WorkSummary, right: WorkSummary): number {
 }
 
 function matchesFilters(summary: WorkSummary, options: z.output<typeof treeInput>): boolean {
-  const { state, repos } = options;
+  const { state, repos, includeIced } = options;
   return (
+    (includeIced || summary.iced !== true) &&
     (state === "all" || summary.state === state) &&
     (repos === undefined ||
       (summary.kind !== "reference" && summary.repos?.some((key) => repos.includes(key)) === true))

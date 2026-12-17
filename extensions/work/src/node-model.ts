@@ -30,6 +30,8 @@ export const workAttributes = {
   origin: "work/origin",
   /** Task urgency from P0 through P4. */
   priority: "work/priority",
+  /** Hidden from normal listings. Stored only as true; absent means false. Never on gates. */
+  iced: "work/iced",
   /** How hard the task is for its agent, after counting what it can copy. Absent until assessed. */
   complexity: "work/complexity",
   /** How much there is to do, regardless of difficulty. Absent until assessed. */
@@ -157,7 +159,11 @@ export const assessmentSchema = z.discriminatedUnion("status", [
   }),
 ]);
 /** Facts shared by tasks and groups, but not gates. */
-const contextData = { creator: creatorSchema, resources: z.array(resourceSchema) };
+const contextData = {
+  creator: creatorSchema,
+  resources: z.array(resourceSchema),
+  iced: z.boolean().default(false),
+};
 export const jsonObjectSchema = z.record(z.string(), z.json());
 export const gatePolicySchema = z.object({
   everyMs: z.number().int().nonnegative(),
