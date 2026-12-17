@@ -2,7 +2,7 @@
 
 This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.md) is separate.
 
-## Unreleased
+## 0.17.0
 
 Work has an [Icebox](extensions/work/README.md#icebox). `bl work icebox ID` hides a task, or a group and its current tasks and groups, and `--thaw` restores them. `list`, `tree` and `graph` now leave iced work out unless `--include-iced` is given, and task and group JSON has an `iced` boolean. Code that uses `WorkStore` gains `icebox(id, iced)`; its `list`, `tree` and `graph` also hide iced work unless `includeIced` is set.
 
