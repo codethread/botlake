@@ -2,7 +2,7 @@
 
 This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.md) is separate.
 
-## Unreleased
+## 0.16.0
 
 Agents records [Standard API estimates for external Codex sessions](extensions/agents/README.md#external-codex-estimates) at Stop, with a final catch-up at SessionEnd. `bl agent activity peek` and targeted `list` return `estimatedCost` separately from reported usage and cost. No CLI or native hook update is required.
 
