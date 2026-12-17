@@ -6,6 +6,8 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 Work has an [Icebox](extensions/work/README.md#icebox). `bl work icebox ID` hides a task, or a group and its current tasks and groups, and `--thaw` restores them. `list`, `tree` and `graph` now leave iced work out unless `--include-iced` is given, and task and group JSON has an `iced` boolean. Code that uses `WorkStore` gains `icebox(id, iced)`; its `list`, `tree` and `graph` also hide iced work unless `includeIced` is set.
 
+`@botlake/extension-ct-config` now requires `@botlake/extension-ui` 3.0.0 for Icebox. Code that creates typed `WorkSummary` values must supply `iced`. Exhaustive `WorkChange` handlers must handle `icebox`. Existing lake records need no migration.
+
 ## 0.16.0
 
 Agents records [Standard API estimates for external Codex sessions](extensions/agents/README.md#external-codex-estimates) at Stop, with a final catch-up at SessionEnd. `bl agent activity peek` and targeted `list` return `estimatedCost` separately from reported usage and cost. No CLI or native hook update is required.
