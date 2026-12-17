@@ -6,6 +6,10 @@ All notable changes to Botlake CLI are documented in this file.
 
 ### Added
 
+- See external Codex API estimates in bl agent activity (unrelea)
+
+  Peek and targeted list return estimatedCost separately from reported usage and cost. It updates at Stop, with a final catch-up at SessionEnd. Only the lake's Agents extension needs updating; existing CLI binaries and native hooks work unchanged.
+
 - Read and join short conversations with bl chat (unrelea)
 
   Lakes with Chat support open, list, read, say and close. With Batteries, bl await --query chat-updated can wait for one new post or closure.

@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { test, expect } from "bun:test";
 import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -793,7 +794,54 @@ test("packed native plugins report tools, visible message excerpts and harness-r
           is_interrupt: true,
         });
       }
-      await send("Stop", { last_assistant_message: "VPN investigation complete" });
+      await send("Stop", {
+        last_assistant_message: "VPN investigation complete",
+        ...(provider === "codex" ? { model: "gpt-6.2-sol" } : {}),
+      });
+      if (provider === "codex") {
+        const stopped = await host.cli([
+          "--workspace",
+          "activity",
+          "agent",
+          "activity",
+          "peek",
+          id,
+          "--show-stream",
+        ]);
+        expect(stopped).toMatchObject({
+          stream: { endedAt: null },
+          latestUsage: sessionUsage.codex,
+          // (200 * $2 + 800 * $0.10 + 50 * $10) per million tokens.
+          estimatedCost: { amount: 0.00098, currency: "USD", partial: false },
+        });
+        const observed = z
+          .object({ stream: header.extend({ lastObservedAt: z.number() }) })
+          .parse(stopped);
+        using db = new Database(join(workspace, ".botlake/world.db"), { readonly: true });
+        expect(
+          db
+            .query(`
+          SELECT activity_id, at, turn_id, model, input_tokens, cache_read_tokens,
+                 cache_write_tokens, output_tokens, total_tokens, usd, rate_date
+          FROM run_activity_estimates
+        `)
+            .all(),
+        ).toEqual([
+          {
+            activity_id: observed.stream.id,
+            at: observed.stream.lastObservedAt,
+            turn_id: "turn",
+            model: "gpt-6.2-sol",
+            input_tokens: 200,
+            cache_read_tokens: 800,
+            cache_write_tokens: 0,
+            output_tokens: 50,
+            total_tokens: 1050,
+            usd: 0.00098,
+            rate_date: "2026-12-17",
+          },
+        ]);
+      }
       await send("SessionEnd");
       const recorded = page.parse(
         await host.cli(["--workspace", "activity", "agent", "activity", "list", id]),

@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -12,8 +13,15 @@ import { z } from "zod";
 import { system } from "./fixtures/system.ts";
 
 const identifier = z.compile(z.object({ id: z.string() }));
+const nativeBinding = z.compile(z.object({ runId: z.string() }));
 const peekSchema = z.compile(
-  z.object({ stream: z.object({ id: z.string(), eventCount: z.number() }), latestUsage: z.json() }),
+  z.object({
+    stream: z.object({ id: z.string(), eventCount: z.number() }),
+    latestUsage: z.json(),
+    estimatedCost: z
+      .object({ amount: z.number(), currency: z.literal("USD"), partial: z.boolean() })
+      .nullable(),
+  }),
 );
 const pageSchema = z.compile(
   z.object({ events: z.array(z.object({ kind: z.string(), usage: z.json() })) }),
@@ -170,7 +178,9 @@ export default agents({providers:[
 
     // Codex: tokens only, cumulative across resume.
     const codex = await start("codex", { session: "codex-a", tokens: 100 });
-    expect((await peek(codex)).latestUsage).toEqual({
+    const managedCodex = await peek(codex);
+    expect(managedCodex.estimatedCost).toBeNull();
+    expect(managedCodex.latestUsage).toEqual({
       scope: "session",
       inputTokens: 60,
       outputTokens: 5,
@@ -203,26 +213,8 @@ export default agents({providers:[
 
 test("a session resumed after its events expired still reports only what it added", async () => {
   const dir = await mkdtemp(join(tmpdir(), "botlake-usage-"));
-  const unavailable = async (): Promise<never> => {
-    throw new Error("No processes in this fixture");
-  };
-  const processes: Processes = {
-    listOwned: async () => [],
-    launch: unavailable,
-    get: unavailable,
-    cancel: unavailable,
-    acknowledge: unavailable,
-  };
   const clock = new ManualClock(1000);
-  const open = async () => {
-    const runtime = new Runtime({ database: join(dir, "lake.sqlite"), clock, processes });
-    await runtime.start([
-      identity(),
-      configureFlags([]),
-      agents({ activity: { retentionMs: 100 } }),
-    ]);
-    return runtime;
-  };
+  const open = () => openUsageLake(join(dir, "lake.sqlite"), clock);
   let runtime = await open();
   const native = (event: string, amount?: number) =>
     runtime.invoke("agent", {
@@ -268,3 +260,260 @@ test("a session resumed after its events expired still reports only what it adde
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("external Codex prices each observed increment, keeping replay and resumed counters separate", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "botlake-estimates-"));
+  const database = join(dir, "lake.sqlite");
+  const clock = new ManualClock(1000);
+  let runtime = await openUsageLake(database, clock);
+  const native = (event: string, fields: object = {}) =>
+    runtime.invoke("agent", {
+      command: "native",
+      provider: "codex",
+      nativeSessionId: "desktop",
+      cwd: dir,
+      event,
+      ...fields,
+    });
+  const stop = (turnId: string, blocks: number, model?: string | null) =>
+    native("agent-end", {
+      turnId,
+      ...(model === undefined ? {} : { model }),
+      activity: codexActivity(blocks),
+    });
+  const peek = (id: string) =>
+    runtime.invoke("agent", {
+      command: "activity",
+      operation: "peek",
+      id,
+      showStream: true,
+    });
+  const estimate = (amount: number, partial = false) => ({ amount, currency: "USD", partial });
+  try {
+    const { runId } = nativeBinding.parse(await native("session-start", { model: "gpt-6.2-sol" }));
+    clock.advance(1010);
+    // Stop without a model uses the observed session model.
+    await stop("first", 1);
+    const first = await peek(runId);
+    const firstId = peekSchema.parse(first).stream.id;
+    expect(first).toMatchObject({ stream: { endedAt: null }, estimatedCost: estimate(0.125) });
+
+    clock.advance(1020);
+    await stop("second", 2, "gpt-6.3-astra");
+    // Sol: .02 + .005 + .10; Astra: .08 + .02 + .40, on the same per-turn token mix.
+    expect(await peek(runId)).toMatchObject({
+      estimatedCost: estimate(0.625),
+      latestUsage: codexActivity(2)[0].usage,
+    });
+
+    clock.advance(1030);
+    await stop("second", 2, "gpt-6.3-astra");
+    await stop("first", 1);
+    await native("agent-end", { activity: codexActivity(1) });
+    expect(await peek(runId)).toMatchObject({
+      estimatedCost: estimate(0.625),
+      latestUsage: codexActivity(2)[0].usage,
+    });
+
+    // A continued turn can report new counters.
+    await stop("second", 3, "gpt-6.3-astra");
+    clock.advance(1040);
+    await stop("third", 4, "new-model-without-a-rate");
+    expect(await peek(runId)).toMatchObject({ estimatedCost: estimate(1.125, true) });
+    const end = { model: "gpt-6.1-terra", turnId: "third", activity: codexActivity(5) };
+    clock.advance(1050);
+    // Final catch-up can add tokens after the last Stop.
+    await native("session-end", end);
+    clock.advance(1060);
+    await native("session-end", end);
+    await runtime.stop();
+    runtime = await openUsageLake(database, clock);
+    expect(await peek(firstId)).toMatchObject({
+      stream: { endedAt: 1050 },
+      estimatedCost: estimate(1.1875, true),
+      latestUsage: codexActivity(5)[0].usage,
+    });
+    expect(
+      await runtime.invoke("agent", { command: "activity", operation: "list", id: firstId }),
+    ).toMatchObject({
+      estimatedCost: estimate(1.1875, true),
+    });
+    {
+      using db = new Database(database, { readonly: true });
+      expect(
+        db
+          .query(`
+        SELECT at, turn_id, model, total_tokens, usd FROM run_activity_estimates
+        WHERE activity_id = ? ORDER BY at
+      `)
+          .values(firstId),
+      ).toEqual([
+        [1010, "first", "gpt-6.2-sol", 70_000, 0.125],
+        [1020, "second", "gpt-6.3-astra", 70_000, 0.5],
+        [1030, "second", "gpt-6.3-astra", 70_000, 0.5],
+        [1040, "third", "new-model-without-a-rate", 70_000, null],
+        [1050, "third", "gpt-6.1-terra", 70_000, 0.0625],
+      ]);
+    }
+
+    clock.advance(1100);
+    await native("session-start");
+    // A retained old turn is not a reset.
+    await stop("first", 1);
+    expect(await peek(runId)).toMatchObject({ estimatedCost: null, latestUsage: null });
+    // Previous-stream total, no new tokens.
+    await native("session-end", end);
+    expect(await peek(runId)).toMatchObject({
+      estimatedCost: null,
+      latestUsage: codexActivity(0)[0].usage,
+    });
+    clock.advance(1201);
+    await runtime.drain();
+    expect(await peek(firstId)).toMatchObject({ estimatedCost: null, latestUsage: null });
+    await native("session-start");
+    // Baseline survives expiry.
+    await stop("resumed", 6);
+    expect(await peek(runId)).toMatchObject({
+      estimatedCost: estimate(0.0625),
+      latestUsage: codexActivity(1)[0].usage,
+    });
+
+    await native("session-end", { activity: codexActivity(6) });
+    await native("session-start");
+    // New stream, lower total: harness reset.
+    await stop("reset", 1);
+    await stop("after-reset", 2);
+    expect(await peek(runId)).toMatchObject({
+      estimatedCost: estimate(0.125),
+      latestUsage: codexActivity(2)[0].usage,
+    });
+  } finally {
+    await runtime.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("upgrade retains old token coverage without pricing it, and incomplete or charged usage stays unpriced", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "botlake-estimates-upgrade-"));
+  const database = join(dir, "lake.sqlite");
+  const clock = new ManualClock(1000);
+  let runtime = await openUsageLake(database, clock);
+  const stop = (nativeSessionId: string, activity: readonly object[], model?: string) =>
+    runtime.invoke("agent", {
+      command: "native",
+      event: "agent-end",
+      provider: "codex",
+      nativeSessionId,
+      cwd: dir,
+      ...(model === undefined ? {} : { model }),
+      activity,
+    });
+  const peek = (id: string) =>
+    runtime.invoke("agent", { command: "activity", operation: "peek", id });
+  try {
+    const model = "gpt-6.2-sol";
+    const { runId } = nativeBinding.parse(await stop("legacy", codexActivity(2), model));
+    await runtime.stop();
+    {
+      // The pre-upgrade store had the raw totals and activity events, but no estimate table.
+      using db = new Database(database);
+      db.run("DROP TABLE run_activity_estimates");
+    }
+    clock.advance(1450);
+    runtime = await openUsageLake(database, clock);
+    await runtime.invoke("agent", {
+      command: "native",
+      event: "session-end",
+      provider: "codex",
+      nativeSessionId: "legacy",
+      cwd: dir,
+      activity: codexActivity(2),
+    });
+    expect(await peek(runId)).toMatchObject({
+      estimatedCost: null,
+      latestUsage: codexActivity(2)[0].usage,
+    });
+    clock.advance(1500);
+    await stop("legacy", codexActivity(3), model);
+    expect(await peek(runId)).toMatchObject({
+      estimatedCost: { amount: 0.125, currency: "USD", partial: true },
+      latestUsage: codexActivity(3)[0].usage,
+    });
+    {
+      using db = new Database(database, { readonly: true });
+      expect(
+        db
+          .query(`
+        SELECT at, turn_id, model, total_tokens, usd FROM run_activity_estimates ORDER BY at
+      `)
+          .values(),
+      ).toEqual([
+        [1000, null, null, 140_000, null],
+        [1500, null, "gpt-6.2-sol", 70_000, 0.125],
+      ]);
+    }
+    const unpriced = [
+      { session: "missing-model", model: undefined, activity: codexActivity(1) },
+      { session: "missing-writes", model, activity: codexActivity(1, { cacheWriteTokens: null }) },
+      { session: "paid-writes", model, activity: codexActivity(1, { cacheWriteTokens: 1 }) },
+      {
+        session: "reported-charge",
+        model,
+        activity: codexActivity(1, { cost: { amount: 0.2, currency: "USD" } }),
+      },
+    ];
+    for (const { session, model: observed, activity } of unpriced) {
+      const bound = nativeBinding.parse(await stop(session, activity, observed));
+      expect(await peek(bound.runId)).toMatchObject({
+        estimatedCost: null,
+        latestUsage: activity[0].usage,
+      });
+    }
+    const changedCharge = codexActivity(1, { cost: { amount: 0.3, currency: "USD" } });
+    const charged = nativeBinding.parse(await stop("reported-charge", changedCharge, model));
+    expect(await peek(charged.runId)).toMatchObject({
+      estimatedCost: null,
+      latestUsage: changedCharge[0].usage,
+    });
+  } finally {
+    await runtime.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+function codexActivity(
+  blocks: number,
+  patch: { cacheWriteTokens?: number | null; cost?: { amount: number; currency: string } } = {},
+) {
+  return [
+    {
+      kind: "usage",
+      usage: {
+        scope: "session",
+        inputTokens: blocks * 10_000,
+        cacheReadTokens: blocks * 50_000,
+        cacheWriteTokens: 0,
+        outputTokens: blocks * 10_000,
+        totalTokens: blocks * 70_000,
+        cost: null,
+        ...patch,
+      },
+    },
+  ] as const;
+}
+
+async function openUsageLake(database: string, clock: ManualClock): Promise<Runtime> {
+  const unavailable = async (): Promise<never> => {
+    throw new Error("No processes in this fixture");
+  };
+  const processes: Processes = {
+    listOwned: async () => [],
+    launch: unavailable,
+    get: unavailable,
+    cancel: unavailable,
+    acknowledge: unavailable,
+  };
+  const runtime = new Runtime({ database, clock, processes });
+  await runtime.start([identity(), configureFlags([]), agents({ activity: { retentionMs: 100 } })]);
+  return runtime;
+}

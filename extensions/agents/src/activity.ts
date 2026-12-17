@@ -4,6 +4,7 @@ import {
   retireExternalIdentity,
 } from "@botlake/extension-identity";
 import {
+  agentMetadataSchema,
   providerSchema,
   runUsageSchema,
   type NativeRegistration,
@@ -12,6 +13,15 @@ import {
 } from "@botlake/native-session";
 import { z } from "zod";
 
+import {
+  hasTokens,
+  rateDate,
+  sameTokenCounts,
+  standardUsd,
+  type TokenCounts,
+  tokenRegression,
+  tokensSince,
+} from "./codex-estimates.ts";
 import {
   agentAttributes,
   runActivityAttributes,
@@ -36,7 +46,13 @@ const externalRunKeys = new Set<string>([
 ]);
 const headers = z.compile(z.array(runActivityStreamSchema));
 const events = z.compile(z.array(runActivityEventSchema));
-const totals = z.compile(z.object({ usage: z.string() }));
+const usageJson = z.string().transform((value) => runUsageSchema.parse(JSON.parse(value)));
+const totals = z.compile(z.object({ usage: usageJson }));
+const historicalDelta = z.compile(z.object({ at: z.number().int(), usage: usageJson }));
+const observedModel = z.compile(z.object({ model: agentMetadataSchema.shape.model }).nullish());
+const estimateAggregate = z.compile(
+  z.object({ amount: z.number().nullable(), missing: z.number() }),
+);
 const wakeSchema = z.compile(z.object({ id: z.string() }));
 const boundaries = {
   "session-start": "session-started",
@@ -47,13 +63,6 @@ const boundaries = {
 } as const;
 /** Harnesses whose session figures cover every earlier invocation of the same native session. */
 const cumulativeProviders = new Set(["claude", "codex"]);
-const tokenFields = [
-  "inputTokens",
-  "outputTokens",
-  "cacheReadTokens",
-  "cacheWriteTokens",
-  "totalTokens",
-] as const;
 const headerColumns = sql`
   id, run_id AS run, invocation, identity, provider, session_id AS sessionId,
   session_path AS sessionPath, capabilities, started_at AS startedAt,
@@ -93,6 +102,10 @@ export type ActivityRead = z.infer<typeof activityReadSchema>;
 
 type Stream = z.infer<typeof runActivityStreamSchema>;
 type Boundary = NonNullable<(typeof boundaries)[keyof typeof boundaries]>;
+interface CodexBoundary {
+  turnId: string | null;
+  model: string | null;
+}
 type Entry =
   | RunActivityDetail
   | { kind: Boundary; turnId: string | null; summary: string; truncated: boolean };
@@ -121,6 +134,15 @@ export class RunActivity {
       CREATE TABLE IF NOT EXISTS run_activity_totals (
         activity_id TEXT PRIMARY KEY REFERENCES run_activity(id), usage TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS run_activity_estimates (
+        activity_id TEXT NOT NULL REFERENCES run_activity(id), at INTEGER NOT NULL,
+        turn_id TEXT, model TEXT, input_tokens INTEGER, cache_read_tokens INTEGER,
+        cache_write_tokens INTEGER, output_tokens INTEGER, total_tokens INTEGER,
+        usd REAL, rate_date TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS run_activity_estimates_stream_turn
+        ON run_activity_estimates(activity_id, turn_id);
+      CREATE INDEX IF NOT EXISTS run_activity_estimates_time ON run_activity_estimates(at);
       CREATE TABLE IF NOT EXISTS run_activity_events (
         sequence INTEGER PRIMARY KEY AUTOINCREMENT,
         activity_id TEXT NOT NULL REFERENCES run_activity(id), at INTEGER NOT NULL,
@@ -229,7 +251,20 @@ export class RunActivity {
         input.event === "agent-end" || input.event === "session-end"
           ? [...details, ...boundary]
           : [...boundary, ...details];
-      this.append(stream, rows);
+      const codexBoundary =
+        stream.provider === "codex" &&
+        run.attributes[agentAttributes.external] === true &&
+        (input.event === "agent-end" || input.event === "session-end")
+          ? {
+              turnId: input.turnId ?? null,
+              model:
+                input.model === undefined
+                  ? (observedModel.parse(run.attributes[agentAttributes.observation])?.model ??
+                    null)
+                  : input.model,
+            }
+          : null;
+      this.append(stream, rows, codexBoundary);
       if (input.event === "session-end" && run.attributes[agentAttributes.external] === true) {
         if (this.isIsolatedEmptySession(run, stream, identity)) {
           const { graph } = this.ctx;
@@ -286,6 +321,9 @@ export class RunActivity {
     const selected = page.slice(0, input.limit);
     return {
       stream,
+      ...(input.operation === "list" && stream !== null
+        ? { estimatedCost: this.estimatedCost(stream.id) }
+        : {}),
       events: selected,
       nextCursor: page.length > input.limit ? (selected.at(-1)?.sequence ?? null) : null,
     };
@@ -385,13 +423,22 @@ export class RunActivity {
     );
   }
 
-  private append(stream: Stream, entries: Entry[]): void {
+  private append(stream: Stream, entries: Entry[], codex: CodexBoundary | null = null): void {
     if (entries.length === 0) return;
     const at = this.ctx.clock.now();
-    let added = entries.length;
+    const finalTotal =
+      codex === null
+        ? undefined
+        : entries.findLast((entry) => "usage" in entry && entry.usage.scope === "session");
+    let added = 0;
     for (const entry of entries) {
       let usage = "usage" in entry ? entry.usage : null;
       if (usage?.scope === "session") {
+        if (
+          codex !== null &&
+          (entry !== finalTotal || !this.observeCodexUsage(stream.id, usage, codex, at))
+        )
+          continue;
         // A stream holds one session figure, so a later report replaces an earlier one.
         added -= this.ctx.graph.db
           .query(sql`
@@ -420,6 +467,7 @@ export class RunActivity {
           Number("truncated" in entry && entry.truncated),
           usage === null ? null : JSON.stringify(usage),
         );
+      added++;
     }
     this.ctx.graph.db
       .query(sql`
@@ -433,7 +481,12 @@ export class RunActivity {
     this.ctx.graph.db
       .query(sql`INSERT OR REPLACE INTO run_activity_totals(activity_id, usage) VALUES (?, ?)`)
       .run(id, JSON.stringify(total));
-    const previous = this.ctx.graph.db
+    const previous = this.previousSessionTotal(id);
+    return previous === null ? total : usageSince(total, previous);
+  }
+
+  private previousSessionTotal(id: string): RunUsage | null {
+    const row = this.ctx.graph.db
       .query(sql`
       SELECT usage FROM run_activity_totals
       JOIN run_activity AS earlier ON earlier.id = activity_id
@@ -443,9 +496,119 @@ export class RunActivity {
       ORDER BY earlier.rowid DESC LIMIT 1
     `)
       .get(id);
-    return previous === null
-      ? total
-      : usageSince(total, runUsageSchema.parse(JSON.parse(totals.parse(previous).usage)));
+    return row === null ? null : totals.parse(row).usage;
+  }
+
+  /** Decide against the raw baseline before invocationUsage replaces it. */
+  private observeCodexUsage(
+    id: string,
+    total: RunUsage,
+    boundary: CodexBoundary,
+    at: number,
+  ): boolean {
+    const raw = this.ctx.graph.db
+      .query(sql`SELECT usage FROM run_activity_totals WHERE activity_id = ?`)
+      .get(id);
+    const current = raw === null ? null : totals.parse(raw).usage;
+    const previous = current ?? this.previousSessionTotal(id);
+    const change = previous === null ? total : tokensSince(total, previous);
+    const regressed = tokenRegression(change);
+    // On resume a lower total marks a reset, unless its turn was already observed.
+    if (
+      regressed &&
+      (current !== null ||
+        (boundary.turnId !== null && this.observedEarlierTurn(id, boundary.turnId)))
+    )
+      return false;
+    const delta = regressed ? total : change;
+    if (!hasTokens(delta)) {
+      // Echoes must not move the existing usage timestamp, including before the first estimate.
+      return (
+        current === null ||
+        !sameTokenCounts(total, current) ||
+        total.cost?.amount !== current.cost?.amount ||
+        total.cost?.currency !== current.cost?.currency
+      );
+    }
+
+    if (current !== null) {
+      const row = this.ctx.graph.db
+        .query(sql`
+        SELECT at, usage FROM run_activity_events
+        WHERE activity_id = ? AND kind = 'usage' AND json_extract(usage, '$.scope') = 'session'
+          AND NOT EXISTS (SELECT 1 FROM run_activity_estimates WHERE activity_id = ?)
+      `)
+        .get(id, id);
+      if (row !== null) {
+        const historical = historicalDelta.parse(row);
+        if (hasTokens(historical.usage))
+          this.insertEstimate(id, historical.at, null, null, historical.usage, null);
+      }
+    }
+    this.insertEstimate(
+      id,
+      at,
+      boundary.turnId,
+      boundary.model,
+      delta,
+      total.cost === null ? standardUsd(delta, boundary.model) : null,
+    );
+    return true;
+  }
+
+  private observedEarlierTurn(id: string, turnId: string): boolean {
+    return (
+      this.ctx.graph.db
+        .query(sql`
+      SELECT 1 FROM run_activity AS current
+      JOIN run_activity AS stream ON stream.provider = current.provider
+        AND stream.session_id = current.session_id AND stream.rowid < current.rowid
+      JOIN run_activity_estimates AS estimate ON estimate.activity_id = stream.id
+      WHERE current.id = ? AND estimate.turn_id = ? LIMIT 1
+    `)
+        .get(id, turnId) !== null
+    );
+  }
+
+  private insertEstimate(
+    id: string,
+    at: number,
+    turnId: string | null,
+    model: string | null,
+    tokens: TokenCounts,
+    usd: number | null,
+  ): void {
+    this.ctx.graph.db
+      .query(sql`
+      INSERT INTO run_activity_estimates(activity_id, at, turn_id, model,
+        input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, total_tokens, usd, rate_date)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `)
+      .run(
+        id,
+        at,
+        turnId,
+        model,
+        tokens.inputTokens,
+        tokens.cacheReadTokens,
+        tokens.cacheWriteTokens,
+        tokens.outputTokens,
+        tokens.totalTokens,
+        usd,
+        rateDate,
+      );
+  }
+
+  private estimatedCost(id: string) {
+    const { amount, missing } = estimateAggregate.parse(
+      this.ctx.graph.db
+        .query(sql`
+      SELECT SUM(usd) AS amount, COUNT(*) - COUNT(usd) AS missing
+      FROM run_activity_estimates WHERE activity_id = ?
+    `)
+        .get(id),
+    );
+    return amount === null ? null : { amount, currency: "USD" as const, partial: missing > 0 };
   }
 
   private resolve(id: string) {
@@ -520,6 +683,7 @@ export class RunActivity {
           ? stream
           : { id: stream.id, eventCount: stream.eventCount, expiredAt: stream.expiredAt },
       latestUsage,
+      estimatedCost: this.estimatedCost(stream.id),
       moreRecent: stream.expiredAt === null && stream.eventCount > recent.length,
       moreOutstandingTools: tools.length > pageLimit,
       observedAgoMs:
@@ -566,6 +730,9 @@ export class RunActivity {
         .run(at, id, at);
       if (changes === 0) return;
       this.ctx.graph.db.query(sql`DELETE FROM run_activity_events WHERE activity_id = ?`).run(id);
+      this.ctx.graph.db
+        .query(sql`DELETE FROM run_activity_estimates WHERE activity_id = ?`)
+        .run(id);
       this.ctx.scheduler.cancel(`agents/activity/${id}`);
     }, this.authority);
   }
@@ -576,15 +743,14 @@ export class RunActivity {
 function usageSince(total: RunUsage, previous: RunUsage): RunUsage {
   const since = (now: number | null, before: number | null) =>
     now === null || before === null ? null : now - before;
-  const tokens = tokenFields.map((field) => [field, since(total[field], previous[field])] as const);
+  const tokens = tokensSince(total, previous);
   const amount = since(total.cost?.amount ?? null, previous.cost?.amount ?? null);
 
   // A total that shrank was reset by the harness, so it already covers only this invocation.
-  if ([amount, ...tokens.map(([, value]) => value)].some((value) => value !== null && value < 0))
-    return total;
+  if ((amount !== null && amount < 0) || tokenRegression(tokens)) return total;
   return runUsageSchema.parse({
     ...total,
-    ...Object.fromEntries(tokens),
+    ...tokens,
     // Trim binary floating point noise; harnesses report far coarser amounts.
     cost: amount === null ? null : { ...total.cost, amount: Number(amount.toFixed(10)) },
   });

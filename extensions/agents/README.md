@@ -246,12 +246,12 @@ bl agent activity peek RUN_ID
 #   "cacheWriteTokens":2837,"totalTokens":12666,"cost":{"amount":0.00066734,"currency":"USD"}}
 ```
 
-Each activity stream keeps one `session` usage event; a later report replaces it. `inputTokens` excludes cache reads. Figures come from the harness and are never estimated, so anything it does not report is null, and `latestUsage` is null when it reports nothing.
+Each activity stream keeps one `session` usage event; a later report replaces it. `inputTokens` excludes cache reads. These figures come from the harness. Anything it omits is null, and `latestUsage` is null when it reports nothing.
 
 | Harness | Managed run | Direct session, with the [native plugin](#native-integration) | Cost |
 | --- | --- | --- | --- |
 | Claude | Process output, at settlement | Transcript totals | Yes |
-| Codex | Process output, at settlement | Transcript totals | Always null |
+| Codex | Process output, at settlement | Transcript totals | Not reported by the current adapters |
 | Pi | Native plugin | Native plugin | When Pi supplies it |
 
 Claude and Codex report totals for the whole native session. Botlake subtracts the total it last recorded for that session, so a resumed run shows only its own spend. Two cases show more than that:
@@ -259,13 +259,25 @@ Claude and Codex report totals for the whole native session. Botlake subtracts t
 - **Earlier spend Botlake never recorded** counts towards the next run that reports. This includes sessions started before tracking, and runs killed before they printed a total.
 - **A Claude fork** gets a new session ID but inherits its parent's total, so its first run includes the parent's spend.
 
+#### External Codex estimates
+
+Peek and a list targeted at one stream return a separate `estimatedCost`, for example `{"amount":0.125,"currency":"USD","partial":false}`. A direct Codex session updates it at Stop, even when the session stays open, and at SessionEnd if more tokens arrive. The amount sums priced increments. `partial` means some recorded tokens were left unpriced; `null` means no increment could be priced. Do not add the estimate to reported cost.
+
+Each increment uses the hook's model or the last observed session model. It assumes that model handled the whole increment, at [short-context Standard API rates](https://developers.openai.com/api/docs/pricing) dated 2026-12-17. Uncached input, cache reads and output have separate rates; output already includes reasoning. This is not an invoice or a subscription or credit charge. It does not account for different speeds, long-context tiers or separate tool fees. Unknown models, incomplete counts, cache writes and increments with a reported charge are not priced.
+
+Agents records each increment in `run_activity_estimates`, with `at` in epoch milliseconds at observation time, nullable `turn_id`, `model`, token counts and `usd`, and an ISO `rate_date`. Counter regressions within a stream are stale; on resume a lower first total can mark a reset. An identical report leaves the original usage timestamp unchanged; a continued turn can add tokens under the same turn ID. An in-progress stream's pre-upgrade usage is retained as an unpriced row at its existing usage timestamp when the first increment is added. Historical usage is never repriced. Readers use the recorded increments **or** the legacy usage event for that stream's token coverage, not both.
+
+Only the lake's Agents extension needs updating; existing Codex hooks still send the same observations. Before Agents activates and creates the table, SQLite consumers should use their legacy usage read.
+
+#### Retention
+
 ```ts
 agents({ activity: { retentionMs: 7 * 24 * 60 * 60 * 1000 } }); // Default: seven days.
 ```
 
 An external session is visible from startup. If its only stream contains exactly `session-started` then `session-ended`, with no turn ID, details or usage, Agents discards the isolated run, identity and stream at close. The close reply still returns the original IDs, but they no longer resolve and cannot be reused. This rule concerns reported activity only; Botlake never deletes the native transcript.
 
-Managed runs, earlier streams, additional graph links, and references from run starters, lease claims, Work participation or Work Agents bindings keep the history. Retention starts at managed settlement or external session end, never mere quiet. Expiry removes events/search entries but retains a tombstone with dates, count and native reference. Late observations cannot repopulate it.
+Managed runs, earlier streams, additional graph links, and references from run starters, lease claims, Work participation or Work Agents bindings keep the history. Retention starts at managed settlement or external session end, never mere quiet. Expiry removes events, search entries and estimates, but keeps the raw usage baseline for resumption and a stream tombstone with dates, count and native reference. Late observations cannot repopulate an expired stream.
 
 ## Native integration
 

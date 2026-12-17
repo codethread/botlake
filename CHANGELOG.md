@@ -4,6 +4,8 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+Agents records [Standard API estimates for external Codex sessions](extensions/agents/README.md#external-codex-estimates) at Stop, with a final catch-up at SessionEnd. `bl agent activity peek` and targeted `list` return `estimatedCost` separately from reported usage and cost. No CLI or native hook update is required.
+
 [Agents](extensions/agents/README.md#run-activity) now discards isolated external sessions that report only startup and shutdown. Their run, identity and activity IDs stay reserved. Managed runs, prior activity and referenced sessions are retained. `Graph.burn(ids, { snapshot: false })` reserves IDs without saving deleted content; ordinary burns still keep full snapshots.
 
 ## 0.15.1
