@@ -221,7 +221,9 @@ test("capture refuses unsafe paths without changing Identity hook output", async
   await symlink(victim, f.log("claude", "symlink"));
   await link(victim, f.log("claude", "hardlink"));
   await mkdir(f.log("claude", "not-a-file"));
-  for (const id of ["symlink", "hardlink", "not-a-file", "../escape", "..\\escape"])
+  const fifo = Bun.spawnSync(["mkfifo", f.log("claude", "pipe")]);
+  expect(fifo.exitCode, fifo.stderr.toString()).toBe(0);
+  for (const id of ["symlink", "hardlink", "not-a-file", "pipe", "../escape", "..\\escape"])
     expect(fire(id)).toEqual({});
   expect((await readdir(f.state)).toSorted()).toEqual(["botlake", "claude-dialogue"]);
   expect(await readFile(victim, "utf8")).toBe("sentinel\n");
@@ -231,6 +233,7 @@ test("capture refuses unsafe paths without changing Identity hook output", async
   expect((await readdir(directory)).toSorted()).toEqual([
     "hardlink.jsonl",
     "not-a-file.jsonl",
+    "pipe.jsonl",
     "symlink.jsonl",
   ]);
 
@@ -240,6 +243,119 @@ test("capture refuses unsafe paths without changing Identity hook output", async
   fire("default-location", { HOME: f.home });
   expect(await recordsAt(join(fallback, "claude-dialogue/default-location.jsonl"))).toHaveLength(1);
 });
+
+test.each(["print", "json"] as const)(
+  "Pi %s records raw input once and leaves typed messages alone",
+  async (mode) => {
+    const f = await fixture(`pi-${mode}`);
+    const driver = join(f.cwd, "fixture.ts");
+    await writeFile(
+      driver,
+      `
+import identity from ${JSON.stringify(join(plugin, "pi.ts"))};
+const { mode } = await Bun.stdin.json();
+let sid = "first-session";
+const ctx = {
+  mode, cwd: process.cwd(),
+  sessionManager: { getSessionId: () => sid, getEntries: () => [], getSessionFile: () => process.cwd() + "/" + sid + ".jsonl" },
+  thinkingLevel: "medium", model: { id: "tiny", provider: "example" },
+};
+const handlers = new Map();
+identity({ on(name, handler) { handlers.set(name, handler); } });
+const emit = async (name, event) => await handlers.get(name)?.(event, ctx);
+await emit("session_start", { reason: "startup" });
+await emit("input", { text: "/skill:demo example", source: "interactive" });
+const before = await emit("before_agent_start", { messageType: "user", prompt: "Expanded skill body", systemPrompt: "fixture" });
+await emit("agent_start", {});
+await emit("message_end", { message: { role: "user", content: "Expanded skill body" } });
+await emit("tool_result", { toolName: "read", input: { path: "guide.md" }, isError: false, content: [{ type: "text", text: "tool output" }] });
+await emit("tool_result", { toolName: "edit", input: { path: "failed.md" }, isError: true });
+await emit("agent_end", { messages: [
+  { role: "assistant", content: "Mid-turn preamble" },
+  { role: "toolResult", content: "tool output" },
+  { role: "assistant", content: [{ type: "thinking", thinking: "private reasoning" }, { type: "text", text: "Final answer" }] },
+] });
+await emit("before_agent_start", { messageType: "custom", message: { role: "custom", customType: "botlake-mail", content: "Typed Mail body" }, systemPrompt: "fixture" });
+await emit("agent_start", {});
+await emit("agent_end", { messages: [{ role: "assistant", content: "Mail response" }] });
+await emit("session_shutdown", { reason: "new" });
+sid = "second-session";
+await emit("session_start", { reason: "new" });
+await emit("input", { text: "Unknown source submission" });
+await emit("before_agent_start", { messageType: "user", prompt: "Unknown source submission", systemPrompt: "fixture" });
+await emit("agent_end", { messages: [{ role: "assistant", content: "Second response" }] });
+await emit("session_shutdown", { reason: "quit" });
+process.stdout.write(JSON.stringify(before ?? {}));
+`,
+    );
+    const env = { ...f.env, BL_RUN_REFERENCE: "pi-run:example-invocation" };
+    const start = () =>
+      z.object({ systemPrompt: z.string() }).parse(JSON.parse(run([driver], f.cwd, env, { mode })));
+    expect(start().systemPrompt).toContain("Botlake identity");
+    expect(await readdir(f.state)).toEqual([]);
+    await f.enable();
+    expect(start().systemPrompt).toContain("Botlake identity");
+
+    const first = f.log("pi", "first-session");
+    const records = await recordsAt(first);
+    expect(records.map(({ event }) => event)).toEqual([
+      "session_start",
+      "prompt",
+      "file",
+      "reply",
+      "reply",
+      "session_end",
+    ]);
+    const promptId = z.uuid().parse(records[1]?.prompt_id);
+    expect(records[1]).toMatchObject({
+      session_id: "first-session",
+      prompt_id: promptId,
+      cwd: f.cwd,
+      text: "/skill:demo example",
+      model: "example/tiny",
+      thinking_level: "medium",
+      botlake: {
+        managed: true,
+        run_id: "pi-run",
+        mode,
+        source: "interactive",
+        transcript_path: join(f.cwd, "first-session.jsonl"),
+      },
+    });
+    expect(records[2]).toMatchObject({ tool: "Read", file_path: "guide.md", prompt_id: promptId });
+    expect(records[3]).toMatchObject({ text: "Final answer", prompt_id: promptId });
+    expect(records[4]).toMatchObject({
+      text: "Mail response",
+      prompt_id: null,
+      botlake: { source: null },
+    });
+    expect(records[5]).toMatchObject({ reason: "new", prompt_id: promptId });
+    expect((await stat(first)).mode & 0o777).toBe(0o600);
+    const captured = await readFile(first, "utf8");
+    expect(captured).not.toMatch(
+      /Expanded skill body|tool output|Mid-turn preamble|private reasoning|Typed Mail body/u,
+    );
+
+    const second = await recordsAt(f.log("pi", "second-session"));
+    expect(second.map(({ event }) => event)).toEqual([
+      "session_start",
+      "prompt",
+      "reply",
+      "session_end",
+    ]);
+    expect(second[1]).toMatchObject({
+      text: "Unknown source submission",
+      botlake: { managed: false, run_id: null, mode, source: null },
+    });
+    expect(second[1]?.prompt_id).not.toBe(promptId);
+    expect(second[2]?.prompt_id).toBe(second[1]?.prompt_id);
+
+    for (const child of ["PI_SUBAGENT", "PI_SUBAGENT_CHILD", "HARNESS_WINDOW_TITLE_CHILD"]) {
+      run([driver], f.cwd, { ...env, [child]: "1" }, { mode });
+      expect(await readFile(first, "utf8")).toBe(captured);
+    }
+  },
+);
 
 async function fixture(name: string) {
   const home = join(dir, name);
