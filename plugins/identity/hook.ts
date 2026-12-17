@@ -1,8 +1,10 @@
+import * as Effect from "effect/Effect";
 import { z } from "zod";
 
 import { claude } from "./adapters/claude.ts";
 import { codex } from "./adapters/codex.ts";
 import { withSessionUsage, withToolResult } from "./adapters/contract.ts";
+import { captureHookDialogue } from "./adapters/dialogue.ts";
 import { hookEventSchema } from "./adapters/events.ts";
 import { reportNative } from "./session.ts";
 
@@ -11,12 +13,17 @@ const hookProviderSchema = z.compile(z.enum(["codex", "claude"]));
 const provider = hookProviderSchema.parse(Bun.argv[2]);
 try {
   const adapter = adapters[provider];
-  const input = hookEventSchema.parse(await Bun.stdin.json());
+  const raw: unknown = await Bun.stdin.json();
+  const input = hookEventSchema.parse(raw);
   if (input.agent_id !== undefined) process.stdout.write("{}\n");
   else {
+    const native = adapter.decode(input);
+    Effect.runSync(
+      captureHookDialogue(native.observation, native.unmanaged, input, raw, process.env),
+    );
     const event = await withToolResult(
       adapter,
-      await withSessionUsage(adapter, adapter.decode(input), process.env),
+      await withSessionUsage(adapter, native, process.env),
     );
     const report = await reportNative(event.observation, process.env, {
       unmanaged: event.unmanaged,

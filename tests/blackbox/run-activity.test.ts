@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -337,8 +337,19 @@ test("packed native plugins report tools, visible message excerpts and harness-r
     ]);
     await host.botlake(["lake", "start", "--workspace", workspace]);
     const plugin = join(workspace, "node_modules/@botlake/identity");
+    const state = join(await realpath(host.home), "dialogue-state");
+    await mkdir(join(state, "botlake"), { recursive: true });
+    await writeFile(join(state, "botlake/dialogue.enabled"), "");
+    const checkedBl = join(workspace, "stdin-only-bl");
+    await writeFile(
+      checkedBl,
+      `#!/bin/sh\n[ "$#" = 7 ] && [ "$5" = --input ] && [ "$6" = - ] || exit 3\nexec ${JSON.stringify(host.blBin)} "$@"\n`,
+    );
+    await chmod(checkedBl, 0o700);
     const env = {
       ...host.env,
+      XDG_STATE_HOME: state,
+      BL_BIN: checkedBl,
       BL_WORKSPACE: workspace,
       BL_RUN_REFERENCE: undefined,
       BL_NATIVE_SESSION_ID: undefined,
@@ -431,7 +442,11 @@ test("packed native plugins report tools, visible message excerpts and harness-r
         );
         expect(await Bun.file(envFile).text()).toContain(`export BL_ACTOR='${id}'`);
       }
-      await send("UserPromptSubmit", { prompt: `Investigate VPN access ${"x".repeat(3000)}` });
+      const submitted = `Investigate VPN access ${"x".repeat(3000)}`;
+      await send("UserPromptSubmit", { prompt: submitted });
+      expect(
+        await Bun.file(join(state, `${provider}-dialogue`, `${nativeSessionId}.jsonl`)).text(),
+      ).toContain(submitted);
       const preview = await host.cli(["--workspace", "activity", "agent", "activity", "peek", id]);
       const message = z
         .object({

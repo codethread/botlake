@@ -6,8 +6,10 @@ import {
   type RunActivityDetail,
   type RunUsage,
 } from "@botlake/native-session";
+import * as Effect from "effect/Effect";
 import { z } from "zod";
 
+import { captureDialogue, type DialogueEvent } from "./adapters/dialogue.ts";
 import { stringify, toolExcerpt } from "./adapters/events.ts";
 import { reportNative, sessionEnvironment, type SessionReport } from "./session.ts";
 
@@ -45,8 +47,15 @@ function resultText(result: unknown): string {
   return texts.length > 0 ? texts.join("\n") : (stringify(result) ?? "");
 }
 
+interface DialoguePrompt {
+  sessionId: string;
+  promptId: string;
+  source: string | null;
+}
+
 interface PiContext {
   cwd: string;
+  mode?: string;
   sessionManager: {
     getSessionId(): string;
     getSessionFile?(): string | undefined;
@@ -58,19 +67,23 @@ interface PiContext {
 interface PiEvents {
   session_start: { reason?: string };
   session_shutdown: { reason?: string };
+  input: { text: string; source?: string; streamingBehavior?: "steer" | "followUp" };
   agent_start: unknown;
-  agent_end: unknown;
+  agent_end: { messages?: { role: string; content?: unknown }[] };
   model_select: unknown;
   thinking_level_select: unknown;
   before_agent_start: {
+    messageType?: "user" | "custom";
     systemPrompt: string;
     systemPromptOptions?: { sections: Record<string, string> };
   };
+  tool_result: { toolName: string; input: Record<string, unknown>; isError: boolean };
   tool_execution_start: { toolCallId: string; toolName: string; args: unknown };
   tool_execution_end: { toolCallId: string; toolName: string; isError: boolean; result?: unknown };
   message_end: { message: unknown };
 }
 interface PiApi {
+  getThinkingLevel?(): string;
   on<K extends keyof PiEvents>(
     event: K,
     handler: (
@@ -78,6 +91,18 @@ interface PiApi {
       ctx: PiContext,
     ) => Promise<void | { systemPrompt: string }> | void | { systemPrompt: string },
   ): void;
+}
+
+const fileTools = new Map([
+  ["read", "Read"],
+  ["edit", "Edit"],
+  ["write", "Write"],
+]);
+
+function visibleMessageText(content: z.infer<typeof messageSchema>["content"]): string {
+  return typeof content === "string"
+    ? content
+    : content.flatMap((part) => (part.type === "text" ? [part.text ?? ""] : [])).join("\n");
 }
 
 function emptyUsage() {
@@ -108,6 +133,9 @@ export default function identityExtension(pi: PiApi): void {
   if (process.env["PI_SUBAGENT"] === "1" || process.env["PI_SUBAGENT_CHILD"] === "1") return;
   let managedSession = process.env["BL_NATIVE_SESSION_ID"];
   let turnId: string | undefined;
+  let pendingPrompt: DialoguePrompt | undefined;
+  let activePrompt: DialoguePrompt | undefined;
+  let lastPrompt: DialoguePrompt | undefined;
   // Pi reports usage per message; one session figure for this process is sent at shutdown.
   let used = emptyUsage();
   function observation(ctx: PiContext, event: NativeEvent): NativeObservation {
@@ -127,6 +155,26 @@ export default function identityExtension(pi: PiApi): void {
       capabilities: ["activity", "tools", "messages", "usage", "model", "effort", "session-end"],
       ...(turnId === undefined ? {} : { turnId }),
     };
+  }
+  function capture(ctx: PiContext, event: DialogueEvent, candidate?: DialoguePrompt): void {
+    const native = observation(ctx, "metadata");
+    const prompt = candidate?.sessionId === native.nativeSessionId ? candidate : undefined;
+    Effect.runSync(
+      captureDialogue(
+        process.env,
+        {
+          native: {
+            ...native,
+            thinkingLevel: native.thinkingLevel ?? pi.getThinkingLevel?.() ?? null,
+          },
+          unmanaged: managedSession !== undefined && managedSession !== native.nativeSessionId,
+          promptId: prompt?.promptId ?? null,
+          mode: ctx.mode ?? null,
+          source: prompt?.source ?? null,
+        },
+        event,
+      ),
+    );
   }
   function local(ctx: PiContext): void {
     const input = observation(ctx, "metadata");
@@ -152,6 +200,10 @@ export default function identityExtension(pi: PiApi): void {
     });
   }
   pi.on("session_start", async ({ reason }, ctx) => {
+    pendingPrompt = undefined;
+    activePrompt = undefined;
+    lastPrompt = undefined;
+    capture(ctx, { event: "session_start", reason: reason ?? null });
     // `pi --continue` and `pi --resume` also report "startup", but with messages already present.
     const newSession =
       reason === "new" ||
@@ -160,13 +212,43 @@ export default function identityExtension(pi: PiApi): void {
         !ctx.sessionManager.getEntries().some((entry) => entry.type === "message"));
     await report(ctx, "session-start", "session_start", [], newSession);
   });
+  pi.on("input", (event, ctx) => {
+    // This is pre-expansion input, including print/JSON. It is a submission, not a human claim.
+    const prompt = {
+      sessionId: ctx.sessionManager.getSessionId(),
+      promptId: crypto.randomUUID(),
+      source: event.source ?? null,
+    };
+    if (event.streamingBehavior === undefined) pendingPrompt = prompt;
+    // Pi can drain several queued inputs in one run without a new before_agent_start.
+    else activePrompt = undefined;
+    lastPrompt = prompt;
+    capture(ctx, { event: "prompt", text: event.text }, prompt);
+  });
   pi.on("agent_start", async (_, ctx) => {
     turnId = crypto.randomUUID();
     await report(ctx, "agent-start", "agent_start");
   });
-  pi.on("agent_end", async (_, ctx) => {
+  pi.on("agent_end", async (event, ctx) => {
+    const final = messageSchema.safeParse(
+      event.messages?.findLast((message) => message.role === "assistant"),
+    );
+    if (final.success) {
+      const text = visibleMessageText(final.data.content);
+      if (text.length > 0) capture(ctx, { event: "reply", text }, activePrompt);
+    }
     await report(ctx, "agent-end", "agent_end");
     turnId = undefined;
+  });
+  pi.on("tool_result", ({ toolName, input, isError }, ctx) => {
+    const tool = fileTools.get(toolName);
+    if (tool === undefined || isError) return;
+    const path = input["path"];
+    capture(
+      ctx,
+      { event: "file", tool, file_path: typeof path === "string" ? path : null },
+      activePrompt,
+    );
   });
   pi.on("tool_execution_start", async (event, ctx) => {
     await report(ctx, "metadata", "tool_execution_start", [
@@ -196,14 +278,7 @@ export default function identityExtension(pi: PiApi): void {
   pi.on("message_end", async (event, ctx) => {
     const message = messageSchema.safeParse(event.message);
     if (!message.success) return;
-    const content = message.data.content;
-    const text =
-      typeof content === "string"
-        ? content
-        : content
-            .filter((part) => part.type === "text")
-            .map((part) => part.text ?? "")
-            .join("\n");
+    const text = visibleMessageText(message.data.content);
     const details: RunActivityDetail[] =
       text.length === 0
         ? []
@@ -233,7 +308,8 @@ export default function identityExtension(pi: PiApi): void {
   pi.on("thinking_level_select", async (_, ctx) => {
     await report(ctx, "metadata", "thinking_level_select");
   });
-  pi.on("session_shutdown", async (_, ctx) => {
+  pi.on("session_shutdown", async ({ reason }, ctx) => {
+    capture(ctx, { event: "session_end", reason: reason ?? null }, lastPrompt);
     const usage = used.messages === 0 ? undefined : sessionUsage(used);
     used = emptyUsage();
     await report(
@@ -244,6 +320,9 @@ export default function identityExtension(pi: PiApi): void {
     );
   });
   pi.on("before_agent_start", async (event, ctx) => {
+    // The expanded prompt isn't a separate input. Typed custom messages get no input provenance.
+    activePrompt = event.messageType === "user" ? pendingPrompt : undefined;
+    pendingPrompt = undefined;
     const result = await report(ctx, "metadata", "before_agent_start");
     const instruction = [identityInstruction(result.identity, true), result.systemPrompt]
       .filter((part) => part.length > 0)

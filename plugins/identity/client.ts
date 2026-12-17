@@ -17,8 +17,9 @@ export async function bl(
 
   const stdout = await execute(
     env["BL_BIN"] ?? "bl",
-    ["--workspace", workspace, "--identity", identity, "--input", JSON.stringify(input), "agent"],
+    ["--workspace", workspace, "--identity", identity, "--input", "-", "agent"],
     options,
+    JSON.stringify(input),
   );
 
   return JSON.parse(stdout);
@@ -29,12 +30,14 @@ export async function bl(
 function execute(
   file: string,
   args: string[],
-  options: { timeout?: number; maxBuffer?: number; env?: NodeJS.ProcessEnv } = {},
+  options: { timeout?: number; maxBuffer?: number; env?: NodeJS.ProcessEnv },
+  stdin?: string,
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    execFile(file, args, options, (error, stdout) => {
+    const child = execFile(file, args, options, (error, stdout) => {
       if (error === null) resolve(stdout);
       else reject(new Error(error.message, { cause: error }));
     });
+    child.stdin?.on("error", reject).end(stdin);
   });
 }
