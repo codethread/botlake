@@ -2,11 +2,11 @@
 
 All notable changes to Botlake CLI are documented in this file.
 
-## 0.6.0
+## 0.6.0 - 2026-12-18
 
 ### Added
 
-- Inspect, total and redact retained agent activity (unrelea)
+- Inspect, total and redact retained agent activity (0454417)
 
   Activity show opens a call pair with optional nearby events and bounded body chunks. Activity totals reads daily measurements even when the text store is unavailable. Search reports gaps and supports run, task, time and field filters. Activity redact hides selected text while retaining measurements. Activity status reports queue and store state. The inbound request limit rises to 16 MiB. Response limits are unchanged.
 

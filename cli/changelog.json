@@ -1,9 +1,10 @@
 [
   {
     "version": "0.6.0",
+    "date": "2026-12-18",
     "changes": [
       {
-        "commit": "unreleased",
+        "commit": "0454417",
         "category": "added",
         "summary": "Inspect, total and redact retained agent activity",
         "body": "Activity show opens a call pair with optional nearby events and bounded body chunks. Activity totals reads daily measurements even when the text store is unavailable. Search reports gaps and supports run, task, time and field filters. Activity redact hides selected text while retaining measurements. Activity status reports queue and store state. The inbound request limit rises to 16 MiB. Response limits are unchanged.",
