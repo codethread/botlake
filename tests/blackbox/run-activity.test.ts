@@ -828,6 +828,10 @@ test("packed native plugins report tools, visible message excerpts and harness-r
       "@botlake/extension-agents",
     ]);
     await host.botlake(["lake", "start", "--workspace", workspace]);
+    const { coreVersion } = z
+      .object({ coreVersion: z.string() })
+      .parse(await host.botlake(["lake", "status", "--workspace", workspace]));
+    const captureV1 = Bun.semver.satisfies(coreVersion, ">=0.19.0");
     const plugin = join(workspace, "node_modules/@botlake/identity");
     const state = join(await realpath(host.home), "dialogue-state");
     await mkdir(join(state, "botlake"), { recursive: true });
@@ -1024,6 +1028,18 @@ test("packed native plugins report tools, visible message excerpts and harness-r
           .object({ stream: header.extend({ lastObservedAt: z.number() }) })
           .parse(stopped);
         using db = new Database(join(workspace, ".botlake/world.db"), { readonly: true });
+        // Versioned hooks timestamp the observation before the lake receives it.
+        const usage = z
+          .object({ at: z.number(), received_at: z.number() })
+          .parse(
+            db
+              .query(
+                "SELECT at, received_at FROM run_activity_events WHERE activity_id = ? AND kind = 'usage'",
+              )
+              .get(observed.stream.id),
+          );
+        expect(usage.at).toBeLessThanOrEqual(usage.received_at);
+        expect(usage.received_at).toBe(observed.stream.lastObservedAt);
         expect(
           db
             .query(`
@@ -1035,7 +1051,7 @@ test("packed native plugins report tools, visible message excerpts and harness-r
         ).toEqual([
           {
             activity_id: observed.stream.id,
-            at: observed.stream.lastObservedAt,
+            at: usage.at,
             turn_id: "turn",
             model: "gpt-6.2-sol",
             input_tokens: 200,
@@ -1085,7 +1101,10 @@ test("packed native plugins report tools, visible message excerpts and harness-r
       expect(failed?.truncated).toBe(true);
       expect(
         recorded.events.find((event) => event.kind === "tool-ended" && event.callId === "ok"),
-      ).toMatchObject({ outcome: "completed", summary: "" });
+      ).toMatchObject({
+        outcome: "completed",
+        summary: provider === "codex" && captureV1 ? "fine\n" : "",
+      });
       if (provider === "claude")
         expect(
           recorded.events.find(
@@ -1155,9 +1174,14 @@ await emit("agent_end");await emit("session_shutdown");`,
       ]),
     );
     expect(pi.outstandingTools).toEqual([]);
+    // Capture v1 also accounts for the assistant event without visible text.
     expect(
       pi.recent.filter((event) => event.kind === "message").map((event) => event.summary),
-    ).toEqual(["Investigate VPN access", "VPN findings"]);
+    ).toEqual(
+      captureV1
+        ? ["Investigate VPN access", "", "VPN findings"]
+        : ["Investigate VPN access", "VPN findings"],
+    );
     expect(pi.latestUsage).toEqual({
       scope: "session",
       inputTokens: 10,
