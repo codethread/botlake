@@ -1,5 +1,6 @@
 // @bun
 // packages/native-session/src/index.ts
+import { Buffer as Buffer2 } from "buffer";
 import { execFile } from "child_process";
 import { createHash } from "crypto";
 import { existsSync, realpathSync } from "fs";
@@ -1050,6 +1051,7 @@ var anyString = /^[\s\S]{0,}$/;
 var integer = /^-?\d+$/;
 var number = /^-?\d+(?:\.\d+)?$/;
 var boolean = /^(?:true|false)$/i;
+var _null = /^null$/i;
 var lowercase = /^[^A-Z]*$/;
 var uppercase = /^[^a-z]*$/;
 
@@ -1979,6 +1981,23 @@ var $ZodBoolean = /* @__PURE__ */ $constructor("$ZodBoolean", (inst, def) => {
       return payload;
     payload.issues.push({
       expected: "boolean",
+      code: "invalid_type",
+      input,
+      inst
+    });
+    return payload;
+  };
+});
+var $ZodNull = /* @__PURE__ */ $constructor("$ZodNull", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.pattern = _null;
+  inst._zod.values = new Set([null]);
+  inst._zod.parse = (payload, _ctx) => {
+    const input = payload.value;
+    if (input === null)
+      return payload;
+    payload.issues.push({
+      expected: "null",
       code: "invalid_type",
       input,
       inst
@@ -5400,6 +5419,12 @@ function _boolean(Class, params) {
     ...normalizeParams(params)
   });
 }
+function _null2(Class, params) {
+  return new Class({
+    type: "null",
+    ...normalizeParams(params)
+  });
+}
 function _unknown(Class) {
   return new Class({
     type: "unknown"
@@ -6285,6 +6310,15 @@ var numberProcessor = (schema, ctx, _json, params) => {
 var booleanProcessor = (_schema, _ctx, json, _params) => {
   json.type = "boolean";
 };
+var nullProcessor = (_schema, ctx, json, _params) => {
+  if (ctx.target === "openapi-3.0") {
+    json.type = "string";
+    json.nullable = true;
+    json.enum = [null];
+  } else {
+    json.type = "null";
+  }
+};
 var neverProcessor = (_schema, _ctx, json, _params) => {
   json.not = {};
 };
@@ -7044,6 +7078,9 @@ var ZodUUID = /* @__PURE__ */ $constructor("ZodUUID", (inst, def) => {
   $ZodUUID.init(inst, def);
   ZodStringFormat.init(inst, def);
 });
+function uuid2(params) {
+  return _uuid(ZodUUID, params);
+}
 var ZodURL = /* @__PURE__ */ $constructor("ZodURL", (inst, def) => {
   $ZodURL.init(inst, def);
   ZodStringFormat.init(inst, def);
@@ -7191,6 +7228,14 @@ var ZodBoolean = /* @__PURE__ */ $constructor("ZodBoolean", (inst, def) => {
 });
 function boolean2(params) {
   return _boolean(ZodBoolean, params);
+}
+var ZodNull = /* @__PURE__ */ $constructor("ZodNull", (inst, def) => {
+  $ZodNull.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => nullProcessor(inst, ctx, json, params);
+});
+function _null3(params) {
+  return _null2(ZodNull, params);
 }
 var ZodUnknown = /* @__PURE__ */ $constructor("ZodUnknown", (inst, def) => {
   $ZodUnknown.init(inst, def);
@@ -7690,29 +7735,107 @@ var runUsageSchema = compile(strictObject({
   totalTokens: tokenCount,
   cost: strictObject({ amount: number2().nonnegative(), currency: text }).nullable()
 }));
+var activityCaptureLimit = 1024 * 1024;
+var activityCaptureHalf = activityCaptureLimit / 2;
+var byteCount = int().nonnegative();
+var capturedString = string2().refine((value) => value.isWellFormed(), "Expected well-formed Unicode");
+var activityCaptureSchema = compile(strictObject({
+  version: literal(1),
+  id: uuid2().describe("Observation ID, reused when retrying the same observation"),
+  observedAt: int().nonnegative().describe("Unix time in milliseconds"),
+  lostObservations: int().positive().optional().describe("Earlier observations not delivered")
+}));
+var gap = { kind: literal("gap"), capturedBytes: literal(0) };
+var activityTextSchema = compile(discriminatedUnion("kind", [
+  strictObject({
+    kind: literal("whole"),
+    value: capturedString.max(activityCaptureLimit),
+    offeredBytes: byteCount.max(activityCaptureLimit),
+    capturedBytes: byteCount.max(activityCaptureLimit)
+  }).refine(({ value, offeredBytes, capturedBytes }) => offeredBytes === capturedBytes && Buffer2.byteLength(value) === capturedBytes, "Whole text byte counts must match its UTF-8 length"),
+  strictObject({
+    kind: literal("split"),
+    head: capturedString.min(1).max(activityCaptureHalf),
+    tail: capturedString.min(1).max(activityCaptureHalf),
+    offeredBytes: int().gt(activityCaptureLimit),
+    capturedBytes: byteCount.max(activityCaptureLimit),
+    omittedBytes: int().positive()
+  }).refine(({ head, tail, offeredBytes, capturedBytes, omittedBytes }) => {
+    const headBytes = Buffer2.byteLength(head);
+    const tailBytes = Buffer2.byteLength(tail);
+    return headBytes <= activityCaptureHalf && tailBytes <= activityCaptureHalf && headBytes + tailBytes === capturedBytes && offeredBytes - capturedBytes === omittedBytes;
+  }, "Split text byte counts must match its UTF-8 parts and omission"),
+  discriminatedUnion("reason", [
+    strictObject({ ...gap, reason: literal("not-offered"), offeredBytes: _null3() }),
+    strictObject({ ...gap, reason: literal("transport"), offeredBytes: int().positive() })
+  ])
+]));
+function captureActivityText(value) {
+  if (value === undefined) {
+    return { kind: "gap", reason: "not-offered", offeredBytes: null, capturedBytes: 0 };
+  }
+  const wellFormed = value.toWellFormed();
+  const offeredBytes = Buffer2.byteLength(wellFormed);
+  if (offeredBytes <= activityCaptureLimit) {
+    return { kind: "whole", value: wellFormed, offeredBytes, capturedBytes: offeredBytes };
+  }
+  const head = captureBoundary(wellFormed, "head");
+  const tail = captureBoundary(wellFormed, "tail");
+  const capturedBytes = head.bytes + tail.bytes;
+  return {
+    kind: "split",
+    head: wellFormed.slice(0, head.index),
+    tail: wellFormed.slice(tail.index),
+    offeredBytes,
+    capturedBytes,
+    omittedBytes: offeredBytes - capturedBytes
+  };
+}
+function captureBoundary(value, edge) {
+  const head = edge === "head";
+  let index = head ? 0 : value.length;
+  let bytes = 0;
+  while (bytes < activityCaptureHalf) {
+    const unit = value.charAt(head ? index : index - 1);
+    const pair = unit >= "\uD800" && unit <= "\uDFFF";
+    const width = pair ? 4 : unit < "\x80" ? 1 : unit < "\u0800" ? 2 : 3;
+    if (bytes + width > activityCaptureHalf)
+      break;
+    const units = pair ? 2 : 1;
+    index += head ? units : -units;
+    bytes += width;
+  }
+  return { index, bytes };
+}
 var turn = { turnId: text.nullable().default(null) };
-var excerpt = { summary: string2().max(2048), truncated: boolean2().default(false) };
+var activityContent = {
+  summary: string2().max(2048),
+  truncated: boolean2().default(false),
+  text: activityTextSchema.optional(),
+  sourceTruncated: boolean2().optional()
+};
 var runActivityDetailSchema = compile(discriminatedUnion("kind", [
   strictObject({
     kind: literal("tool-started"),
     ...turn,
     callId: text,
     tool: text,
-    ...excerpt
+    ...activityContent
   }),
   strictObject({
     kind: literal("tool-ended"),
     ...turn,
     callId: text,
     tool: text,
-    ...excerpt,
+    ...activityContent,
     outcome: _enum(["completed", "failed", "cancelled"])
   }),
   strictObject({
     kind: literal("message"),
     ...turn,
     role: _enum(["user", "assistant"]),
-    ...excerpt
+    messageId: string2().min(1).optional(),
+    ...activityContent
   }),
   strictObject({ kind: literal("usage"), ...turn, usage: runUsageSchema })
 ]));
@@ -7732,9 +7855,37 @@ var observationSchema = compile(sessionSchema.extend({
   parentNativeSessionId: text.optional(),
   capabilities: array(capabilitySchema).optional(),
   turnId: text.optional(),
-  activity: array(runActivityDetailSchema).max(10).optional()
+  activity: array(runActivityDetailSchema).max(10).optional(),
+  capture: activityCaptureSchema.optional()
+}).superRefine(({ activity, capture, provider }, ctx) => {
+  if (capture?.lostObservations !== undefined && provider !== "pi") {
+    ctx.addIssue({
+      code: "custom",
+      path: ["capture", "lostObservations"],
+      message: "Only Pi may report lost observations"
+    });
+  }
+  activity?.forEach((detail, index) => {
+    if (detail.kind === "usage")
+      return;
+    if (capture === undefined) {
+      if (detail.text !== undefined || detail.sourceTruncated !== undefined || detail.kind === "message" && detail.messageId !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["activity", index],
+          message: "Activity capture fields require a capture envelope"
+        });
+      }
+    } else if (detail.text === undefined || detail.summary !== "") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["activity", index],
+        message: "Activity capture v1 requires text and an empty summary"
+      });
+    }
+  });
 }));
-var registrationSchema = compile(observationSchema.extend({
+var registrationSchema = compile(observationSchema.safeExtend({
   runId: text.optional(),
   invocation: text.optional()
 }).refine((value) => value.runId === undefined === (value.invocation === undefined), {
@@ -7848,6 +7999,7 @@ var dual = function(arity, body) {
 };
 var identity = (a) => a;
 var constant = (value) => () => value;
+var constTrue = /* @__PURE__ */ constant(true);
 var constFalse = /* @__PURE__ */ constant(false);
 var constUndefined = /* @__PURE__ */ constant(undefined);
 var constVoid = constUndefined;
@@ -8285,6 +8437,9 @@ function isString(input) {
 }
 function isNumber(input) {
   return typeof input === "number";
+}
+function isBoolean(input) {
+  return typeof input === "boolean";
 }
 function isFunction(input) {
   return typeof input === "function";
@@ -9176,6 +9331,7 @@ var isGreaterThan = (O) => dual(2, (self, that) => O(self, that) === 1);
 var none2 = () => none;
 var some2 = some;
 var isNone2 = isNone;
+var isSome2 = isSome;
 var getOrElse = /* @__PURE__ */ dual(2, (self, onNone) => isNone2(self) ? onNone() : self.value);
 var getOrUndefined = /* @__PURE__ */ getOrElse(constUndefined);
 
@@ -9374,6 +9530,7 @@ var isReference = (u) => !!u[ReferenceTypeId];
 var empty = () => emptyContext2;
 var emptyContext2 = /* @__PURE__ */ makeUnsafe(/* @__PURE__ */ new Map);
 var make2 = (key, service) => makeUnsafe(new Map([[key.key, service]]));
+var add = /* @__PURE__ */ dual(3, (self, key, service) => addUnsafe(self, key.key, service));
 var addUnsafe = (self, key, service) => {
   const impl = self;
   const cacheRoot = fiberCachedKeys.has(key) ? undefined : impl.cacheRoot;
@@ -9888,7 +10045,132 @@ class EncodingError extends (/* @__PURE__ */ TaggedError2("EncodingError")) {
   [EncodingErrorTypeId] = EncodingErrorTypeId;
 }
 
+// node_modules/.bun/effect@4.2.0/node_modules/effect/dist/encoding/Hex.js
+var random2 = (length) => {
+  switch (length) {
+    case 16:
+      return random16();
+    case 32:
+      return random32();
+    default: {
+      let result = "";
+      for (let i = length >>> 3;i > 0; i--) {
+        result += random8();
+      }
+      return result;
+    }
+  }
+};
+var hexCharCodes = /* @__PURE__ */ Uint8Array.from("0123456789abcdef", (c) => c.charCodeAt(0));
+var randomWord = () => Math.random() * 4294967296 >>> 0;
+var random8 = () => {
+  const a = randomWord();
+  return String.fromCharCode(hexCharCodes[a >>> 28], hexCharCodes[a >>> 24 & 15], hexCharCodes[a >>> 20 & 15], hexCharCodes[a >>> 16 & 15], hexCharCodes[a >>> 12 & 15], hexCharCodes[a >>> 8 & 15], hexCharCodes[a >>> 4 & 15], hexCharCodes[a & 15]);
+};
+var random16 = () => {
+  const a = randomWord();
+  const b = randomWord();
+  return String.fromCharCode(hexCharCodes[a >>> 28], hexCharCodes[a >>> 24 & 15], hexCharCodes[a >>> 20 & 15], hexCharCodes[a >>> 16 & 15], hexCharCodes[a >>> 12 & 15], hexCharCodes[a >>> 8 & 15], hexCharCodes[a >>> 4 & 15], hexCharCodes[a & 15], hexCharCodes[b >>> 28], hexCharCodes[b >>> 24 & 15], hexCharCodes[b >>> 20 & 15], hexCharCodes[b >>> 16 & 15], hexCharCodes[b >>> 12 & 15], hexCharCodes[b >>> 8 & 15], hexCharCodes[b >>> 4 & 15], hexCharCodes[b & 15]);
+};
+var random32 = () => {
+  const a = randomWord();
+  const b = randomWord();
+  const c = randomWord();
+  const d = randomWord();
+  return String.fromCharCode(hexCharCodes[a >>> 28], hexCharCodes[a >>> 24 & 15], hexCharCodes[a >>> 20 & 15], hexCharCodes[a >>> 16 & 15], hexCharCodes[a >>> 12 & 15], hexCharCodes[a >>> 8 & 15], hexCharCodes[a >>> 4 & 15], hexCharCodes[a & 15], hexCharCodes[b >>> 28], hexCharCodes[b >>> 24 & 15], hexCharCodes[b >>> 20 & 15], hexCharCodes[b >>> 16 & 15], hexCharCodes[b >>> 12 & 15], hexCharCodes[b >>> 8 & 15], hexCharCodes[b >>> 4 & 15], hexCharCodes[b & 15], hexCharCodes[c >>> 28], hexCharCodes[c >>> 24 & 15], hexCharCodes[c >>> 20 & 15], hexCharCodes[c >>> 16 & 15], hexCharCodes[c >>> 12 & 15], hexCharCodes[c >>> 8 & 15], hexCharCodes[c >>> 4 & 15], hexCharCodes[c & 15], hexCharCodes[d >>> 28], hexCharCodes[d >>> 24 & 15], hexCharCodes[d >>> 20 & 15], hexCharCodes[d >>> 16 & 15], hexCharCodes[d >>> 12 & 15], hexCharCodes[d >>> 8 & 15], hexCharCodes[d >>> 4 & 15], hexCharCodes[d & 15]);
+};
+
+// node_modules/.bun/effect@4.2.0/node_modules/effect/dist/Tracer.js
+var make4 = (options) => options;
+var DisablePropagation = /* @__PURE__ */ Reference("effect/Tracer/DisablePropagation", {
+  defaultValue: constFalse
+});
+var CurrentTraceLevel = /* @__PURE__ */ Reference("effect/Tracer/CurrentTraceLevel", {
+  defaultValue: () => "Info"
+});
+var MinimumTraceLevel = /* @__PURE__ */ Reference("effect/Tracer/MinimumTraceLevel", {
+  defaultValue: () => "All"
+});
+var nativeTracer = /* @__PURE__ */ make4({
+  span: (options) => new NativeSpan(options)
+});
+
+class NativeSpan {
+  _tag = "Span";
+  sampled;
+  name;
+  parent;
+  annotations;
+  links;
+  startTime;
+  kind;
+  status;
+  _traceId = undefined;
+  _spanId = undefined;
+  _attributes = undefined;
+  _events = undefined;
+  constructor(options) {
+    this.name = options.name;
+    this.parent = options.parent;
+    this.annotations = options.annotations;
+    this.links = options.links;
+    this.startTime = options.startTime;
+    this.kind = options.kind;
+    this.sampled = options.sampled;
+    this.status = {
+      _tag: "Started",
+      startTime: options.startTime
+    };
+  }
+  get traceId() {
+    return this._traceId ??= getOrUndefined(this.parent)?.traceId ?? random2(32);
+  }
+  get spanId() {
+    return this._spanId ??= random2(16);
+  }
+  get attributes() {
+    return this._attributes ??= new Map;
+  }
+  get events() {
+    return this._events ??= [];
+  }
+  end(endTime, exit) {
+    if (this.status._tag === "Ended")
+      return;
+    this.status = {
+      _tag: "Ended",
+      endTime,
+      exit,
+      startTime: this.status.startTime
+    };
+  }
+  attribute(key, value) {
+    if (this.status._tag === "Ended")
+      return;
+    this.attributes.set(key, value);
+  }
+  event(name, startTime, attributes) {
+    if (this.status._tag === "Ended")
+      return;
+    this.events.push([name, startTime, attributes ?? {}]);
+  }
+  addLinks(links) {
+    if (this.status._tag === "Ended")
+      return;
+    this.links.push(...links);
+  }
+}
+
 // node_modules/.bun/effect@4.2.0/node_modules/effect/dist/internal/references.js
+var TracerTimingEnabled = /* @__PURE__ */ Reference("effect/References/TracerTimingEnabled", {
+  defaultValue: constTrue
+});
+var TracerSpanAnnotations = /* @__PURE__ */ Reference("effect/References/TracerSpanAnnotations", {
+  defaultValue: () => ({})
+});
+var TracerSpanLinks = /* @__PURE__ */ Reference("effect/References/TracerSpanLinks", {
+  defaultValue: () => []
+});
 var CurrentLogAnnotations = /* @__PURE__ */ Reference("effect/References/CurrentLogAnnotations", {
   defaultValue: () => ({})
 });
@@ -10497,6 +10779,7 @@ var yieldNowWith = /* @__PURE__ */ makePrimitive({
   }
 });
 var yieldNow = /* @__PURE__ */ yieldNowWith(0);
+var succeedNone = /* @__PURE__ */ succeed3(/* @__PURE__ */ none2());
 var failCauseSync = (evaluate) => suspend(() => failCause(evaluate()));
 var die = (defect) => exitDie(defect);
 var void_ = /* @__PURE__ */ succeed3(undefined);
@@ -10592,7 +10875,28 @@ var never2 = /* @__PURE__ */ (() => {
   self.blockedOn = self;
   return self;
 })();
+var gen = (...args) => {
+  if (args.length === 1) {
+    const body = args[0];
+    return suspend(() => fromIteratorUnsafe(body()));
+  }
+  const [options, body] = args;
+  return suspend(() => fromIteratorUnsafe(body.call(options.self)));
+};
 var fnBody = (bodyOrOptions, pipeables) => typeof bodyOrOptions === "function" ? bodyOrOptions : pipeables.shift().bind(bodyOrOptions.self);
+var fnUntraced = (bodyOrOptions, ...pipeables) => {
+  const body = fnBody(bodyOrOptions, pipeables);
+  const fn = pipeables.length === 0 ? function() {
+    return suspend(() => fromIteratorUnsafe(body.apply(this, arguments)));
+  } : function(...args) {
+    let effect = suspend(() => fromIteratorUnsafe(body.apply(this, args)));
+    for (let i = 0;i < pipeables.length; i++) {
+      effect = pipeables[i](effect, ...args);
+    }
+    return effect;
+  };
+  return defineFunctionLength(body.length, fn);
+};
 var defineFunctionLength = (length, fn) => Object.defineProperty(fn, "length", {
   value: length,
   configurable: true
@@ -10671,6 +10975,7 @@ var fromIteratorUnsafe = /* @__PURE__ */ function() {
     return new IteratorImpl(iterator, initial);
   };
 }();
+var as = /* @__PURE__ */ dual(2, (self, value) => new ContImpl(self, returnPayload, succeed3(value)));
 var evaluateCont = function(fiber) {
   fiber._stack.push(this);
   return this[args];
@@ -10711,7 +11016,51 @@ var andThenCont = function(value) {
   const f = this.payload;
   return f(value);
 };
+var asSome = (self) => map2(self, some2);
+var andThen = /* @__PURE__ */ dual(2, (self, f) => new ContImpl(self, isEffect(f) ? returnPayload : andThenCont, f));
 var asVoid = (self) => new ContImpl(self, returnPayload, exitVoid);
+var raceAllFirst = (all, options) => withFiber((parent) => {
+  const fibers = new Set;
+  onExitUnsafe(parent, () => fibers.size === 0 ? undefined : fiberInterruptAll(fibers));
+  return callbackNoSignal((resume) => {
+    let done = false;
+    let i = 0;
+    for (const effect of all) {
+      if (done)
+        break;
+      const index = i++;
+      const fiber = new FiberImpl(parent.context);
+      fibers.add(fiber);
+      fiber.addObserver((exit) => {
+        fibers.delete(fiber);
+        const isWinner = !done;
+        done = true;
+        resume(exit);
+        if (isWinner) {
+          interruptRaceLosers(fibers, parent);
+          options?.onWinner?.({
+            fiber,
+            index,
+            parentFiber: parent
+          });
+        }
+      });
+      if (done)
+        fiber.interruptUnsafe(parent.id, fiberStackAnnotations(parent));
+      else
+        fiber.evaluate(effect);
+      if (done)
+        break;
+    }
+  }, fibers);
+});
+var interruptRaceLosers = (fibers, parent) => {
+  const annotations = fiberStackAnnotations(parent);
+  for (const fiber of fibers) {
+    fiber.interruptUnsafe(parent.id, annotations);
+  }
+};
+var raceFirst = /* @__PURE__ */ dual((args) => isEffect(args[1]), (self, that, options) => raceAllFirst([self, that], options));
 var flatMap = /* @__PURE__ */ dual(2, (self, f) => new ContImpl(self, andThenCont, f));
 var effectIsExit = (effect) => effect[ExitTypeId] !== undefined;
 var flatMapEager = /* @__PURE__ */ dual(2, (self, f) => {
@@ -10742,6 +11091,19 @@ var OnFailureImpl = function(self, f) {
   this[contE] = f;
 };
 OnFailureImpl.prototype = OnFailureProto;
+var catchCauseFilter = /* @__PURE__ */ dual(3, (self, filter, f) => catchCauseUnary(self, (cause) => {
+  const eb = filter(cause);
+  return isFailure2(eb) ? failCause(eb.failure) : f(eb.success, cause);
+}));
+var catch_ = /* @__PURE__ */ dual(2, (self, f) => catchCauseFilter(self, findRecoverableError, (e) => f(e)));
+var tapCauseFilter = /* @__PURE__ */ dual(3, (self, filter, f) => catchCauseUnary(self, (cause) => {
+  const result = filter(cause);
+  if (isFailure2(result)) {
+    return failCause(cause);
+  }
+  return andThen(f(result.success, cause), failCause(cause));
+}));
+var tapError = /* @__PURE__ */ dual(2, (self, f) => tapCauseFilter(self, findError, (e) => f(e)));
 var mapError = /* @__PURE__ */ dual(2, (self, f) => catchCauseUnary(self, (cause) => failCause(causeMap(cause, f))));
 var ignoreCauseLogger = (log) => log === "Unhandled" ? (...message) => withFiber((fiber) => {
   const level = fiber.getRef(UnhandledLogLevel);
@@ -10795,7 +11157,87 @@ var exitPrimitive = /* @__PURE__ */ makePrimitive({
     return fiber.succeedWith(exit ?? exitFailCause(cause));
   }
 });
+var timeoutOrElse = /* @__PURE__ */ dual(2, (self, options) => flatMap(timeoutOption(self, options.duration), (option) => isNone2(option) ? options.orElse() : succeed3(option.value)));
+var timeoutOption = /* @__PURE__ */ dual(2, (self, duration) => raceFirst(asSome(self), as(sleep(duration), none2())));
+var scopeTag = /* @__PURE__ */ Service("effect/Scope");
 var combineFinalizerCause = (exit_, finalizer) => exitIsSuccess(exit_) ? finalizer : catchCauseUnary(finalizer, (cause) => failCause(causeElectDefects(causeCombine(exit_.cause, cause))));
+var scopeAddFinalizerExit = (scope, finalizer) => {
+  return suspend(() => {
+    if (scope.state._tag === "Closed") {
+      return finalizer(scope.state.exit);
+    }
+    scopeAddFinalizerUnsafe(scope, {}, finalizer);
+    return void_;
+  });
+};
+var scopeAddFinalizer = (scope, finalizer) => scopeAddFinalizerExit(scope, constant(finalizer));
+var scopeAddFinalizerUnsafe = (scope, key, finalizer) => {
+  if (scope.state._tag === "Empty") {
+    scope.state = {
+      _tag: "Open",
+      finalizerKey: key,
+      finalizer,
+      finalizers: undefined
+    };
+  } else if (scope.state._tag === "Open") {
+    const state = scope.state;
+    if (state.finalizer !== undefined) {
+      state.finalizers = new Map([[state.finalizerKey, state.finalizer]]);
+      state.finalizerKey = undefined;
+      state.finalizer = undefined;
+      state.finalizers.set(key, finalizer);
+    } else {
+      state.finalizers.set(key, finalizer);
+    }
+  }
+};
+var scope = scopeTag;
+var OnExitImpl = /* @__PURE__ */ function() {
+  const Proto = /* @__PURE__ */ makePrimitiveProto({
+    op: "OnExit",
+    [evaluate](fiber) {
+      fiber._stack.push(this);
+      return this.effect;
+    },
+    [contAll](fiber) {
+      if (fiber.interruptible && this.interruptible !== true) {
+        fiber._stack.push(setInterruptibleTrue);
+        fiber.interruptible = false;
+      }
+    },
+    [contA](value, _, exit) {
+      exit ??= exitSucceed(value);
+      let eff;
+      try {
+        eff = this.onExit(exit);
+      } catch (defect) {
+        eff = exitDie(defect);
+      }
+      return eff ? new ContImpl(eff, returnPayload, exit) : exit;
+    },
+    [contE](cause, _, exit) {
+      exit ??= exitFailCause(cause);
+      let eff;
+      try {
+        eff = this.onExit(exit);
+      } catch (defect) {
+        eff = exitDie(defect);
+      }
+      return eff ? new ContImpl(combineFinalizerCause(exit, eff), returnPayload, exit) : exit;
+    }
+  });
+  const OnExitImpl = function(effect, onExit, interruptible) {
+    this.effect = effect;
+    this.onExit = onExit;
+    this.interruptible = interruptible;
+  };
+  OnExitImpl.prototype = Proto;
+  return OnExitImpl;
+}();
+var onExitPrimitive = (effect, onExit, interruptible) => new OnExitImpl(effect, onExit, interruptible);
+var onExitUnsafe = (fiber, f) => {
+  fiber._stack.push(new OnExitImpl(undefined, f, undefined));
+};
 var uninterruptible = (self) => withFiber((fiber) => {
   if (!fiber.interruptible)
     return self;
@@ -10813,6 +11255,25 @@ var setInterruptible = /* @__PURE__ */ makePrimitive({
   }
 });
 var setInterruptibleTrue = /* @__PURE__ */ setInterruptible(true);
+var setInterruptibleFalse = /* @__PURE__ */ setInterruptible(false);
+var setFiberInterruptible = (fiber) => {
+  fiber.interruptible = true;
+  fiber._stack.push(setInterruptibleFalse);
+  if (fiber._interruptedCause)
+    return failCause(fiber._interruptedCause);
+};
+var interruptible = (self) => withFiber((fiber) => {
+  if (fiber.interruptible)
+    return self;
+  return setFiberInterruptible(fiber) ?? self;
+});
+var uninterruptibleMask = (f) => withFiber((fiber) => {
+  if (!fiber.interruptible)
+    return f(identity);
+  fiber.interruptible = false;
+  fiber._stack.push(setInterruptibleTrue);
+  return f(interruptible);
+});
 var whileLoop = /* @__PURE__ */ makePrimitive({
   op: "While",
   [contA](value, fiber) {
@@ -11004,6 +11465,25 @@ var runFiber = (context, effect, options) => {
   return fiber;
 };
 var runForkWith = (context) => (effect, options) => runFiber(options?.scheduler ? addUnsafe(context, SchedulerKey, options.scheduler) : context, effect, options);
+var runPromiseExitWith = (context) => {
+  const runFork = runForkWith(context);
+  return (effect, options) => {
+    const fiber = runFork(effect, options);
+    return new Promise((resolve) => {
+      fiber.addObserver((exit) => resolve(exit));
+    });
+  };
+};
+var runPromiseWith = (context) => {
+  const runPromiseExit = runPromiseExitWith(context);
+  return (effect, options) => runPromiseExit(effect, options).then((exit) => {
+    if (exit._tag === "Failure") {
+      throw causeSquash(exit.cause);
+    }
+    return exit.value;
+  });
+};
+var runPromise = /* @__PURE__ */ runPromiseWith(/* @__PURE__ */ empty());
 var runSyncExitWith = (context) => {
   const runFork = runForkWith(context);
   return (effect) => {
@@ -11028,6 +11508,76 @@ var runSyncWith = (context) => {
   };
 };
 var runSync = /* @__PURE__ */ runSyncWith(/* @__PURE__ */ empty());
+var bigint02 = /* @__PURE__ */ BigInt(0);
+var NoopSpanProto = {
+  _tag: "Span",
+  spanId: "noop",
+  traceId: "noop",
+  sampled: false,
+  status: {
+    _tag: "Ended",
+    startTime: bigint02,
+    endTime: bigint02,
+    exit: exitVoid
+  },
+  attributes: /* @__PURE__ */ new Map,
+  links: [],
+  kind: "internal",
+  attribute() {},
+  event() {},
+  end() {},
+  addLinks() {}
+};
+var noopSpan = (options) => Object.assign(Object.create(NoopSpanProto), options);
+var filterDisablePropagation = (span) => {
+  if (!span)
+    return none2();
+  return get(span.annotations, DisablePropagation) ? span._tag === "Span" ? filterDisablePropagation(getOrUndefined(span.parent)) : none2() : some2(span);
+};
+var makeSpanUnsafe = (fiber, name, options) => {
+  const disablePropagation = !fiber.cache.tracerEnabled || options?.annotations && get(options.annotations, DisablePropagation);
+  const parent = options?.parent !== undefined ? some2(options.parent) : options?.root ? none2() : filterDisablePropagation(fiber.cache.span);
+  let span;
+  if (disablePropagation) {
+    span = noopSpan({
+      name,
+      parent,
+      annotations: add(options?.annotations ?? empty(), DisablePropagation, true)
+    });
+  } else {
+    const tracer = fiber.cache.tracer ?? nativeTracer;
+    const clock = fiber.getRef(ClockRef);
+    const timingEnabled = fiber.getRef(TracerTimingEnabled);
+    const annotationsFromEnv = fiber.getRef(TracerSpanAnnotations);
+    const linksFromEnv = fiber.getRef(TracerSpanLinks);
+    const level = options?.level ?? fiber.getRef(CurrentTraceLevel);
+    const links = options?.links !== undefined ? [...linksFromEnv, ...options.links] : linksFromEnv.length === 0 ? [] : linksFromEnv.slice();
+    span = tracer.span({
+      name,
+      parent,
+      annotations: options?.annotations ?? empty(),
+      links,
+      startTime: timingEnabled ? clock.currentTimeNanosUnsafe() : bigint02,
+      kind: options?.kind ?? "internal",
+      root: options?.root ?? false,
+      sampled: options?.sampled ?? (isSome2(parent) && parent.value.sampled === false ? false : !isLogLevelGreaterThan(fiber.getRef(MinimumTraceLevel), level))
+    });
+    for (const key in annotationsFromEnv) {
+      span.attribute(key, annotationsFromEnv[key]);
+    }
+    if (options?.attributes !== undefined) {
+      for (const key in options.attributes) {
+        span.attribute(key, options.attributes[key]);
+      }
+    }
+  }
+  return span;
+};
+var endSpanUnsafe = (span, exit, clock, timingEnabled) => {
+  if (span.status._tag === "Ended")
+    return;
+  span.end(timingEnabled ? clock.currentTimeNanosUnsafe() : bigint02, exit);
+};
 var ClockRef = /* @__PURE__ */ Reference("effect/Clock", {
   defaultValue: () => new ClockImpl
 });
@@ -11098,6 +11648,7 @@ var wallTimeNanos = /* @__PURE__ */ function() {
   };
 }();
 var clockWith = (f) => withFiber((fiber) => f(fiber.getRef(ClockRef)));
+var sleep = (duration) => clockWith((clock) => clock.sleep(fromInputUnsafe(duration)));
 var currentTimeMillis = /* @__PURE__ */ clockWith((clock) => clock.currentTimeMillis);
 var AsyncFiberErrorTypeId = "~effect/Cause/AsyncFiberError";
 class AsyncFiberError extends (/* @__PURE__ */ TaggedError("AsyncFiberError")) {
@@ -11482,7 +12033,10 @@ var isWellFormed = (self) => self.isWellFormed?.() ?? !loneSurrogate.test(self);
 var tryPromise2 = tryPromise;
 var succeed5 = succeed3;
 var suspend2 = suspend;
+var sync2 = sync;
 var void_3 = void_;
+var callback2 = callback;
+var gen2 = gen;
 var fail5 = fail3;
 var failCauseSync2 = failCauseSync;
 var die3 = die;
@@ -11490,33 +12044,21 @@ var try_2 = try_;
 var fromResult2 = fromResult;
 var flatMap2 = flatMap;
 var exit2 = exit;
+var map4 = map2;
+var catch_2 = catch_;
 var catchCause2 = catchCause;
+var mapError2 = mapError;
+var tapError2 = tapError;
 var ignore2 = ignore;
+var timeoutOrElse2 = timeoutOrElse;
+var runPromise2 = runPromise;
 var runSync2 = runSync;
 var runSyncExit2 = runSyncExit;
+var fnUntraced2 = fnUntraced;
 var mapEager2 = mapEager;
 var mapErrorEager2 = mapErrorEager;
 var flatMapEager2 = flatMapEager;
 var fnUntracedEager2 = fnUntracedEager;
-
-// plugins/identity/adapters/dialogue.ts
-import {
-  closeSync,
-  constants,
-  fstatSync,
-  lstatSync,
-  mkdirSync,
-  openSync,
-  readSync,
-  realpathSync as realpathSync2,
-  writeSync
-} from "fs";
-import { homedir } from "os";
-import { isAbsolute, join as join2 } from "path";
-
-// node_modules/.bun/effect@4.2.0/node_modules/effect/dist/DateTime.js
-var now2 = now;
-var formatIso2 = formatIso;
 
 // node_modules/.bun/effect@4.2.0/node_modules/effect/dist/internal/base64.js
 var decodeNative = (str, decodedLength, options) => {
@@ -11694,6 +12236,10 @@ var getCode = (charCode) => {
   }
   return codes[charCode];
 };
+
+// node_modules/.bun/effect@4.2.0/node_modules/effect/dist/DateTime.js
+var now2 = now;
+var formatIso2 = formatIso;
 
 // node_modules/.bun/effect@4.2.0/node_modules/effect/dist/internal/schema/annotations.js
 var STRUCTURAL_ANNOTATION_KEY = "~structural";
@@ -12212,6 +12758,16 @@ function hasCheck(checks, id) {
   return checks.some((check) => check.annotations?.representation?.id === id || check._tag === "FilterGroup" && hasCheck(check.checks, id));
 }
 var number4 = /* @__PURE__ */ new Number4;
+var Boolean2 = class extends ASTNodeImpl {
+  _tag = "Boolean";
+  getParser() {
+    return fromRefinement(this, isBoolean);
+  }
+  getExpected() {
+    return "boolean";
+  }
+};
+var boolean3 = /* @__PURE__ */ new Boolean2;
 var Arrays = class extends ASTNodeImpl {
   _tag = "Arrays";
   isMutable;
@@ -13939,7 +14495,7 @@ function makeOption(schema) {
   const parser = makeEffect(schema);
   return (input, options) => exitToOption(runSyncExit2(parser(input, options)));
 }
-function make5(schema) {
+function make6(schema) {
   return makeConstructorSync(toType(schema.ast));
 }
 function decodeUnknownEffect(schema, options) {
@@ -14051,7 +14607,7 @@ var RebuildOptions = /* @__PURE__ */ Symbol();
 var SchemaProto = {
   [TypeId9]: TypeId9,
   get make() {
-    const value = make5(this);
+    const value = make6(this);
     Object.defineProperty(this, "make", {
       value,
       enumerable: true
@@ -14087,10 +14643,10 @@ var SchemaProto = {
     return this.rebuild(appendChecks(this.ast, checks));
   },
   rebuild(ast) {
-    return make6(ast, this[RebuildOptions]);
+    return make7(ast, this[RebuildOptions]);
   }
 };
-function make6(ast, options) {
+function make7(ast, options) {
   function Schema() {}
   const self = Object.setPrototypeOf(Schema, SchemaProto);
   if (options && (Object.hasOwn(options, "name") || Object.hasOwn(options, "length") || Object.hasOwn(options, "__proto__"))) {
@@ -14111,22 +14667,25 @@ var lambda = (f) => f;
 // node_modules/.bun/effect@4.2.0/node_modules/effect/dist/Schema.js
 function declareConstructor() {
   return (typeParameters, run, annotations) => {
-    return make7(new Declaration(typeParameters.map(getAST), (typeParameters) => run(typeParameters.map((ast) => make7(ast))), annotations));
+    return make8(new Declaration(typeParameters.map(getAST), (typeParameters) => run(typeParameters.map((ast) => make8(ast))), annotations));
   };
 }
 function declare(is, annotations) {
   return declareConstructor()([], () => (input, ast, options) => is(input) ? succeed5(input) : fail5(new InvalidType(ast, input, options)), annotations);
 }
 var decodeUnknownOption2 = decodeUnknownOption;
-var make7 = make6;
+var make8 = make7;
+var optionalKey2 = /* @__PURE__ */ lambda((schema) => make8(optionalKey(schema.ast), {
+  schema
+}));
 var optional3 = /* @__PURE__ */ lambda((self) => {
   const schema = UndefinedOr(self);
-  return make7(optional2(self.ast), {
+  return make8(optional2(self.ast), {
     schema
   });
 });
 function Literal2(literal) {
-  const out = make7(new Literal(literal), {
+  const out = make8(new Literal(literal), {
     literal,
     transform(to) {
       return out.pipe(decodeTo2(Literal2(to), {
@@ -14137,12 +14696,14 @@ function Literal2(literal) {
   });
   return out;
 }
-var Null2 = /* @__PURE__ */ make7(null_);
-var Undefined2 = /* @__PURE__ */ make7(undefined_2);
-var String5 = /* @__PURE__ */ make7(string4);
-var Number5 = /* @__PURE__ */ make7(number4);
+var Unknown2 = /* @__PURE__ */ make8(unknown2);
+var Null2 = /* @__PURE__ */ make8(null_);
+var Undefined2 = /* @__PURE__ */ make8(undefined_2);
+var String5 = /* @__PURE__ */ make8(string4);
+var Number5 = /* @__PURE__ */ make8(number4);
+var Boolean3 = /* @__PURE__ */ make8(boolean3);
 function makeStruct(ast, fields) {
-  return make7(ast, {
+  return make8(ast, {
     fields,
     mapFields(f, options) {
       const fields = f(this.fields);
@@ -14153,11 +14714,11 @@ function makeStruct(ast, fields) {
 function Struct(fields) {
   return makeStruct(struct(fields, undefined), fields);
 }
-var ArraySchema = /* @__PURE__ */ lambda((schema) => make7(new Arrays(false, [], [schema.ast]), {
+var ArraySchema = /* @__PURE__ */ lambda((schema) => make8(new Arrays(false, [], [schema.ast]), {
   value: schema
 }));
 function makeUnion(ast, members) {
-  return make7(ast, {
+  return make8(ast, {
     members,
     mapMembers(f, options) {
       const members = f(this.members);
@@ -14172,7 +14733,7 @@ var NullOr = /* @__PURE__ */ lambda((self) => Union2([self, Null2]));
 var UndefinedOr = /* @__PURE__ */ lambda((self) => Union2([self, Undefined2]));
 function decodeTo2(to, transformation) {
   return (from) => {
-    return make7(decodeTo(from.ast, to.ast, transformation ? makeTransformation(transformation) : passthrough2()), {
+    return make8(decodeTo(from.ast, to.ast, transformation ? makeTransformation(transformation) : passthrough2()), {
       from,
       to
     });
@@ -14340,6 +14901,19 @@ var arbitraryMinimumTimeZoneOffset = -12 * 60 * 60 * 1000;
 var arbitraryMaximumTimeZoneOffset = 14 * 60 * 60 * 1000;
 
 // plugins/identity/adapters/dialogue.ts
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  realpathSync as realpathSync2,
+  writeSync
+} from "fs";
+import { homedir } from "os";
+import { isAbsolute, join as join2 } from "path";
 var nullableText = optional3(NullOr(String5));
 var hookMetadata = decodeUnknownOption2(Struct({
   reason: nullableText,
@@ -14511,6 +15085,274 @@ function claudeReplyModel(path, reply) {
   }
 }
 
+// plugins/identity/session.ts
+import { randomUUID } from "crypto";
+
+// node_modules/.bun/effect@4.2.0/node_modules/effect/dist/Semaphore.js
+var makeUnsafe3 = (permits) => new SemaphoreImpl(permits);
+var firstAvailableWaiter = (self) => {
+  if (self.free < self.waiterPermitsLowerBound)
+    return;
+  for (const waiter of self.waiters) {
+    if (waiter.permits <= self.free)
+      return waiter;
+  }
+};
+var takePermits = (self, n, onAcquire, restore = identity, spanName, options) => withFiber((fiber) => {
+  if (self.free >= n && firstAvailableWaiter(self) === undefined) {
+    self.taken += n;
+    return onAcquire(fiber);
+  }
+  const span = spanName === undefined ? undefined : makeSpanUnsafe(fiber, spanName, options);
+  const waiter = {
+    permits: n,
+    resume: undefined
+  };
+  const remove = (exit) => {
+    if (self.waiters.delete(waiter)) {
+      if (self.waiters.size === 0)
+        self.waiterPermitsLowerBound = Infinity;
+      self.releaseUnsafe(fiber, 0);
+      if (span) {
+        endSpanUnsafe(span, exit, fiber.getRef(ClockRef), fiber.getRef(TracerTimingEnabled));
+      }
+    }
+    return;
+  };
+  self.waiters.add(waiter);
+  if (n < self.waiterPermitsLowerBound)
+    self.waiterPermitsLowerBound = n;
+  onExitUnsafe(fiber, remove);
+  const wait = restore(callbackNoSignal((resume) => {
+    if (firstAvailableWaiter(self) === waiter) {
+      resume(void_);
+    } else {
+      waiter.resume = resume;
+    }
+  }, self));
+  const claim = withFiber(() => {
+    if (firstAvailableWaiter(self) !== waiter)
+      return loop;
+    self.taken += n;
+    const acquired = onAcquire(fiber);
+    remove(exitVoid);
+    return acquired;
+  });
+  const loop = flatMap(wait, () => claim);
+  return loop;
+});
+var TypeId10 = "~effect/Semaphore";
+var withPermitsImpl = (self, n, spanName, options) => (effect) => uninterruptibleMask((restore) => takePermits(self, n, (fiber) => {
+  onExitUnsafe(fiber, () => {
+    self.releaseUnsafe(fiber, n);
+    return;
+  });
+  return restore(effect);
+}, restore, spanName, options));
+
+class SemaphoreImpl {
+  [TypeId10] = TypeId10;
+  waiters = /* @__PURE__ */ new Set;
+  waiterPermitsLowerBound = Infinity;
+  taken = 0;
+  permits;
+  constructor(permits) {
+    this.permits = permits;
+  }
+  get free() {
+    return this.permits - this.taken;
+  }
+  take(n) {
+    return takePermits(this, n, () => succeed3(n));
+  }
+  takeScoped(n) {
+    return uninterruptibleMask((restore) => flatMap(scope, (scope) => takePermits(this, n, () => scopeAddFinalizer(scope, this.release(n)), restore)));
+  }
+  takeIfAvailable(n) {
+    return suspend(() => {
+      if (this.free < n)
+        return succeed3(false);
+      this.taken += n;
+      return succeed3(true);
+    });
+  }
+  releaseUnsafe(fiber, n) {
+    this.taken -= n;
+    if (this.waiters.size > 0) {
+      fiber.currentDispatcher.scheduleTask(() => {
+        let remaining = this.free;
+        const woken = [];
+        for (const waiter of this.waiters) {
+          if (remaining < this.waiterPermitsLowerBound)
+            break;
+          if (waiter.permits > remaining)
+            continue;
+          remaining -= waiter.permits;
+          woken.push(waiter);
+        }
+        for (const waiter of woken) {
+          if (!this.waiters.has(waiter))
+            continue;
+          const resume = waiter.resume;
+          waiter.resume = undefined;
+          resume?.(void_);
+        }
+      }, 0);
+    }
+    return this.free;
+  }
+  resize(permits) {
+    return withFiber((fiber) => {
+      this.permits = permits;
+      if (this.free < 0)
+        return void_;
+      this.releaseUnsafe(fiber, 0);
+      return void_;
+    });
+  }
+  release(n) {
+    return withFiber((fiber) => succeed3(this.releaseUnsafe(fiber, n)));
+  }
+  get releaseAll() {
+    return withFiber((fiber) => succeed3(this.releaseUnsafe(fiber, this.taken)));
+  }
+  withPermits(n) {
+    return withPermitsImpl(this, n);
+  }
+  withPermit = /* @__PURE__ */ this.withPermits(1);
+  withPermitsIfAvailable(n) {
+    return (self) => uninterruptibleMask((restore) => {
+      if (this.free < n)
+        return succeedNone;
+      this.taken += n;
+      return onExitPrimitive(restore(asSome(self)), () => {
+        this.releaseUnsafe(getCurrentFiber(), n);
+        return;
+      }, true);
+    });
+  }
+}
+var withPermit = (self, effect) => {
+  if (!effect)
+    return self.withPermit;
+  return self.withPermit(effect);
+};
+
+// plugins/identity/session.ts
+var stampActivity = currentTimeMillis2.pipe(map4((observedAt) => ({ version: 1, id: randomUUID(), observedAt })));
+function observedText(detail, offered, {
+  sourceTruncated,
+  legacy = true
+} = {}) {
+  return {
+    legacy: legacy ? detail : null,
+    modern: {
+      ...detail,
+      summary: "",
+      truncated: offered !== undefined && offered.length > 2048,
+      text: captureActivityText(offered),
+      ...sourceTruncated === undefined ? {} : { sourceTruncated }
+    }
+  };
+}
+function createNativeReporter(client, env, trackPiLoss = false) {
+  const pi = trackPiLoss ? { lock: makeUnsafe3(1), losses: new Map } : null;
+  return fnUntraced2(function* (observation, capture, { unmanaged, newSession }) {
+    const identity = sessionIdentity(observation);
+    const local = { identity, instruction: identityInstruction(identity), systemPrompt: "" };
+    const register = gen2(function* () {
+      const workspace = yield* tryPromise2({
+        try: () => nativeWorkspace(observation.cwd, env),
+        catch: () => "workspace lookup failed"
+      });
+      if (workspace === null)
+        return { ...local, tracking: "outside-workspace" };
+      const reference = unmanaged ? undefined : env["BL_RUN_REFERENCE"];
+      const parts = reference?.split(":");
+      if (parts !== undefined && (parts.length !== 2 || parts.some((part) => part.length === 0)))
+        return yield* fail5("malformed managed run reference");
+      const audience = yield* try_2({
+        try: () => sessionAudience({ ...observation, runId: parts?.[0] }, env),
+        catch: () => "invalid session audience"
+      });
+      const { activity, ...metadata } = observation;
+      const route = { workspace, identity };
+      const scope = JSON.stringify([workspace, observation.nativeSessionId]);
+      const send = gen2(function* () {
+        const priorLoss = pi?.losses.get(scope) ?? 0;
+        const countLoss = () => sync2(() => pi?.losses.set(scope, priorLoss + 1));
+        const protocol = yield* client.prepare(workspace, newSession).pipe(tapError2(countLoss));
+        const registration = {
+          ...metadata,
+          audience,
+          ...parts === undefined ? {} : { runId: parts[0], invocation: parts[1] }
+        };
+        if (protocol === "legacy") {
+          const preview = activity.flatMap((detail) => ("legacy" in detail) ? detail.legacy ?? [] : detail);
+          if (activity.length > 0 && preview.length === 0)
+            return null;
+          return yield* client.register(route, { ...registration, activity: preview }, "first");
+        }
+        const modern = {
+          ...registration,
+          capture: priorLoss > 0 ? { ...capture, lostObservations: priorLoss } : capture,
+          activity: activity.map((detail) => ("modern" in detail) ? detail.modern : detail)
+        };
+        const binding = yield* client.register(route, modern, "first").pipe(catch_2(() => client.register(route, {
+          ...modern,
+          activity: modern.activity.map((detail) => withoutBody(detail))
+        }, "retry")), tapError2(countLoss));
+        pi?.losses.delete(scope);
+        return binding;
+      }).pipe(mapError2((error) => `${error.stage} failed`));
+      const binding = yield* pi === null ? send : withPermit(pi.lock, send);
+      if (binding === null)
+        return { ...local, tracking: "not-reported" };
+      return {
+        ...local,
+        systemPrompt: binding.systemPrompt,
+        tracking: "registered",
+        binding
+      };
+    });
+    const report = trackPiLoss ? register : currentTimeMillis2.pipe(flatMap2((now) => {
+      const duration = 9400 - (now - capture.observedAt);
+      const elapsed = () => fail5("native registration deadline elapsed");
+      return duration > 0 ? register.pipe(timeoutOrElse2({ duration, orElse: elapsed })) : elapsed();
+    }));
+    return yield* report.pipe(catch_2((reason) => sync2(() => {
+      const message = `Botlake tracking unavailable: ${reason}`;
+      process.stderr.write(`${message}
+`);
+      return { ...local, tracking: "unavailable", error: message };
+    })));
+  });
+}
+function sessionEnvironment(observation, env) {
+  const metadata = agentMetadata(observation, env);
+  return {
+    BL_ACTOR: sessionIdentity(observation),
+    BL_AGENT_SEAT: metadata.agentSeat ?? undefined,
+    BL_MODEL: metadata.model ?? undefined,
+    BL_EFFORT: metadata.thinkingLevel ?? undefined,
+    BL_NATIVE_SESSION_ID: observation.nativeSessionId,
+    BL_NATIVE_PROVIDER: observation.provider
+  };
+}
+function withoutBody(detail) {
+  if (detail.kind === "usage" || detail.text.kind === "gap" || detail.text.offeredBytes === 0)
+    return detail;
+  return {
+    ...detail,
+    text: {
+      kind: "gap",
+      reason: "transport",
+      offeredBytes: detail.text.offeredBytes,
+      capturedBytes: 0
+    }
+  };
+}
+
 // plugins/identity/adapters/events.ts
 var stringify = JSON.stringify;
 var text2 = compile(string2().min(1));
@@ -14535,6 +15377,7 @@ var hookEventSchema = compile(object({
   tool_name: string2().optional(),
   tool_use_id: string2().optional(),
   tool_input: unknown().optional(),
+  tool_response: unknown().optional(),
   is_interrupt: boolean2().optional(),
   error: string2().optional(),
   prompt: string2().optional(),
@@ -14550,20 +15393,25 @@ var events = {
   PostToolUseFailure: "metadata"
 };
 var commandSchema = compile(object({ command: string2() }));
-function hookObservation(event) {
+function hookObservation(event, provider, result) {
   const turnId = event.turn_id ?? event.prompt_id;
   return {
+    provider,
     cwd: event.cwd,
     event: events[event.hook_event_name],
     nativeEvent: event.hook_event_name,
     ...event.model === undefined ? {} : { model: event.model },
     ...event.transcript_path === undefined ? {} : { sessionPath: event.transcript_path },
     capabilities: ["activity", "tools", "messages", "model", "session-end"],
-    activity: hookActivity(event, turnId ?? null),
+    activity: hookActivity(event, turnId ?? null, provider, result),
     ...turnId === undefined ? {} : { turnId }
   };
 }
-function hookActivity(event, turnId) {
+function toolInputText(input) {
+  const command = commandSchema.safeParse(input);
+  return command.success ? command.data.command : stringify(input);
+}
+function hookActivity(event, turnId, provider, result) {
   switch (event.hook_event_name) {
     case "PreToolUse":
     case "PostToolUse":
@@ -14573,105 +15421,145 @@ function hookActivity(event, turnId) {
         callId: text2.parse(event.tool_use_id),
         tool: text2.parse(event.tool_name)
       };
-      const input = toolExcerpt(event.tool_input);
+      const input = toolInputText(event.tool_input);
       if (event.hook_event_name === "PreToolUse")
-        return [{ kind: "tool-started", ...common, ...input }];
-      if (event.hook_event_name === "PostToolUseFailure")
+        return [
+          observedText({ kind: "tool-started", ...common, ...activityExcerpt(input ?? "") }, input)
+        ];
+      if (event.hook_event_name === "PostToolUseFailure") {
+        const legacy = {
+          kind: "tool-ended",
+          ...common,
+          ...event.error !== undefined && event.error.length > 0 ? activityExcerpt(event.error, "tail") : activityExcerpt(input ?? ""),
+          outcome: event.is_interrupt === true ? "cancelled" : "failed"
+        };
         return [
           {
-            kind: "tool-ended",
-            ...common,
-            ...event.error === undefined || event.error.length === 0 ? input : activityExcerpt(event.error, "tail"),
-            outcome: event.is_interrupt === true ? "cancelled" : "failed"
+            legacy,
+            modern: observedText({ ...legacy, outcome: provider === "claude" ? legacy.outcome : "failed" }, provider === "claude" ? event.error : undefined).modern
           }
         ];
-      return [{ kind: "tool-ended", ...common, ...input, outcome: "completed" }];
+      }
+      return [
+        observedText({
+          kind: "tool-ended",
+          ...common,
+          ...activityExcerpt(input ?? ""),
+          outcome: "completed"
+        }, result?.output, { sourceTruncated: result?.sourceTruncated })
+      ];
     }
-    case "UserPromptSubmit":
-      return event.prompt === undefined ? [] : [{ kind: "message", role: "user", turnId, ...activityExcerpt(event.prompt) }];
+    case "UserPromptSubmit": {
+      if (event.prompt === undefined)
+        return [];
+      const legacy = {
+        kind: "message",
+        role: "user",
+        turnId,
+        ...activityExcerpt(event.prompt)
+      };
+      const messageId = provider === "claude" && event.prompt_id !== "" ? event.prompt_id : undefined;
+      return [
+        {
+          legacy,
+          modern: observedText({ ...legacy, ...messageId === undefined ? {} : { messageId } }, event.prompt).modern
+        }
+      ];
+    }
     case "Stop":
       return typeof event.last_assistant_message !== "string" ? [] : [
-        {
+        observedText({
           kind: "message",
           role: "assistant",
           turnId,
           ...activityExcerpt(event.last_assistant_message)
-        }
+        }, event.last_assistant_message)
       ];
     case "SessionStart":
     case "SessionEnd":
       return [];
   }
 }
-function toolExcerpt(input) {
-  const command = commandSchema.safeParse(input);
-  return activityExcerpt(command.success ? command.data.command : stringify(input) ?? "");
-}
 
 // plugins/identity/client.ts
-import { execFile as execFile2 } from "child_process";
-async function bl(workspace, input, env, identity, startLake) {
-  const options = { timeout: 5000, maxBuffer: 1024 * 1024, env };
-  try {
-    await execute("botlake", ["lake", "status", "--workspace", workspace], options);
-  } catch (error) {
-    if (!startLake)
-      throw error;
-    await execute("botlake", ["lake", "start", "--workspace", workspace], options);
-  }
-  const stdout = await execute(env["BL_BIN"] ?? "bl", ["--workspace", workspace, "--identity", identity, "--input", "-", "agent"], options, JSON.stringify(input));
-  return JSON.parse(stdout);
-}
-function execute(file, args, options, stdin) {
-  return new Promise((resolve, reject) => {
-    const child = execFile2(file, args, options, (error, stdout) => {
-      if (error === null)
-        resolve(stdout);
-      else
-        reject(new Error(error.message, { cause: error }));
-    });
-    child.stdin?.on("error", reject).end(stdin);
-  });
-}
+import { Buffer as Buffer3 } from "buffer";
+import { spawn } from "child_process";
+var coreStatus = decodeUnknownOption2(fromJsonString2(Struct({ coreVersion: String5 })));
+var jsonReply = decodeUnknownOption2(fromJsonString2(Unknown2));
+var stableVersion = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u;
+var maxReplyBytes = 1024 * 1024;
 
-// plugins/identity/session.ts
-async function reportNative(observation, env, { unmanaged, newSession }) {
-  const identity = sessionIdentity(observation);
-  const local = { identity, instruction: identityInstruction(identity), systemPrompt: "" };
-  try {
-    const workspace = await nativeWorkspace(observation.cwd, env);
-    if (workspace === null)
-      return { ...local, tracking: "outside-workspace" };
-    const reference = unmanaged ? undefined : env["BL_RUN_REFERENCE"];
-    const parts = reference?.split(":");
-    if (parts !== undefined && (parts.length !== 2 || parts.some((part) => part.length === 0)))
-      throw new Error("Malformed managed run reference");
-    const binding = bindingSchema.parse(await bl(workspace, {
-      command: "native",
-      ...observation,
-      audience: sessionAudience({ ...observation, runId: parts?.[0] }, env),
-      ...parts === undefined ? {} : { runId: parts[0], invocation: parts[1] }
-    }, env, identity, newSession));
-    if (binding.identity !== identity)
-      throw new Error("Database returned a different native identity");
-    return { ...local, systemPrompt: binding.systemPrompt, tracking: "registered", binding };
-  } catch (error) {
-    const message = `Botlake tracking unavailable: ${String(error)}`;
-    process.stderr.write(`${message}
-`);
-    return { ...local, tracking: "unavailable", error: message };
-  }
+class NativeClientError extends TaggedError2("NativeClientError") {
 }
-function sessionEnvironment(observation, env) {
-  const metadata = agentMetadata(observation, env);
+function nativeClient(env) {
   return {
-    BL_ACTOR: sessionIdentity(observation),
-    BL_AGENT_SEAT: metadata.agentSeat ?? undefined,
-    BL_MODEL: metadata.model ?? undefined,
-    BL_EFFORT: metadata.thinkingLevel ?? undefined,
-    BL_NATIVE_SESSION_ID: observation.nativeSessionId,
-    BL_NATIVE_PROVIDER: observation.provider
+    prepare(workspace, newSession) {
+      const status = execute("botlake", ["lake", "status", "--workspace", workspace], 750, "lake status", env);
+      return status.pipe(catch_2((error) => newSession ? execute("botlake", ["lake", "start", "--workspace", workspace], 1250, "lake start", env) : fail5(error)), map4((reply) => {
+        const version = getOrUndefined(coreStatus(reply))?.coreVersion.match(stableVersion);
+        return version !== undefined && version !== null && (version[1] !== "0" || Number(version[2]) >= 19) ? "v1" : "legacy";
+      }));
+    },
+    register({ workspace, identity }, input, attempt) {
+      return try_2({
+        try: () => JSON.stringify({ command: "native", ...input }),
+        catch: () => new NativeClientError({ stage: "native registration" })
+      }).pipe(flatMap2((stdin) => execute(env["BL_BIN"] ?? "bl", ["--workspace", workspace, "--identity", identity, "--input", "-", "agent"], attempt === "first" ? 4000 : 3000, "native registration", env, stdin)), flatMap2((reply) => {
+        const binding = bindingSchema.safeParse(getOrUndefined(jsonReply(reply)));
+        return binding.success && binding.data.identity === identity ? succeed5(binding.data) : fail5(new NativeClientError({ stage: "native acknowledgement" }));
+      }));
+    }
   };
+}
+function execute(file, args, timeout, stage, env, stdin) {
+  const failure = new NativeClientError({ stage });
+  return callback2((resume) => {
+    let child;
+    try {
+      child = spawn(file, args, { env, stdio: ["pipe", "pipe", "ignore"] });
+    } catch {
+      resume(fail5(failure));
+      return;
+    }
+    const chunks = [];
+    let size = 0;
+    let failed = false;
+    let closed = false;
+    const stop = () => {
+      failed = true;
+      child.stdin.destroy();
+      child.stdout.destroy();
+      child.kill("SIGKILL");
+    };
+    child.once("error", () => {
+      failed = true;
+    });
+    child.once("close", (code) => {
+      closed = true;
+      resume(code === 0 && !failed ? succeed5(Buffer3.concat(chunks, size).toString("utf8")) : fail5(failure));
+    });
+    child.stdout.on("data", (chunk) => {
+      if (size + chunk.length > maxReplyBytes)
+        stop();
+      else {
+        size += chunk.length;
+        chunks.push(chunk);
+      }
+    });
+    child.stdout.on("error", stop);
+    child.stdin.on("error", stop);
+    child.stdin.end(stdin);
+    return callback2((done) => {
+      if (closed)
+        done(void_3);
+      else {
+        child.once("close", () => {
+          done(void_3);
+        });
+        stop();
+      }
+    });
+  }).pipe(timeoutOrElse2({ duration: timeout, orElse: () => fail5(failure) }));
 }
 
 // plugins/identity/pi.ts
@@ -14684,6 +15572,22 @@ var messageSchema = compile(object({
   usage: unknown().optional()
 }));
 var resultSchema = compile(object({ content: array(object({ type: string2(), text: string2().optional() })) }));
+var piOutput = decodeUnknownOption2(Struct({
+  structuredContent: optionalKey2(Unknown2),
+  content: optionalKey2(ArraySchema(Unknown2)),
+  details: optionalKey2(Unknown2)
+}));
+var bashOutput = decodeUnknownOption2(Struct({
+  output: String5,
+  truncated: optionalKey2(Boolean3)
+}));
+var displayClip = decodeUnknownOption2(Struct({
+  truncation: Struct({ truncated: Boolean3 })
+}));
+var textPart = decodeUnknownOption2(Struct({
+  type: Literal2("text"),
+  text: String5
+}));
 var tokens = number2().int().nonnegative().optional();
 var usageSchema = compile(object({
   input: tokens,
@@ -14693,11 +15597,32 @@ var usageSchema = compile(object({
   totalTokens: tokens,
   cost: object({ total: number2().nonnegative() }).optional()
 }));
-function resultText(result) {
+function legacyResultText(result) {
   const parsed = resultSchema.safeParse(result);
   const texts = parsed.success ? parsed.data.content.flatMap((part) => part.type === "text" ? [part.text ?? ""] : []) : [];
   return texts.length > 0 ? texts.join(`
 `) : stringify(result) ?? "";
+}
+function offeredParts(parts) {
+  const texts = parts.flatMap((part) => {
+    const text = getOrUndefined(textPart(part));
+    return text === undefined ? [] : [text.text];
+  });
+  return texts.length === 0 ? undefined : texts.join(`
+`);
+}
+function offeredResult(toolName, result) {
+  const parts = getOrUndefined(piOutput(result));
+  if (parts === undefined)
+    return {};
+  const bash = toolName === "bash" ? getOrUndefined(bashOutput(parts.structuredContent)) : undefined;
+  if (bash !== undefined)
+    return { output: bash.output, sourceTruncated: bash.truncated };
+  const output = parts.content === undefined ? undefined : offeredParts(parts.content);
+  return output === undefined ? {} : {
+    output,
+    sourceTruncated: getOrUndefined(displayClip(parts.details))?.truncation.truncated
+  };
 }
 var fileTools = new Map([
   ["read", "Read"],
@@ -14733,6 +15658,7 @@ function sessionUsage(used) {
 function identityExtension(pi) {
   if (process.env["PI_SUBAGENT"] === "1" || process.env["PI_SUBAGENT_CHILD"] === "1")
     return;
+  const reportNative = createNativeReporter(nativeClient(process.env), process.env, true);
   let managedSession = process.env["BL_NATIVE_SESSION_ID"];
   let turnId;
   let pendingPrompt;
@@ -14776,14 +15702,15 @@ function identityExtension(pi) {
     }
   }
   async function report(ctx, event, nativeEvent, activity = [], newSession = false) {
+    const stamp = runSync2(stampActivity);
     const input = observation(ctx, event);
     if (managedSession === undefined && process.env["BL_RUN_REFERENCE"] !== undefined)
       managedSession = input.nativeSessionId;
     local(ctx);
-    return reportNative({ ...input, nativeEvent, activity }, process.env, {
+    return runPromise2(reportNative({ ...input, nativeEvent, activity }, stamp, {
       unmanaged: managedSession !== undefined && managedSession !== input.nativeSessionId,
       newSession
-    });
+    }));
   }
   pi.on("session_start", async ({ reason }, ctx) => {
     pendingPrompt = undefined;
@@ -14828,26 +15755,28 @@ function identityExtension(pi) {
     capture(ctx, { event: "file", tool, file_path: typeof path === "string" ? path : null }, activePrompt);
   });
   pi.on("tool_execution_start", async (event, ctx) => {
+    const input = toolInputText(event.args);
     await report(ctx, "metadata", "tool_execution_start", [
-      {
+      observedText({
         kind: "tool-started",
         turnId: turnId ?? null,
         callId: event.toolCallId,
         tool: event.toolName,
-        ...toolExcerpt(event.args)
-      }
+        ...activityExcerpt(input ?? "")
+      }, input)
     ]);
   });
   pi.on("tool_execution_end", async (event, ctx) => {
+    const result = offeredResult(event.toolName, event.result);
     await report(ctx, "metadata", "tool_execution_end", [
-      {
+      observedText({
         kind: "tool-ended",
         turnId: turnId ?? null,
         callId: event.toolCallId,
         tool: event.toolName,
-        ...event.isError ? activityExcerpt(resultText(event.result), "tail") : { summary: "", truncated: false },
+        ...event.isError ? activityExcerpt(legacyResultText(event.result), "tail") : { summary: "", truncated: false },
         outcome: event.isError ? "failed" : "completed"
-      }
+      }, result.output, { sourceTruncated: result.sourceTruncated })
     ]);
   });
   pi.on("message_end", async (event, ctx) => {
@@ -14855,14 +15784,13 @@ function identityExtension(pi) {
     if (!message.success)
       return;
     const text = visibleMessageText(message.data.content);
-    const details = text.length === 0 ? [] : [
-      {
-        kind: "message",
-        role: message.data.role,
-        turnId: turnId ?? null,
-        ...activityExcerpt(text)
-      }
-    ];
+    const offered = typeof message.data.content === "string" ? message.data.content : offeredParts(message.data.content);
+    const detail = observedText({
+      kind: "message",
+      role: message.data.role,
+      turnId: turnId ?? null,
+      ...activityExcerpt(text)
+    }, offered, { legacy: text.length > 0 });
     const usage = usageSchema.safeParse(message.data.usage);
     if (message.data.role === "assistant" && usage.success) {
       used.input += usage.data.input ?? 0;
@@ -14874,8 +15802,7 @@ function identityExtension(pi) {
         used.cost = (used.cost ?? 0) + usage.data.cost.total;
       used.messages += 1;
     }
-    if (details.length > 0)
-      await report(ctx, "metadata", "message_end", details);
+    await report(ctx, "metadata", "message_end", [detail]);
   });
   pi.on("model_select", async (_, ctx) => {
     await report(ctx, "metadata", "model_select");

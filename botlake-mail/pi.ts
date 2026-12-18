@@ -32,6 +32,7 @@ import { execFile as execFile2 } from "child_process";
 import { appendFile, readFile } from "fs/promises";
 
 // packages/native-session/src/index.ts
+import { Buffer } from "buffer";
 import { execFile } from "child_process";
 import { createHash } from "crypto";
 import { existsSync, realpathSync } from "fs";
@@ -1083,6 +1084,7 @@ var bigint = /^-?\d+n?$/;
 var integer = /^-?\d+$/;
 var number = /^-?\d+(?:\.\d+)?$/;
 var boolean = /^(?:true|false)$/i;
+var _null = /^null$/i;
 var lowercase = /^[^A-Z]*$/;
 var uppercase = /^[^a-z]*$/;
 
@@ -2033,6 +2035,23 @@ var $ZodBigInt = /* @__PURE__ */ $constructor("$ZodBigInt", (inst, def) => {
       expected: "bigint",
       code: "invalid_type",
       input: payload.value,
+      inst
+    });
+    return payload;
+  };
+});
+var $ZodNull = /* @__PURE__ */ $constructor("$ZodNull", (inst, def) => {
+  $ZodType.init(inst, def);
+  inst._zod.pattern = _null;
+  inst._zod.values = new Set([null]);
+  inst._zod.parse = (payload, _ctx) => {
+    const input = payload.value;
+    if (input === null)
+      return payload;
+    payload.issues.push({
+      expected: "null",
+      code: "invalid_type",
+      input,
       inst
     });
     return payload;
@@ -5495,6 +5514,12 @@ function _coercedBigint(Class, params) {
     ...normalizeParams(params)
   });
 }
+function _null2(Class, params) {
+  return new Class({
+    type: "null",
+    ...normalizeParams(params)
+  });
+}
 function _unknown(Class) {
   return new Class({
     type: "unknown"
@@ -6390,6 +6415,15 @@ var booleanProcessor = (_schema, _ctx, json, _params) => {
 var bigintProcessor = (schema, ctx, json, params) => {
   handleUnrepresentable(schema, ctx, json, params, "BigInt cannot be represented in JSON Schema");
 };
+var nullProcessor = (_schema, ctx, json, _params) => {
+  if (ctx.target === "openapi-3.0") {
+    json.type = "string";
+    json.nullable = true;
+    json.enum = [null];
+  } else {
+    json.type = "null";
+  }
+};
 var neverProcessor = (_schema, _ctx, json, _params) => {
   json.not = {};
 };
@@ -7152,6 +7186,9 @@ var ZodUUID = /* @__PURE__ */ $constructor("ZodUUID", (inst, def) => {
   $ZodUUID.init(inst, def);
   ZodStringFormat.init(inst, def);
 });
+function uuid2(params) {
+  return _uuid(ZodUUID, params);
+}
 var ZodURL = /* @__PURE__ */ $constructor("ZodURL", (inst, def) => {
   $ZodURL.init(inst, def);
   ZodStringFormat.init(inst, def);
@@ -7343,6 +7380,14 @@ var ZodBigInt = /* @__PURE__ */ $constructor("ZodBigInt", (inst, def) => {
     return this.check(_multipleOf(value, params));
   }
 }));
+var ZodNull = /* @__PURE__ */ $constructor("ZodNull", (inst, def) => {
+  $ZodNull.init(inst, def);
+  ZodType.init(inst, def);
+  inst._zod.processJSONSchema = (ctx, json, params) => nullProcessor(inst, ctx, json, params);
+});
+function _null3(params) {
+  return _null2(ZodNull, params);
+}
 var ZodUnknown = /* @__PURE__ */ $constructor("ZodUnknown", (inst, def) => {
   $ZodUnknown.init(inst, def);
   ZodType.init(inst, def);
@@ -7826,29 +7871,70 @@ var runUsageSchema = compile(strictObject({
   totalTokens: tokenCount,
   cost: strictObject({ amount: number2().nonnegative(), currency: text }).nullable()
 }));
+var activityCaptureLimit = 1024 * 1024;
+var activityCaptureHalf = activityCaptureLimit / 2;
+var byteCount = int().nonnegative();
+var capturedString = string2().refine((value) => value.isWellFormed(), "Expected well-formed Unicode");
+var activityCaptureSchema = compile(strictObject({
+  version: literal(1),
+  id: uuid2().describe("Observation ID, reused when retrying the same observation"),
+  observedAt: int().nonnegative().describe("Unix time in milliseconds"),
+  lostObservations: int().positive().optional().describe("Earlier observations not delivered")
+}));
+var gap = { kind: literal("gap"), capturedBytes: literal(0) };
+var activityTextSchema = compile(discriminatedUnion("kind", [
+  strictObject({
+    kind: literal("whole"),
+    value: capturedString.max(activityCaptureLimit),
+    offeredBytes: byteCount.max(activityCaptureLimit),
+    capturedBytes: byteCount.max(activityCaptureLimit)
+  }).refine(({ value, offeredBytes, capturedBytes }) => offeredBytes === capturedBytes && Buffer.byteLength(value) === capturedBytes, "Whole text byte counts must match its UTF-8 length"),
+  strictObject({
+    kind: literal("split"),
+    head: capturedString.min(1).max(activityCaptureHalf),
+    tail: capturedString.min(1).max(activityCaptureHalf),
+    offeredBytes: int().gt(activityCaptureLimit),
+    capturedBytes: byteCount.max(activityCaptureLimit),
+    omittedBytes: int().positive()
+  }).refine(({ head, tail, offeredBytes, capturedBytes, omittedBytes }) => {
+    const headBytes = Buffer.byteLength(head);
+    const tailBytes = Buffer.byteLength(tail);
+    return headBytes <= activityCaptureHalf && tailBytes <= activityCaptureHalf && headBytes + tailBytes === capturedBytes && offeredBytes - capturedBytes === omittedBytes;
+  }, "Split text byte counts must match its UTF-8 parts and omission"),
+  discriminatedUnion("reason", [
+    strictObject({ ...gap, reason: literal("not-offered"), offeredBytes: _null3() }),
+    strictObject({ ...gap, reason: literal("transport"), offeredBytes: int().positive() })
+  ])
+]));
 var turn = { turnId: text.nullable().default(null) };
-var excerpt = { summary: string2().max(2048), truncated: boolean2().default(false) };
+var activityContent = {
+  summary: string2().max(2048),
+  truncated: boolean2().default(false),
+  text: activityTextSchema.optional(),
+  sourceTruncated: boolean2().optional()
+};
 var runActivityDetailSchema = compile(discriminatedUnion("kind", [
   strictObject({
     kind: literal("tool-started"),
     ...turn,
     callId: text,
     tool: text,
-    ...excerpt
+    ...activityContent
   }),
   strictObject({
     kind: literal("tool-ended"),
     ...turn,
     callId: text,
     tool: text,
-    ...excerpt,
+    ...activityContent,
     outcome: _enum(["completed", "failed", "cancelled"])
   }),
   strictObject({
     kind: literal("message"),
     ...turn,
     role: _enum(["user", "assistant"]),
-    ...excerpt
+    messageId: string2().min(1).optional(),
+    ...activityContent
   }),
   strictObject({ kind: literal("usage"), ...turn, usage: runUsageSchema })
 ]));
@@ -7862,9 +7948,37 @@ var observationSchema = compile(sessionSchema.extend({
   parentNativeSessionId: text.optional(),
   capabilities: array(capabilitySchema).optional(),
   turnId: text.optional(),
-  activity: array(runActivityDetailSchema).max(10).optional()
+  activity: array(runActivityDetailSchema).max(10).optional(),
+  capture: activityCaptureSchema.optional()
+}).superRefine(({ activity, capture, provider }, ctx) => {
+  if (capture?.lostObservations !== undefined && provider !== "pi") {
+    ctx.addIssue({
+      code: "custom",
+      path: ["capture", "lostObservations"],
+      message: "Only Pi may report lost observations"
+    });
+  }
+  activity?.forEach((detail, index) => {
+    if (detail.kind === "usage")
+      return;
+    if (capture === undefined) {
+      if (detail.text !== undefined || detail.sourceTruncated !== undefined || detail.kind === "message" && detail.messageId !== undefined) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["activity", index],
+          message: "Activity capture fields require a capture envelope"
+        });
+      }
+    } else if (detail.text === undefined || detail.summary !== "") {
+      ctx.addIssue({
+        code: "custom",
+        path: ["activity", index],
+        message: "Activity capture v1 requires text and an empty summary"
+      });
+    }
+  });
 }));
-var registrationSchema = compile(observationSchema.extend({
+var registrationSchema = compile(observationSchema.safeExtend({
   runId: text.optional(),
   invocation: text.optional()
 }).refine((value) => value.runId === undefined === (value.invocation === undefined), {
