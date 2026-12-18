@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -134,12 +135,14 @@ export const migrateStoppedActivity = Effect.fnUntraced(function* (
       }),
   );
   const { verifiedDays, verifiedTokens } = yield* Effect.scoped(copyAndVerify(root, plans));
+  const migratedAt = yield* Clock.currentTimeMillis;
   yield* attempt("commit", () => {
     db.transaction(() => {
       revalidate();
       if (dataVersion(db) !== version)
         throw new Error("database changed since the legacy snapshot");
       upgradeActivitySchema(db);
+      migrateStreams(db, migratedAt);
       const update = db.query(`
         UPDATE run_activity_events
         SET text_state = ?, text_reason = ?, text_binding = ?, offered_bytes = NULL,
@@ -231,6 +234,43 @@ function excerptTokens(tokens: ReadonlyMap<number, number>, sequence: number): n
   const count = tokens.get(sequence);
   if (count === undefined) throw new Error(`event ${sequence} has no verified token receipt`);
   return count;
+}
+
+/** Old installations schedule one expiry per stream. Only the periodic sweep exists now. */
+function migrateStreams(db: Database, migratedAt: number): void {
+  const handler = "agents/activity-expire";
+  const invalid = db
+    .query(`
+    SELECT 1 FROM wakes w
+    LEFT JOIN run_activity a ON a.id = json_extract(w.payload, '$.id')
+    WHERE w.handler = ? AND (a.id IS NULL OR w.key != 'agents/activity/' || a.id
+      OR w.at IS NOT a.expires_at OR a.expired_at IS NOT NULL)
+    LIMIT 1
+  `)
+    .get(handler);
+  if (invalid !== null) throw new Error("unexpected legacy Activity expiry schedule");
+  db.query(`
+    INSERT INTO wake_history(key, generation, status, at)
+    SELECT key, generation, 'cancelled', ? FROM wakes WHERE handler = ?
+  `).run(migratedAt, handler);
+  db.query("DELETE FROM wakes WHERE handler = ?").run(handler);
+  // Reconstruct the same scope a new observation gets, using only surviving graph evidence.
+  db.run(`
+    UPDATE run_activity AS a SET
+      expires_at = CASE WHEN expired_at IS NULL THEN NULL ELSE expires_at END,
+      tasks = (SELECT json_group_array(to_id ORDER BY to_id) FROM edges
+               WHERE from_id = a.run_id AND relation = 'serves'),
+      seat = (SELECT json_extract(value, '$') FROM attributes
+              WHERE node_id = a.run_id AND key = 'agent/seat' AND json_type(value) = 'text'),
+      repo = COALESCE(
+        (SELECT json_extract(value, '$.repo') FROM attributes
+         WHERE node_id = a.run_id AND key = 'agent/context' AND json_type(value, '$.repo') = 'text'),
+        (SELECT CASE WHEN count(DISTINCT repo.value) = 1 THEN min(repo.value) END
+         FROM edges e JOIN attributes t ON t.node_id = e.to_id AND t.key = 'work/repos',
+              json_each(t.value) repo
+         WHERE e.from_id = a.run_id AND e.relation = 'serves' AND repo.type = 'text')
+      )
+  `);
 }
 
 function dataVersion(db: Database): number {

@@ -134,17 +134,23 @@ test("source-linked stopped fixture verifies Activity text, refuses unsafe targe
         ),
       }),
     );
-    writeFileSync(
-      join(config, "lake.ts"),
-      `
+    const configure = (legacy: boolean) => {
+      writeFileSync(
+        join(config, "lake.ts"),
+        `
       import { createLake } from "@botlake/core";
       import identity from "@botlake/extension-identity";
       import work from "@botlake/extension-work";
       import mail from "@botlake/extension-mail";
-      export const lake = createLake({ extensions: [identity, work, mail] });
+      const expiry = { name: "legacy-expiry", activate(ctx) {
+        ctx.scheduler.register("agents/activity-expire", () => {});
+      }};
+      export const lake = createLake({ extensions: [identity, work, mail, ...(${legacy} ? [expiry] : [])] });
     `,
-    );
+      );
+    };
 
+    configure(false);
     const supervisor = await startFixtureSupervisor(
       botlake,
       env,
@@ -192,8 +198,15 @@ test("source-linked stopped fixture verifies Activity text, refuses unsafe targe
           { name: "mail", source: join(source, "extensions/mail/src/index.ts") },
         ],
       });
+      const run = id.parse(
+        await call("work", {
+          command: "create",
+          purpose: "exploration",
+          title: "Historical run fixture",
+        }),
+      ).id;
       const stopReply = await lake("stop");
-      seedLegacy(database);
+      seedLegacy(database, run, task);
       expect(await admin("lake", "list")).toEqual([]);
       const claim = {
         version: 1,
@@ -274,6 +287,15 @@ test("source-linked stopped fixture verifies Activity text, refuses unsafe targe
       });
       expect(legacyEvents(backup)).toEqual(old);
       const bindings = withReadonly(database, (db) => {
+        expect(
+          db.query("SELECT tasks, expires_at FROM run_activity WHERE id = 'stream'").get(),
+        ).toEqual({ tasks: JSON.stringify([task]), expires_at: null });
+        expect(
+          db.query("SELECT key FROM wakes WHERE handler = 'agents/activity-expire'").all(),
+        ).toEqual([]);
+        expect(
+          db.query("SELECT status FROM wake_history WHERE generation = 'old-timer'").all(),
+        ).toEqual([{ status: "cancelled" }]);
         expect(
           db.query("SELECT name FROM sqlite_schema WHERE name GLOB 'run_activity_search*'").all(),
         ).toEqual([]);
@@ -393,6 +415,13 @@ test("source-linked stopped fixture verifies Activity text, refuses unsafe targe
       expect(
         withReadonly(database, (db) => db.query("SELECT id FROM nodes WHERE id = ?").get(after)),
       ).toBeNull();
+      expect(
+        withReadonly(database, (db) =>
+          db.query("SELECT generation FROM wakes WHERE handler = 'agents/activity-expire'").get(),
+        ),
+      ).toEqual({ generation: "old-timer" });
+      // The restored database needs its original handler. The candidate above starts without it.
+      configure(true);
       await lake("start");
       await proveSentinels();
       await lake("stop");
@@ -428,13 +457,19 @@ function refusal(output: Uint8Array) {
     .parse(JSON.parse(Buffer.from(output).toString()));
 }
 
-function seedLegacy(path: string) {
+function seedLegacy(path: string, run: string, task: string) {
   using db = new Database(path);
   db.run(legacySchema);
   const at = Date.parse(`${day}T20:00:00Z`);
   db.run(
-    "INSERT INTO run_activity(id, run_id, provider, started_at, event_count) VALUES ('stream', 'run', 'pi', ?, 7)",
-    [at],
+    "INSERT INTO run_activity(id, run_id, provider, started_at, event_count, expires_at) VALUES ('stream', ?, 'pi', ?, 7, ?)",
+    [run, at, at + 1000],
+  );
+  db.run("INSERT INTO edges VALUES (?, ?, 'serves', '{}')", [run, task]);
+  db.run(
+    `INSERT INTO wakes(key, at, handler, payload, generation)
+          VALUES ('agents/activity/stream', ?, 'agents/activity-expire', '{"id":"stream"}', 'old-timer')`,
+    [at + 1000],
   );
   const insert = db.query(`
     INSERT INTO run_activity_events(activity_id, at, kind, turn_id, call_id, tool, summary, outcome, truncated)

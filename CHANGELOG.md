@@ -4,6 +4,8 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+Use 0.19.1 or later for the [stopped Activity migration](docs/engdocs/activity-cutover.md). It retires legacy expiry jobs that prevented startup and restores task, seat and repository filters from surviving graph records. Lakes already converted with 0.19.0 need a separate check before relying on historical filters.
+
 ## 0.19.0
 
 [Agents](extensions/agents/README.md#run-activity) stores Activity text separately from daily measurements and exposes bounded incident reads, text search, redaction, totals and store status. Await the Promise from `readActivity` outside graph transactions. The old excerpt schema requires a stopped, verified migration. Follow the [cutover guide](docs/engdocs/activity-cutover.md) before upgrading. Physical removal is off by default.

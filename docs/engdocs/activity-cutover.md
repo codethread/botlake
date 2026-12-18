@@ -1,6 +1,8 @@
 # Move a lake to Activity retention
 
-Core 0.19.0 with Agents refuses the old excerpt schema. An empty lake needs no conversion. For an existing lake, rehearse on a private backup first. Never run the operational configuration on the rehearsal copy. Jobs and plugins may contact real services.
+Core 0.19 and later with Agents refuses the old excerpt schema. An empty lake needs no conversion. For an existing lake, rehearse on a private backup first. Never run the operational configuration on the rehearsal copy. Jobs and plugins may contact real services.
+
+Use the `npm-v0.19.1` release or a later compatible release for staging. Version 0.19.0 left obsolete expiry jobs and empty historical task filters. If a converted lake has not admitted any writes, restage from its original stopped backup. If it has admitted writes, preserve the whole new generation and reconcile from the old graph on a stopped copy. Never overwrite later writes.
 
 ## Prepare
 
@@ -29,7 +31,7 @@ The input must be an owner-only, standalone backup with no sidecars. The command
 
 ## Switch and verify
 
-Compare the receipt with the stopped source. Confirm the source has not changed. Keep the old set and its matching packages in a durable private location. With the lake still stopped, move the old database and its WAL, SHM and journal aside together. Keep the runner lock in place. Install the staged `world.db` with any corresponding sidecars and `world.db.text` as one set. Use the same filesystem for renames and preserve private permissions. Never mix files from different snapshots.
+Compare the receipt with the stopped source. Verify that each former `agents/activity-expire` job has one cancelled generation in `wake_history`, with all unrelated schedules unchanged. The new sweep takes over at startup. Check a known historical task through a retained `serves` edge. Task links, seat and repository reflect surviving graph metadata at conversion. Missing historical information stays unknown. Confirm the source has not changed. Keep the old set and its matching packages in a durable private location. With the lake still stopped, move the old database and its WAL, SHM and journal aside together. Keep the runner lock in place. Install the staged `world.db` with any corresponding sidecars and `world.db.text` as one set. Use the same filesystem for renames and preserve private permissions. Never mix files from different snapshots.
 
 Start with the matching packages and original launch environment. Check identity, integrity, Work and Mail, counts and representative IDs before admitting writes. Verify `bl agent activity status`, `show`, `search` and `totals`, then test the dashboard and a fresh hook. Back up the database **and all day files** from the same stopped window from now on.
 
