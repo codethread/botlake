@@ -1,8 +1,8 @@
 class Botlake < Formula
   desc "Programmable lakes of connected nodes with structured CLI operations"
   homepage "https://github.com/codethread/botlake"
-  url "https://github.com/codethread/botlake/archive/refs/tags/v0.4.0.tar.gz"
-  sha256 "fd0889fe0df5753c5b73cb8fc79c9a2b215e86793a28d7bca968739fe4f38a34"
+  url "https://github.com/codethread/botlake/archive/refs/tags/v0.5.0.tar.gz"
+  sha256 "11d61c954d72a8fd04d97364a082c61edaaafc44d5a5eecccde46eb47e1f822e"
   license "MIT"
 
   depends_on "rust" => :build
@@ -11,8 +11,8 @@ class Botlake < Formula
   depends_on "oven-sh/bun/bun"
 
   resource "dependency-sources" do
-    url "https://github.com/codethread/botlake/releases/download/v0.4.0/botlake-v0.4.0-darwin-arm64-sources.tar.gz"
-    sha256 "c449e78b0b4a8e4b9dbd13f08eaa91c825813d24d378c24ee53a5f29802a7697"
+    url "https://github.com/codethread/botlake/releases/download/v0.5.0/botlake-v0.5.0-darwin-arm64-sources.tar.gz"
+    sha256 "f5cb3ee6597caa96ea61d990c00e1b8e6e74a6907a76a057cf15902c421a4344"
   end
 
   deny_network_access! :build
