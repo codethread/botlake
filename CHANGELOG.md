@@ -2,7 +2,7 @@
 
 This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.md) is separate.
 
-## Unreleased
+## 0.19.1
 
 Use 0.19.1 or later for the [stopped Activity migration](docs/engdocs/activity-cutover.md). It retires legacy expiry jobs that prevented startup and restores task, seat and repository filters from surviving graph records. Lakes already converted with 0.19.0 need a separate check before relying on historical filters.
 
