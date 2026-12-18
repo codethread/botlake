@@ -83,11 +83,13 @@ inTemp((tmp) => {
   writeFileSync(join(bundle, "cargo-config.toml"), config);
   renameSync(join(cli, "vendor"), join(bundle, "vendor"));
 
+  // Test-only workspace links point outside the dependency bundle.
   const install = run(
     [
       process.execPath,
       "install",
       "--frozen-lockfile",
+      "--production",
       "--ignore-scripts",
       "--filter",
       "@botlake/supervisor",
