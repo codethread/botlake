@@ -21,6 +21,8 @@ Schedules accept `everyMs` or `expression` with an IANA `timezone`. Jobs declare
 
 `bl cron status` and `bl cron history` return `{ items, total, nextOffset }` pages (default 20, maximum 100); continue with `--offset nextOffset` until it is `null`. Pages are not snapshots. Status summaries are ordered by ID and contain `id`, `nextAt` and `enabled`; `--details` adds the decoded persisted `definition`, including potentially large or sensitive payloads. Disabled jobs retain their former `nextAt`, meaningful as a next fire only when enabled. History is ordered by scheduled time then ID and may be filtered with `--job`; `--details` adds result/error fields. All timestamps are Unix milliseconds.
 
+`bl cron run JOB` queues one occurrence of a configured job now and returns `{ id, job, scheduledAt, status }` without waiting for it. Its ID is `${job.id}/run-${scheduledAt}`, and the job's `nextAt` stays the same. It follows the job's overlap and retry policies, so a busy job with `overlap: "skip"` returns `skipped`. Read the outcome with `bl cron history --job JOB --details`.
+
 ```mermaid
 classDiagram
   Job "1" --> "*" Occurrence : produces
@@ -28,4 +30,4 @@ classDiagram
 
 A job is a definition, not a run. An occurrence records one scheduled execution at `${job.id}/${scheduledAt}`; retries increment that occurrence's `attempt` rather than creating a new one.
 
-`defineJob`, `Cron`, `nextFire`, `jobSchema`, `scheduleSchema`, job/action types and `jobJsonSchema()` are public exports. Use `bl help cron status` and `bl help cron history` for flag details. Imports are inert. Selecting the default empty job set reconciles persisted schedules at startup: removed jobs are disabled, their wakes cancelled, and pending/running occurrences marked skipped. Select the configured module when inspecting an existing scheduled lake; status/history themselves are read-only. Core's durable wake scheduler remains separate from Cron's job model.
+`defineJob`, `Cron`, `nextFire`, `jobSchema`, `scheduleSchema`, job/action types and `jobJsonSchema()` are public exports. Use `bl help cron status`, `bl help cron history` and `bl help cron run` for flag details. Imports are inert. Selecting the default empty job set reconciles persisted schedules at startup: removed jobs are disabled, their wakes cancelled, and pending/running occurrences marked skipped. Select the configured module when inspecting an existing scheduled lake; status/history themselves are read-only; `run` adds an occurrence. Core's durable wake scheduler remains separate from Cron's job model.

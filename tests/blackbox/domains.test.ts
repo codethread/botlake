@@ -12,7 +12,7 @@ import {
   type Context,
   type Extension,
 } from "@botlake/core";
-import { Cron, defineJob, nextFire } from "@botlake/extension-cron";
+import { cron as cronExtension, Cron, defineJob, nextFire } from "@botlake/extension-cron";
 import { diary, diaryAttributes } from "@botlake/extension-diary";
 import { identity, identityAttributes, identityRelations } from "@botlake/extension-identity";
 import { work } from "@botlake/extension-work";
@@ -441,6 +441,67 @@ test("Cron allows explicitly concurrent occurrences and persists exhausted failu
 });
 
 // -- Private helpers --
+
+test("cron run queues an on-demand occurrence under the job's policies without moving its schedule", async () => {
+  const clock = new ManualClock(500);
+  const gate = Promise.withResolvers<void>();
+  const ids: string[] = [];
+  const run = z.compile(
+    z.strictObject({
+      id: z.string(),
+      job: z.string(),
+      scheduledAt: z.number(),
+      status: z.string(),
+    }),
+  );
+  const page = z.compile(
+    z.object({
+      items: z.array(
+        z.object({ id: z.string(), status: z.string().optional(), nextAt: z.number().optional() }),
+      ),
+    }),
+  );
+  const jobs = cronExtension({
+    jobs: [defineJob({ id: "deploy", action: "deploy", schedule: { everyMs: 10000 } })],
+    actions: {
+      deploy: async (_, occurrence) => {
+        ids.push(occurrence.id);
+        await gate.promise;
+      },
+    },
+  });
+  await world([jobs], clock, async (runtime) => {
+    try {
+      expect(run.parse(await runtime.invoke("cron", { command: "run", job: "deploy" }))).toEqual({
+        id: "deploy/run-500",
+        job: "deploy",
+        scheduledAt: 500,
+        status: "running",
+      });
+      clock.advance(501);
+      expect(
+        run.parse(await runtime.invoke("cron", { command: "run", job: "deploy" })).status,
+      ).toBe("skipped");
+      const missing = await runtime.invoke("cron", { command: "run", job: "missing" }).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      expect(missing).toMatchObject({ code: "not-found" });
+    } finally {
+      gate.resolve();
+    }
+    await runtime.drain();
+    await Bun.sleep(0);
+    const history = page.parse(await runtime.invoke("cron", { command: "history", job: "deploy" }));
+    expect(history.items.map(({ id, status }) => ({ id, status }))).toEqual([
+      { id: "deploy/run-500", status: "succeeded" },
+      { id: "deploy/run-501", status: "skipped" },
+    ]);
+    expect(ids).toEqual(["deploy/run-500"]);
+    const status = page.parse(await runtime.invoke("cron", { command: "status" }));
+    expect(status.items[0]?.nextAt).toBe(10500);
+  });
+});
 
 async function world(
   extensions: Extension[],

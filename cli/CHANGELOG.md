@@ -6,6 +6,12 @@ All notable changes to Botlake CLI are documented in this file.
 
 ### Added
 
+- Run a cron job on demand with bl cron run (unrelea)
+
+  bl cron run JOB queues one occurrence of a configured job now and returns its id, scheduledAt and status. The job's next scheduled run stays the same. The occurrence appears in bl cron history as JOB/run-<ms> and follows the job's overlap and retry policies, so a busy job with overlap skip reports skipped.
+
+  - **Adoption (optional):** Update the lake's Cron extension. Existing CLI binaries work unchanged.
+
 - Put work out of focus with bl work icebox (unrelea)
 
   bl work icebox ID hides a task, or a group and its current tasks and groups, without changing lifecycle, readiness, assignments or links, and --thaw restores them. bl work list, tree and graph leave iced work out unless you pass --include-iced, and task and group JSON has an iced boolean.

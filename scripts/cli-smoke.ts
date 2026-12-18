@@ -515,6 +515,14 @@ async function exercise(workspace: string, cwd: string): Promise<void> {
   for (const command of ["status", "history"])
     for (const details of [false, true])
       cronPage.parse(await call(workspace, "cron", { command, limit: 1, details }));
+  const unknownJob = await host.cli(
+    ["--workspace", workspace, "--json", "cron", "run", "not-a-job"],
+    false,
+  );
+  assert.equal(
+    z.object({ code: z.string() }).parse(JSON.parse(z.string().parse(unknownJob))).code,
+    "not-found",
+  );
   const queries = await call(workspace, "query", {});
   assert.ok(!JSON.stringify(queries).includes('"where"'));
   await call(workspace, "query", { name: "node-active" });

@@ -34,6 +34,16 @@ const historyOptions = {
   ...detailOptions,
 };
 const historyOptionsSchema = z.compile(z.strictObject(historyOptions));
+const runOptions = { job: z.string().trim().min(1) };
+const runOptionsSchema = z.compile(z.strictObject(runOptions));
+const runRowSchema = z.compile(
+  z.strictObject({
+    id: z.string(),
+    job: z.string(),
+    scheduled_at: z.number().int(),
+    status: z.string(),
+  }),
+);
 const statusRowSchema = z.strictObject({
   id: z.string(),
   next_at: z.number().int(),
@@ -303,6 +313,37 @@ export class Cron {
     };
   }
 
+  /**
+   * Queue one occurrence of a configured job now, leaving its schedule unchanged.
+   * The occurrence follows the job's overlap and retry policies like a scheduled one.
+   */
+  run(options: z.input<typeof runOptionsSchema>) {
+    const input = runOptionsSchema.parse(options);
+    const job = this.jobs.get(input.job);
+    if (job === undefined) throw new Fault("not-found", `Unknown cron job: ${input.job}`);
+    if (this.stopping) throw new Fault("lifecycle", "Cron is stopping");
+
+    const at = this.ctx.clock.now();
+    const id = `${job.id}/run-${at}`;
+    this.ctx.graph.db
+      .query(sql`
+        INSERT INTO cron_occurrences (id, job, scheduled_at, status)
+        VALUES (?, ?, ?, 'pending')
+      `)
+      .run(id, job.id, at);
+    this.dispatch();
+    const row = runRowSchema.parse(
+      this.ctx.graph.db
+        .query(sql`
+          SELECT id, job, scheduled_at, status
+          FROM cron_occurrences
+          WHERE id = ?
+        `)
+        .get(id),
+    );
+    return { id: row.id, job: row.job, scheduledAt: row.scheduled_at, status: row.status };
+  }
+
   async drain(): Promise<void> {
     while (this.active.size > 0) await Promise.all(this.active.values());
   }
@@ -486,6 +527,7 @@ export function cron(options: { jobs: Job[]; actions: Record<string, Action> }):
         z.discriminatedUnion("command", [
           z.strictObject({ command: z.literal("status"), ...detailOptions }),
           z.strictObject({ command: z.literal("history"), ...historyOptions }),
+          z.strictObject({ command: z.literal("run"), ...runOptions }),
         ]),
       );
       ctx.register(
@@ -503,8 +545,12 @@ export function cron(options: { jobs: Job[]; actions: Record<string, Action> }):
           jsonSchema: { input: commandSchema, output: jsonSchema },
           output: jsonSchema,
           cli: {
-            description: "Inspect persisted schedules and occurrence outcomes",
-            examples: ["bl cron status", "bl cron history --job JOB_ID --limit 20"],
+            description: "Inspect persisted schedules and occurrence outcomes, or run a job now",
+            examples: [
+              "bl cron status",
+              "bl cron history --job JOB_ID --limit 20",
+              "bl cron run JOB_ID",
+            ],
             commands: {
               status: {
                 description:
@@ -549,13 +595,27 @@ export function cron(options: { jobs: Job[]; actions: Record<string, Action> }):
                   },
                 },
               },
+              run: {
+                description:
+                  "Queue one occurrence of a configured job now without moving its schedule; returns id, job, scheduledAt and status",
+                examples: ["bl cron run JOB_ID", "bl cron history --job JOB_ID --details"],
+                positionals: [{ name: "job", type: "string", required: true }],
+              },
             },
           },
           handler(input) {
-            const { command, ...request } = input;
-            return jsonSchema.parse(
-              command === "status" ? service.statusPage(request) : service.historyPage(request),
-            );
+            switch (input.command) {
+              case "status": {
+                const { command: _, ...request } = input;
+                return jsonSchema.parse(service.statusPage(request));
+              }
+              case "history": {
+                const { command: _, ...request } = input;
+                return jsonSchema.parse(service.historyPage(request));
+              }
+              case "run":
+                return jsonSchema.parse(service.run({ job: input.job }));
+            }
           },
         }),
       );
