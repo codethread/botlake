@@ -1,6 +1,6 @@
 {
   "name": "@botlake/extension-batteries",
-  "version": "0.18.0",
+  "version": "0.18.1",
   "description": "Everyday node, edge, query, batch and wait operations.",
   "license": "MIT",
   "repository": {
