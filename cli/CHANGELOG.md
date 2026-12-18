@@ -2,92 +2,92 @@
 
 All notable changes to Botlake CLI are documented in this file.
 
-## 0.4.1
+## 0.5.0 - 2026-12-18
 
 ### Added
 
-- Run a cron job on demand with bl cron run (unrelea)
+- Run a cron job on demand with bl cron run (d739262)
 
   bl cron run JOB queues one occurrence of a configured job now and returns its id, scheduledAt and status. The job's next scheduled run stays the same. The occurrence appears in bl cron history as JOB/run-<ms> and follows the job's overlap and retry policies, so a busy job with overlap skip reports skipped.
 
   - **Adoption (optional):** Update the lake's Cron extension. Existing CLI binaries work unchanged.
 
-- Put work out of focus with bl work icebox (unrelea)
+- Put work out of focus with bl work icebox (d26263f)
 
   bl work icebox ID hides a task, or a group and its current tasks and groups, without changing lifecycle, readiness, assignments or links, and --thaw restores them. bl work list, tree and graph leave iced work out unless you pass --include-iced, and task and group JSON has an iced boolean.
 
   - **Adoption (optional):** Update the lake’s Work extension. Existing CLI binaries work unchanged.
 
-- See external Codex API estimates in bl agent activity (unrelea)
+- See external Codex API estimates in bl agent activity (c8dfb70)
 
   Peek and targeted list return estimatedCost separately from reported usage and cost. It updates at Stop, with a final catch-up at SessionEnd. Only the lake's Agents extension needs updating; existing CLI binaries and native hooks work unchanged.
 
-- Read and join short conversations with bl chat (unrelea)
+- Read and join short conversations with bl chat (aa23dfc)
 
   Lakes with Chat support open, list, read, say and close. With Batteries, bl await --query chat-updated can wait for one new post or closure.
 
-- Require and filter Work repositories with --repo (unrelea)
+- Require and filter Work repositories with --repo (64f876d)
 
   In a lake that configures Work repositories, bl work create needs one or more --repo keys for every task, and bl work update --repo replaces a task's set, closed tasks included. bl work list, tree and graph accept repeated --repo and match any of the keys. bl about work lists the configured keys. Lakes without the configuration don't offer --repo.
 
   - **Adoption (optional):** The option comes from the lake's Work extension, so it needs the runtime release that adds Work repositories rather than a new CLI. See the Work README for turning repositories on.
 
-- Discover Promise extension operations in bl (unrelea)
+- Discover Promise extension operations in bl (6bc0b30)
 
   Operations declared with @botlake/core/promise can derive arguments, help and schemas from Standard JSON Schema. They support both unary results and streams, alongside native and legacy operations. Native and Promise operations derive arguments for supported scalar fields and scalar arrays with distinct flag spellings. Derived arrays take one JSON argument, preserving the difference between [] and omission. Only the final positional can be optional or an array. Unsupported shapes fail registration; Promise authors can declare the command explicitly, and either API can use cli: false for JSON-only input.
 
-- Stream native operation output in bl (unrelea)
+- Stream native operation output in bl (08798b9)
 
   Native operations can declare a stream. bl prints each JSON item as it arrives; schema discovery describes individual items.
 
-- Discover native unary operations in bl (unrelea)
+- Discover native unary operations in bl (1c66fd4)
 
   When a lake selects a native operation, bl uses its declared input schema for arguments, help and schema discovery. JSON-only operations remain callable with --input and are hidden from help.
 
 ### Changed
 
-- Graph validation diagnostics use Effect Schema (unrelea)
+- Graph validation diagnostics use Effect Schema (4b238d8)
 
   Invalid graph inputs, such as a whitespace-only node title, have new diagnostic text. Error codes and structured details are unchanged.
 
-- Show node add in the bl usage example for --stdin (unrelea)
+- Show node add in the bl usage example for --stdin (10fcd72)
 
   The usage example for --stdin and :stdin now pipes a title into bl node add, because Batteries no longer has a note command.
 
 ### Fixed
 
-- Allow lake configuration wrappers to delegate native activation (unrelea)
+- Allow lake configuration wrappers to delegate native activation (5ff2e95)
 
   botlake lake start accepts a lake.ts wrapper that spreads a selected extension and delegates to its original activate(ctx) once. Startup rejects duplicate delegation and requires entries that are selections rather than definitions. When a dependency resolves to a different installed copy, the error names the consumer and both copies where their paths are known.
 
-- Prevent accidental stops against the default supervisor (unrelea)
+- Prevent accidental stops against the default supervisor (546096d)
 
   botlake rejects misnamed home variables such as BOTLAKE_HOME and tells you to use BL_HOME. Before stopping or restarting, it refuses a mismatch between the selected home and the home reported in status. An operator who has verified the target can pass --allow-default-home for a supervisor too old to report its home, or for the OS account’s default supervisor from a managed run. The flag never overrides a reported mismatch. botlake status adds the canonical serving home to its protocol-v1 result.
 
-- Report lake shutdown to open stream handlers (unrelea)
+- Report lake shutdown to open stream handlers (65ec724)
 
   When a lake stops or restarts, its open native stream handlers see shutdown rather than caller disconnect. The caller still receives a single error with uncertain delivery, and no call is replayed.
 
-- Honor streaming operation deadlines (unrelea)
+- Honor streaming operation deadlines (08798b9)
 
   A connected caller gets the deadline error even when a stream is stuck producing its next item. Items already delivered are preserved, and the caller does not wait for cleanup.
 
-- Notify the starter when a managed agent run fails (unrelea)
+- Notify the starter when a managed agent run fails (08ca2b9)
 
   Lakes with Mail–Agents send failure notices to the registered starter through bl mail, with the substatus and a link to the served task when present. Provider diagnostics stay in bl agent show --show-error. When Claude exits without its JSON envelope, the diagnostic includes any observed exit code and available stderr.
 
-- Keep the lake's launch environment on restart (unrelea)
+- Keep the lake's launch environment on restart (187b060)
 
   botlake lake restart reloads configuration without capturing the caller's environment. botlake lake start still captures the caller's environment when starting an inactive lake.
 
   - **Breaking:** Scripts that change the lake's launch environment on restart must now pass --replace-env. This replaces it with the caller's entire environment.
   - **Adoption (required):** Upgrade both the CLI and the running supervisor before relying on environment preservation. A new CLI with an old supervisor can clear the lake's launch environment on restart. An old CLI still sends its entire caller environment, even to a new supervisor. Compare cli\_version from botlake --version and botlakeVersion from botlake status with the release that includes this fix.
 
-- Bound lake shutdown when work is stuck (unrelea)
+- Bound lake shutdown when work is stuck (be6a64c)
 
   After the runner's window for admitted requests, Core uses a three-second shutdown budget. A stuck wake, resource, or unary request no longer prevents other owners from getting cleanup. Restart fails within the shutdown bound if a unary handler ignores cancellation and remains running. The error names the abandoned operation; no replacement starts. The old runner has been reaped when the command returns. An unfinished wake remains pending for the next start.
 
-- Report lake wake driver failures to the supervisor (unrelea)
+- Report lake wake driver failures to the supervisor (1ee11fc)
 
   An unexpected failure in the durable wake driver exits the affected lake runner with a diagnostic. The supervisor can replace that runner and redeliver from the existing wake rows; a handler failure still records a retry without stopping the lake.
 

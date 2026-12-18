@@ -1,9 +1,10 @@
 [
   {
-    "version": "0.4.1",
+    "version": "0.5.0",
+    "date": "2026-12-18",
     "changes": [
       {
-        "commit": "unreleased",
+        "commit": "d739262",
         "category": "added",
         "summary": "Run a cron job on demand with bl cron run",
         "body": "bl cron run JOB queues one occurrence of a configured job now and returns its id, scheduledAt and status. The job's next scheduled run stays the same. The occurrence appears in bl cron history as JOB/run-<ms> and follows the job's overlap and retry policies, so a busy job with overlap skip reports skipped.",
@@ -16,7 +17,7 @@
         ]
       },
       {
-        "commit": "unreleased",
+        "commit": "d26263f",
         "category": "added",
         "summary": "Put work out of focus with bl work icebox",
         "body": "bl work icebox ID hides a task, or a group and its current tasks and groups, without changing lifecycle, readiness, assignments or links, and --thaw restores them. bl work list, tree and graph leave iced work out unless you pass --include-iced, and task and group JSON has an iced boolean.",
@@ -29,7 +30,7 @@
         ]
       },
       {
-        "commit": "unreleased",
+        "commit": "c8dfb70",
         "category": "added",
         "summary": "See external Codex API estimates in bl agent activity",
         "body": "Peek and targeted list return estimatedCost separately from reported usage and cost. It updates at Stop, with a final catch-up at SessionEnd. Only the lake's Agents extension needs updating; existing CLI binaries and native hooks work unchanged.",
@@ -37,7 +38,7 @@
         "adoption": []
       },
       {
-        "commit": "unreleased",
+        "commit": "aa23dfc",
         "category": "added",
         "summary": "Read and join short conversations with bl chat",
         "body": "Lakes with Chat support open, list, read, say and close. With Batteries, bl await --query chat-updated can wait for one new post or closure.",
@@ -45,7 +46,7 @@
         "adoption": []
       },
       {
-        "commit": "unreleased",
+        "commit": "64f876d",
         "category": "added",
         "summary": "Require and filter Work repositories with --repo",
         "body": "In a lake that configures Work repositories, bl work create needs one or more --repo keys for every task, and bl work update --repo replaces a task's set, closed tasks included. bl work list, tree and graph accept repeated --repo and match any of the keys. bl about work lists the configured keys. Lakes without the configuration don't offer --repo.",
@@ -58,7 +59,7 @@
         ]
       },
       {
-        "commit": "unreleased",
+        "commit": "5ff2e95",
         "category": "fixed",
         "summary": "Allow lake configuration wrappers to delegate native activation",
         "body": "botlake lake start accepts a lake.ts wrapper that spreads a selected extension and delegates to its original activate(ctx) once. Startup rejects duplicate delegation and requires entries that are selections rather than definitions. When a dependency resolves to a different installed copy, the error names the consumer and both copies where their paths are known.",
@@ -66,7 +67,7 @@
         "adoption": []
       },
       {
-        "commit": "unreleased",
+        "commit": "6bc0b30",
         "category": "added",
         "summary": "Discover Promise extension operations in bl",
         "body": "Operations declared with @botlake/core/promise can derive arguments, help and schemas from Standard JSON Schema. They support both unary results and streams, alongside native and legacy operations. Native and Promise operations derive arguments for supported scalar fields and scalar arrays with distinct flag spellings. Derived arrays take one JSON argument, preserving the difference between [] and omission. Only the final positional can be optional or an array. Unsupported shapes fail registration; Promise authors can declare the command explicitly, and either API can use cli: false for JSON-only input.",
@@ -74,7 +75,7 @@
         "adoption": []
       },
       {
-        "commit": "unreleased",
+        "commit": "546096d",
         "category": "fixed",
         "summary": "Prevent accidental stops against the default supervisor",
         "body": "botlake rejects misnamed home variables such as BOTLAKE_HOME and tells you to use BL_HOME. Before stopping or restarting, it refuses a mismatch between the selected home and the home reported in status. An operator who has verified the target can pass --allow-default-home for a supervisor too old to report its home, or for the OS account’s default supervisor from a managed run. The flag never overrides a reported mismatch. botlake status adds the canonical serving home to its protocol-v1 result.",
@@ -82,7 +83,7 @@
         "adoption": []
       },
       {
-        "commit": "unreleased",
+        "commit": "65ec724",
         "category": "fixed",
         "summary": "Report lake shutdown to open stream handlers",
         "body": "When a lake stops or restarts, its open native stream handlers see shutdown rather than caller disconnect. The caller still receives a single error with uncertain delivery, and no call is replayed.",
@@ -90,7 +91,7 @@
         "adoption": []
       },
       {
-        "commit": "unreleased",
+        "commit": "08798b9",
         "category": "fixed",
         "summary": "Honor streaming operation deadlines",
         "body": "A connected caller gets the deadline error even when a stream is stuck producing its next item. Items already delivered are preserved, and the caller does not wait for cleanup.",
@@ -98,7 +99,7 @@
         "adoption": []
       },
       {
-        "commit": "unreleased",
+        "commit": "08798b9",
         "category": "added",
         "summary": "Stream native operation output in bl",
         "body": "Native operations can declare a stream. bl prints each JSON item as it arrives; schema discovery describes individual items.",
@@ -106,7 +107,7 @@
         "adoption": []
       },
       {
-        "commit": "unreleased",
+        "commit": "08ca2b9",
         "category": "fixed",
         "summary": "Notify the starter when a managed agent run fails",
         "body": "Lakes with Mail–Agents send failure notices to the registered starter through bl mail, with the substatus and a link to the served task when present. Provider diagnostics stay in bl agent show --show-error. When Claude exits without its JSON envelope, the diagnostic includes any observed exit code and available stderr.",
@@ -114,7 +115,7 @@
         "adoption": []
       },
       {
-        "commit": "unreleased",
+        "commit": "1c66fd4",
         "category": "added",
         "summary": "Discover native unary operations in bl",
         "body": "When a lake selects a native operation, bl uses its declared input schema for arguments, help and schema discovery. JSON-only operations remain callable with --input and are hidden from help.",
@@ -122,7 +123,7 @@
         "adoption": []
       },
       {
-        "commit": "unreleased",
+        "commit": "187b060",
         "category": "fixed",
         "summary": "Keep the lake's launch environment on restart",
         "body": "botlake lake restart reloads configuration without capturing the caller's environment. botlake lake start still captures the caller's environment when starting an inactive lake.",
@@ -137,7 +138,7 @@
         ]
       },
       {
-        "commit": "unreleased",
+        "commit": "4b238d8",
         "category": "changed",
         "summary": "Graph validation diagnostics use Effect Schema",
         "body": "Invalid graph inputs, such as a whitespace-only node title, have new diagnostic text. Error codes and structured details are unchanged.",
@@ -145,7 +146,7 @@
         "adoption": []
       },
       {
-        "commit": "unreleased",
+        "commit": "be6a64c",
         "category": "fixed",
         "summary": "Bound lake shutdown when work is stuck",
         "body": "After the runner's window for admitted requests, Core uses a three-second shutdown budget. A stuck wake, resource, or unary request no longer prevents other owners from getting cleanup. Restart fails within the shutdown bound if a unary handler ignores cancellation and remains running. The error names the abandoned operation; no replacement starts. The old runner has been reaped when the command returns. An unfinished wake remains pending for the next start.",
@@ -153,7 +154,7 @@
         "adoption": []
       },
       {
-        "commit": "unreleased",
+        "commit": "1ee11fc",
         "category": "fixed",
         "summary": "Report lake wake driver failures to the supervisor",
         "body": "An unexpected failure in the durable wake driver exits the affected lake runner with a diagnostic. The supervisor can replace that runner and redeliver from the existing wake rows; a handler failure still records a retry without stopping the lake.",
@@ -161,7 +162,7 @@
         "adoption": []
       },
       {
-        "commit": "unreleased",
+        "commit": "10fcd72",
         "category": "changed",
         "summary": "Show node add in the bl usage example for --stdin",
         "body": "The usage example for --stdin and :stdin now pipes a title into bl node add, because Batteries no longer has a note command.",
