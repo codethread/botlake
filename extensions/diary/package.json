@@ -1,6 +1,6 @@
 {
   "name": "@botlake/extension-diary",
-  "version": "0.19.0",
+  "version": "0.19.1",
   "description": "Immutable, identity-owned working history.",
   "license": "MIT",
   "repository": {
