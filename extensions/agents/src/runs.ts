@@ -12,6 +12,7 @@ import {
   type Attributes,
   type Node,
   type Context,
+  type Json,
   type ProcessSpec,
 } from "@botlake/core";
 import { getFlag } from "@botlake/extension-flags";
@@ -26,7 +27,10 @@ import {
 } from "@botlake/native-session";
 import { z } from "zod";
 
-import { RunActivity, type ActivityRead } from "./activity.ts";
+import type { ActivityRead } from "./activity-cli.ts";
+import type { ActivityListPage } from "./activity-inspection.ts";
+import type { ActivityRetention, ActivityWrite } from "./activity-retention.ts";
+import type { RunActivity } from "./activity.ts";
 import {
   Catalog,
   agentConfigSchema,
@@ -76,8 +80,10 @@ export type AgentOptions = AgentConfig & {
 export type StartRun = z.input<typeof startSchema>;
 
 export class Agents {
-  private readonly activity: RunActivity;
-  private readonly authority = Symbol("agents");
+  declare readActivity: {
+    (input: Extract<ActivityRead, { operation: "list" }>): Promise<ActivityListPage>;
+    (input: ActivityRead): Promise<Json>;
+  };
   private readonly providers = new Map<ProviderName, Provider>();
   private readonly seats: Catalog;
   private readonly sessions: NativeSessions;
@@ -88,12 +94,14 @@ export class Agents {
 
   constructor(
     private readonly ctx: Context,
-    options: AgentOptions = {},
+    options: AgentOptions,
+    private readonly authority: symbol,
+    private readonly activity: RunActivity,
+    private readonly retention: ActivityRetention,
   ) {
     const { providers, references, ...config } = options;
     this.references = references?.get(ctx);
     const configuration = agentConfigSchema.parse(config);
-    this.activity = new RunActivity(ctx, this.authority, configuration.activity.retentionMs);
     this.sessions = new NativeSessions(
       ctx,
       this.authority,
@@ -186,16 +194,18 @@ export class Agents {
   native(raw: z.input<typeof registrationSchema>): unknown {
     const input: NativeRegistration = registrationSchema.parse(raw);
 
-    return this.sessions.observe({
-      ...input,
-      ...agentMetadata(input, this.ctx.env.bl),
-      audience: sessionAudience(input, this.ctx.env.bl),
-      cwd: realpathSync(input.cwd),
-    });
-  }
-
-  readActivity(input: ActivityRead) {
-    return this.activity.read(input);
+    const writes: ActivityWrite[] = [];
+    const binding = this.sessions.observe(
+      {
+        ...input,
+        ...agentMetadata(input, this.ctx.env.bl),
+        audience: sessionAudience(input, this.ctx.env.bl),
+        cwd: realpathSync(input.cwd),
+      },
+      writes,
+    );
+    this.retention.submit(writes);
+    return binding;
   }
 
   async cancel(id: string): Promise<Node> {
@@ -382,7 +392,6 @@ export class Agents {
   }
 
   async startResource(): Promise<void> {
-    this.activity.start();
     await this.reconcile();
     const pending = this.ctx.scheduler.pending().find((wake) => wake.key === "agents/reconcile");
     if (pending === undefined)

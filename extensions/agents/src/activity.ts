@@ -1,18 +1,51 @@
-import { Fault, q, sql, type Context, type Node } from "@botlake/core";
+import { Fault, isFault, jsonSchema, sql, type Context, type Json, type Node } from "@botlake/core";
 import {
   isUnretainedExternalParticipant,
   retireExternalIdentity,
 } from "@botlake/extension-identity";
+import { workAttributes } from "@botlake/extension-work";
 import {
   agentMetadataSchema,
   providerSchema,
   runUsageSchema,
   type NativeRegistration,
-  type RunActivityDetail,
   type RunUsage,
 } from "@botlake/native-session";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import { z } from "zod";
 
+import {
+  admitText,
+  boundaries,
+  eventKey,
+  textExcerpt,
+  type ActivityEntry,
+  type CaptureSource,
+} from "./activity-capture.ts";
+import type { ActivityRead } from "./activity-cli.ts";
+import { ActivityInspection, utcDay, type ActivityListPage } from "./activity-inspection.ts";
+import {
+  activityCutoff,
+  activityEventAbsence,
+  advanceActivityCutoff,
+  appendActivityEvent,
+  appendActivityEstimate,
+  confirmActivityErased,
+  discardActivityStream,
+  initializeActivityLedger,
+  readActivityTotals,
+  readActivityEstimatedCost,
+  redactActivityEvent,
+  removedActivityDays,
+  removeNextActivityDay,
+  replaceActivityUsage,
+  settleActivityText,
+  type ActivityTotalsFilter,
+} from "./activity-ledger.ts";
+import type { ActivityRetention, ActivityTextLedger, ActivityWrite } from "./activity-retention.ts";
+import type { ActivityTextStore, TextRef } from "./activity-text/index.ts";
 import {
   hasTokens,
   rateDate,
@@ -24,10 +57,11 @@ import {
 } from "./codex-estimates.ts";
 import {
   agentAttributes,
+  agentRelations,
   runActivityAttributes,
   runActivityRelations,
-  runActivityStreamSchema,
-  runActivityEventSchema,
+  type runActivityStreamSchema,
+  type RunActivityOptions,
 } from "./node-model.ts";
 
 const externalRunKeys = new Set<string>([
@@ -44,128 +78,46 @@ const externalRunKeys = new Set<string>([
   agentAttributes.observation,
   agentAttributes.activity,
 ]);
-const headers = z.compile(z.array(runActivityStreamSchema));
-const events = z.compile(z.array(runActivityEventSchema));
 const usageJson = z.string().transform((value) => runUsageSchema.parse(JSON.parse(value)));
 const totals = z.compile(z.object({ usage: usageJson }));
 const historicalDelta = z.compile(z.object({ at: z.number().int(), usage: usageJson }));
 const observedModel = z.compile(z.object({ model: agentMetadataSchema.shape.model }).nullish());
-const estimateAggregate = z.compile(
-  z.object({ amount: z.number().nullable(), missing: z.number() }),
-);
-const wakeSchema = z.compile(z.object({ id: z.string() }));
-const boundaries = {
-  "session-start": "session-started",
-  "session-end": "session-ended",
-  "agent-start": "turn-started",
-  "agent-end": "turn-ended",
-  metadata: null,
-} as const;
-/** Harnesses whose session figures cover every earlier invocation of the same native session. */
 const cumulativeProviders = new Set(["claude", "codex"]);
-const headerColumns = sql`
-  id, run_id AS run, invocation, identity, provider, session_id AS sessionId,
-  session_path AS sessionPath, capabilities, started_at AS startedAt,
-  last_observed_at AS lastObservedAt, ended_at AS endedAt,
-  expires_at AS expiresAt, expired_at AS expiredAt, event_count AS eventCount
-`;
-const eventColumns = sql`
-  sequence, activity_id AS activity, at, kind, turn_id AS turnId,
-  call_id AS callId, tool, role, summary, outcome, truncated, usage
-`;
-
-const text = z.string().min(1);
-const limit = z.number().int().min(1).max(100);
-const pagination = { after: z.number().int().nonnegative().default(0), limit: limit.default(20) };
-
-/** Distinct reads keep paging, phrase search and targeted inspection independent. */
-export const activityReadSchema = z.compile(
-  z.discriminatedUnion("operation", [
-    z.strictObject({ operation: z.literal("list"), id: text.optional(), ...pagination }),
-    z.strictObject({
-      operation: z.literal("search"),
-      id: text.optional(),
-      query: text,
-      ...pagination,
-    }),
-    z.strictObject({
-      operation: z.literal("peek"),
-      id: text,
-      limit: limit.default(5),
-      showEvents: z.boolean().optional(),
-      showStream: z.boolean().optional(),
-    }),
-  ]),
-);
-
-export type ActivityRead = z.infer<typeof activityReadSchema>;
-
+const refRows = z.array(z.object({ sequence: z.number(), at: z.number(), binding: z.string() }));
+const number = z.number().int();
+const dayMs = 86_400_000;
+const sweepEveryMs = 60_000;
+export { sweepEveryMs };
 type Stream = z.infer<typeof runActivityStreamSchema>;
-type Boundary = NonNullable<(typeof boundaries)[keyof typeof boundaries]>;
 interface CodexBoundary {
   turnId: string | null;
   model: string | null;
 }
-type Entry =
-  | RunActivityDetail
-  | { kind: Boundary; turnId: string | null; summary: string; truncated: boolean };
 
 /** SQL owns log volume; one graph handle survives each stream's eventual expiry. */
 export class RunActivity {
+  private readonly inspection: ActivityInspection;
+
   constructor(
     private readonly ctx: Context,
     private readonly authority: symbol,
-    private readonly retentionMs: number,
+    private readonly options: RunActivityOptions,
+    store: ActivityTextStore,
   ) {
+    initializeActivityLedger(ctx.graph.db);
     ctx.graph.db.run(sql`
-      CREATE TABLE IF NOT EXISTS run_activity (
-        id TEXT PRIMARY KEY, run_id TEXT NOT NULL, invocation TEXT, identity TEXT,
-        provider TEXT NOT NULL, session_id TEXT, session_path TEXT,
-        capabilities TEXT NOT NULL DEFAULT '[]', started_at INTEGER NOT NULL,
-        last_observed_at INTEGER, ended_at INTEGER, expires_at INTEGER,
-        expired_at INTEGER, event_count INTEGER NOT NULL DEFAULT 0
+      CREATE TABLE IF NOT EXISTS run_activity_capture_losses(
+        envelope TEXT PRIMARY KEY, lost INTEGER NOT NULL
       );
-      CREATE INDEX IF NOT EXISTS run_activity_runs ON run_activity(run_id);
-      CREATE INDEX IF NOT EXISTS run_activity_identities ON run_activity(identity);
-      CREATE INDEX IF NOT EXISTS run_activity_sessions ON run_activity(session_id);
-      CREATE INDEX IF NOT EXISTS run_activity_expiry ON run_activity(expires_at)
-        WHERE expired_at IS NULL;
-      -- Unadjusted harness totals. They outlive event expiry: a later resume subtracts them.
-      CREATE TABLE IF NOT EXISTS run_activity_totals (
-        activity_id TEXT PRIMARY KEY REFERENCES run_activity(id), usage TEXT NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS run_activity_estimates (
-        activity_id TEXT NOT NULL REFERENCES run_activity(id), at INTEGER NOT NULL,
-        turn_id TEXT, model TEXT, input_tokens INTEGER, cache_read_tokens INTEGER,
-        cache_write_tokens INTEGER, output_tokens INTEGER, total_tokens INTEGER,
-        usd REAL, rate_date TEXT NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS run_activity_estimates_stream_turn
-        ON run_activity_estimates(activity_id, turn_id);
-      CREATE INDEX IF NOT EXISTS run_activity_estimates_time ON run_activity_estimates(at);
-      CREATE TABLE IF NOT EXISTS run_activity_events (
-        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-        activity_id TEXT NOT NULL REFERENCES run_activity(id), at INTEGER NOT NULL,
-        kind TEXT NOT NULL, turn_id TEXT, call_id TEXT, tool TEXT, role TEXT,
-        summary TEXT NOT NULL, outcome TEXT, truncated INTEGER NOT NULL, usage TEXT
-      );
-      CREATE INDEX IF NOT EXISTS run_activity_page ON run_activity_events(activity_id, sequence);
-      CREATE INDEX IF NOT EXISTS run_activity_calls ON run_activity_events(activity_id, call_id, kind);
-      CREATE VIRTUAL TABLE IF NOT EXISTS run_activity_search USING fts5(
-        summary, content='run_activity_events', content_rowid='sequence'
-      );
-      CREATE TRIGGER IF NOT EXISTS run_activity_search_insert AFTER INSERT ON run_activity_events BEGIN
-        INSERT INTO run_activity_search(rowid, summary) VALUES (new.sequence, new.summary);
-      END;
-      CREATE TRIGGER IF NOT EXISTS run_activity_search_delete AFTER DELETE ON run_activity_events BEGIN
-        INSERT INTO run_activity_search(run_activity_search, rowid, summary)
-          VALUES ('delete', old.sequence, old.summary);
-      END;
     `);
-    ctx.scheduler.register("agents/activity-expire", (wake) => {
-      const { id } = wakeSchema.parse(wake.payload);
-      this.expire(id);
-    });
+    this.inspection = new ActivityInspection(
+      ctx.graph.db,
+      ctx.clock,
+      options,
+      store,
+      () => this.cutoff(),
+      (sequence) => activityEventAbsence(ctx.graph.db, sequence) === "no-longer-retained",
+    );
     ctx.graph.protect((changes, token) => {
       if (token === authority) return;
       for (const change of changes) {
@@ -195,8 +147,8 @@ export class RunActivity {
       });
       this.ctx.graph.db
         .query(sql`
-        INSERT INTO run_activity(id, run_id, invocation, provider, started_at)
-        VALUES (?, ?, ?, ?, ?)
+        INSERT INTO run_activity(id, run_id, invocation, provider, started_at, seat, repo, tasks, audience)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `)
         .run(
           handle.id,
@@ -204,6 +156,10 @@ export class RunActivity {
           invocation,
           providerSchema.parse(run.attributes[agentAttributes.provider]),
           this.ctx.clock.now(),
+          agentMetadataSchema.shape.agentSeat.parse(run.attributes[agentAttributes.seat]) ?? null,
+          this.repository(run),
+          JSON.stringify(this.tasks(run.id)),
+          run.attributes[agentAttributes.external] === true ? "unknown" : "agent",
         );
       this.ctx.graph.connect(handle.id, run.id, runActivityRelations.run);
       this.ctx.graph.setAttributes(run.id, { [agentAttributes.activity]: handle.id });
@@ -215,8 +171,22 @@ export class RunActivity {
     run: Node,
     input: NativeRegistration,
     identity: { identity: string; nodeId: string },
+    writes: ActivityWrite[],
   ): "retained" | "discarded" {
     return this.ctx.graph.atomic(() => {
+      const boundaryKind = boundaries[input.event];
+      const boundary =
+        boundaryKind === null ? null : { kind: boundaryKind, turnId: input.turnId ?? null };
+      const details = input.activity ?? [];
+      const closing = input.event === "agent-end" || input.event === "session-end";
+      const rows =
+        boundary === null ? details : closing ? [...details, boundary] : [boundary, ...details];
+      if (
+        input.event === "session-start" &&
+        boundary !== null &&
+        this.seen(eventKey(input, boundary, 0))
+      )
+        return "retained";
       const reference = run.attributes[agentAttributes.activity];
       let stream = typeof reference === "string" ? this.header(reference) : null;
       if (
@@ -230,7 +200,8 @@ export class RunActivity {
       this.ctx.graph.db
         .query(sql`
         UPDATE run_activity SET identity = ?, session_id = ?,
-          session_path = COALESCE(?, session_path), capabilities = COALESCE(?, capabilities)
+          session_path = COALESCE(?, session_path), capabilities = COALESCE(?, capabilities),
+          seat = ?, repo = ?, tasks = ?, audience = ?
         WHERE id = ?
       `)
         .run(
@@ -238,38 +209,37 @@ export class RunActivity {
           input.nativeSessionId,
           input.sessionPath ?? null,
           input.capabilities === undefined ? null : JSON.stringify(input.capabilities),
+          input.agentSeat === undefined ? stream.seat : input.agentSeat,
+          this.repository(run),
+          JSON.stringify(this.tasks(run.id)),
+          input.audience ?? stream.audience,
           stream.id,
         );
 
-      const kind = boundaries[input.event];
-      const boundary =
-        kind === null
-          ? []
-          : [{ kind, turnId: input.turnId ?? null, summary: "", truncated: false }];
-      const details = input.activity ?? [];
-      const rows =
-        input.event === "agent-end" || input.event === "session-end"
-          ? [...details, ...boundary]
-          : [...boundary, ...details];
+      const observed = this.ctx.graph.show(run.id).attributes[agentAttributes.observation];
+      const model =
+        input.model === undefined ? (observedModel.parse(observed)?.model ?? null) : input.model;
+      const loss = input.capture?.lostObservations;
+      if (loss !== undefined && input.capture !== undefined)
+        this.ctx.graph.db
+          .query(sql`
+          INSERT OR IGNORE INTO run_activity_capture_losses(envelope, lost) VALUES (?, ?)
+        `)
+          .run(JSON.stringify([input.provider, input.nativeSessionId, input.capture.id]), loss);
       const codexBoundary =
         stream.provider === "codex" &&
         run.attributes[agentAttributes.external] === true &&
         (input.event === "agent-end" || input.event === "session-end")
           ? {
               turnId: input.turnId ?? null,
-              model:
-                input.model === undefined
-                  ? (observedModel.parse(run.attributes[agentAttributes.observation])?.model ??
-                    null)
-                  : input.model,
+              model,
             }
           : null;
-      this.append(stream, rows, codexBoundary);
+      this.append(stream, rows, writes, input, model, codexBoundary);
       if (input.event === "session-end" && run.attributes[agentAttributes.external] === true) {
         if (this.isIsolatedEmptySession(run, stream, identity)) {
           const { graph } = this.ctx;
-          graph.db.query(sql`DELETE FROM run_activity_events WHERE activity_id = ?`).run(stream.id);
-          graph.db.query(sql`DELETE FROM run_activity WHERE id = ?`).run(stream.id);
+          discardActivityStream(graph.db, stream.id);
           graph.burn([stream.id], { snapshot: false });
           retireExternalIdentity(this.ctx, identity.nodeId, run.id);
           graph.burn([run.id], { snapshot: false });
@@ -288,7 +258,14 @@ export class RunActivity {
     const reference = run.attributes[agentAttributes.activity];
     if (typeof reference !== "string") return;
     this.ctx.graph.atomic(() => {
-      this.append(this.header(reference), [{ kind: "usage", turnId: null, usage }]);
+      this.append(
+        this.header(reference),
+        [{ kind: "usage", turnId: null, usage }],
+        [],
+        null,
+        null,
+        null,
+      );
     }, this.authority);
   }
 
@@ -297,49 +274,125 @@ export class RunActivity {
     if (typeof reference === "string") this.end(reference);
   }
 
-  read(input: ActivityRead) {
-    if (input.operation === "peek") return this.peek(this.resolve(input.id), input);
-    const stream = input.id === undefined ? null : this.resolve(input.id);
-    const search =
-      input.operation === "search"
-        ? sql`
-      AND sequence IN (SELECT rowid FROM run_activity_search WHERE run_activity_search MATCH ?)
-    `
-        : "";
-    const parameters: (string | number)[] =
-      stream === null ? [input.after] : [stream.id, input.after];
-    if (input.operation === "search") parameters.push(`"${input.query.replaceAll('"', '""')}"`);
-    parameters.push(input.limit + 1);
-    const page = events.parse(
-      this.ctx.graph.db
-        .query(sql`
-      SELECT ${eventColumns} FROM run_activity_events
-      WHERE ${stream === null ? "1 = 1" : "activity_id = ?"} AND sequence > ? ${search} ORDER BY sequence LIMIT ?
-    `)
-        .all(...parameters),
-    );
-    const selected = page.slice(0, input.limit);
-    return {
-      stream,
-      ...(input.operation === "list" && stream !== null
-        ? { estimatedCost: this.estimatedCost(stream.id) }
-        : {}),
-      events: selected,
-      nextCursor: page.length > input.limit ? (selected.at(-1)?.sequence ?? null) : null,
-    };
+  list(
+    input: Extract<ActivityRead, { operation: "list" }>,
+  ): Effect.Effect<ActivityListPage, Fault> {
+    return activityFault(this.inspection.list(input, (id) => this.estimatedCost(id)));
   }
 
-  start(): void {
-    for (const row of headers.parse(
+  read(input: ActivityRead, retention: ActivityRetention): Effect.Effect<Json, Fault> {
+    const read = (): Effect.Effect<unknown, Fault> => {
+      switch (input.operation) {
+        case "list":
+          return this.list(input);
+        case "search":
+          return this.inspection.search(input);
+        case "peek":
+          return this.inspection.peek(input, (id) => this.estimatedCost(id));
+        case "show":
+          return this.inspection.show(input);
+        case "status":
+          return retention.status;
+        case "redact":
+          return retention.redact(input.events);
+        case "totals":
+          return Effect.sync(() => readActivityTotals(this.ctx.graph.db, totalsFilter(input)));
+      }
+    };
+    return activityFault(Effect.suspend(read).pipe(Effect.map((value) => jsonSchema.parse(value))));
+  }
+
+  sequence(): number {
+    return number.parse(
       this.ctx.graph.db
         .query(sql`
-      SELECT ${headerColumns} FROM run_activity WHERE expires_at IS NOT NULL AND expired_at IS NULL
+      SELECT COALESCE(MAX(sequence), 0) AS value FROM run_activity_events
     `)
-        .all(),
-    )) {
-      if (row.expiresAt !== null && row.expiresAt <= this.ctx.clock.now()) this.expire(row.id);
-      else if (row.expiresAt !== null) this.schedule(row.id, row.expiresAt);
-    }
+        .values()[0]?.[0],
+    );
+  }
+
+  textLedger(): ActivityTextLedger {
+    const { graph } = this.ctx;
+    const { db } = graph;
+    const write = <T>(body: () => T) => graph.atomic(body, this.authority);
+    const refs = (query: string, ...args: number[]) =>
+      refRows.parse(db.query(query).all(...args)).map((row) => asRef(row));
+    return {
+      writable: ({ sequence, binding }) =>
+        db
+          .query(sql`
+        SELECT 1 FROM run_activity_events WHERE sequence = ? AND text_binding = ? AND text_state = 'pending'
+      `)
+          .get(sequence, binding) !== null,
+      complete: (ref, excerptTokens) => {
+        write(() => settleActivityText(db, { ...ref, state: "stored", excerptTokens }));
+      },
+      gap: (ref, reason) => {
+        write(() => settleActivityText(db, { ...ref, state: "gap", reason }));
+      },
+      markRedacted: (sequence) =>
+        write(() => {
+          const result = redactActivityEvent(db, sequence);
+          return result.kind === "hidden-erase-pending"
+            ? { sequence, ref: asRef(result) }
+            : result.kind;
+        }),
+      eraseConfirmed: (ref) => {
+        write(() => confirmActivityErased(db, ref));
+      },
+      pending: (through, after) =>
+        refs(
+          sql`
+        SELECT sequence, at, text_binding AS binding FROM run_activity_events
+        WHERE text_state = 'pending' AND sequence > ? AND sequence <= ? ORDER BY sequence LIMIT 32
+      `,
+          after,
+          through,
+        ),
+      erasures: () =>
+        refs(sql`
+        SELECT sequence, at, text_binding AS binding FROM run_activity_events
+        WHERE erase_pending ORDER BY sequence LIMIT 32
+      `),
+      retire: () => {
+        this.cutoff();
+        if (this.options.removal)
+          write(() => {
+            removeNextActivityDay(db);
+          });
+        return removedActivityDays(db).map((day) => utcDay(day));
+      },
+      status: () => ({
+        gaps: db
+          .query(sql`
+          SELECT text_reason AS reason, COUNT(*) AS count FROM run_activity_events
+          WHERE text_state = 'gap' GROUP BY text_reason ORDER BY text_reason
+        `)
+          .all(),
+        lateRefusals: number.parse(
+          db
+            .query(sql`
+          SELECT COALESCE(SUM(late_refusals), 0) FROM run_activity_days
+        `)
+            .values()[0]?.[0],
+        ),
+        retiredUsageRefusals: number.parse(
+          db
+            .query(sql`
+          SELECT COALESCE(SUM(late_usage_refusals), 0) FROM run_activity
+        `)
+            .values()[0]?.[0],
+        ),
+        reportedLosses: number.parse(
+          db
+            .query(sql`
+          SELECT COALESCE(SUM(lost), 0) FROM run_activity_capture_losses
+        `)
+            .values()[0]?.[0],
+        ),
+      }),
+    };
   }
 
   // -- Private helpers --
@@ -383,7 +436,7 @@ export class RunActivity {
             SELECT 1 FROM run_activity_events
             WHERE activity_id = current.id AND (
               turn_id IS NOT NULL OR call_id IS NOT NULL OR tool IS NOT NULL OR role IS NOT NULL
-              OR summary <> '' OR outcome IS NOT NULL OR truncated <> 0 OR usage IS NOT NULL
+              OR text_state <> 'none' OR outcome IS NOT NULL OR truncated <> 0 OR usage IS NOT NULL
             )
           )
           AND NOT EXISTS (SELECT 1 FROM run_activity_totals WHERE activity_id = current.id)
@@ -423,66 +476,128 @@ export class RunActivity {
     );
   }
 
-  private append(stream: Stream, entries: Entry[], codex: CodexBoundary | null = null): void {
+  private append(
+    stream: Stream,
+    entries: readonly ActivityEntry[],
+    writes: ActivityWrite[],
+    source: CaptureSource | null,
+    model: string | null,
+    codex: CodexBoundary | null,
+  ): void {
     if (entries.length === 0) return;
-    const at = this.ctx.clock.now();
+    const db = this.ctx.graph.db;
+    const receivedAt = this.ctx.clock.now();
+    const at = Math.min(source?.capture?.observedAt ?? receivedAt, receivedAt);
+    const removed = this.dayRemoved(at);
     const finalTotal =
       codex === null
         ? undefined
         : entries.findLast((entry) => "usage" in entry && entry.usage.scope === "session");
-    let added = 0;
-    for (const entry of entries) {
-      let usage = "usage" in entry ? entry.usage : null;
-      if (usage?.scope === "session") {
+    for (const [position, entry] of entries.entries()) {
+      const key = eventKey(source, entry, position);
+      if (!removed && this.seen(key)) continue;
+      if (entry.kind === "usage") {
+        const rawCumulative = entry.usage.scope === "session" ? entry.usage : undefined;
+        // A closed stream's retired figure can no longer be replaced from its detail row.
+        // An old sender without a source time must not recreate it and count its delta again.
         if (
-          codex !== null &&
-          (entry !== finalTotal || !this.observeCodexUsage(stream.id, usage, codex, at))
+          rawCumulative !== undefined &&
+          !removed &&
+          stream.endedAt !== null &&
+          this.refuseRetiredUsage(stream.id)
         )
           continue;
-        // A stream holds one session figure, so a later report replaces an earlier one.
-        added -= this.ctx.graph.db
-          .query(sql`
-          DELETE FROM run_activity_events
-          WHERE activity_id = ? AND kind = 'usage' AND json_extract(usage, '$.scope') = 'session'
-        `)
-          .run(stream.id).changes;
-        if (cumulativeProviders.has(stream.provider))
-          usage = this.invocationUsage(stream.id, usage);
-      }
-      this.ctx.graph.db
-        .query(sql`
-        INSERT INTO run_activity_events(activity_id, at, kind, turn_id, call_id, tool, role, summary, outcome, truncated, usage)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      `)
-        .run(
-          stream.id,
+        if (
+          rawCumulative !== undefined &&
+          codex !== null &&
+          !removed &&
+          (entry !== finalTotal || !this.observeCodexUsage(stream.id, rawCumulative, codex, at))
+        )
+          continue;
+        const previous =
+          rawCumulative !== undefined && cumulativeProviders.has(stream.provider)
+            ? this.previousSessionTotal(stream.id)
+            : null;
+        const usage = previous === null ? entry.usage : usageSince(entry.usage, previous);
+        replaceActivityUsage(db, {
+          activityId: stream.id,
+          eventKey: key,
           at,
-          entry.kind,
-          entry.turnId,
-          "callId" in entry ? entry.callId : null,
-          "tool" in entry ? entry.tool : null,
-          "role" in entry ? entry.role : null,
-          "summary" in entry ? entry.summary : "",
-          "outcome" in entry ? entry.outcome : null,
-          Number("truncated" in entry && entry.truncated),
-          usage === null ? null : JSON.stringify(usage),
-        );
-      added++;
+          receivedAt,
+          turnId: entry.turnId,
+          usage,
+          ...(rawCumulative === undefined ? {} : { rawCumulative }),
+        });
+        continue;
+      }
+      const text = admitText(entry, ["claude", "codex", "pi"].includes(stream.provider));
+      const result = appendActivityEvent(db, {
+        activityId: stream.id,
+        eventKey: key,
+        at,
+        receivedAt,
+        kind: entry.kind,
+        turnId: entry.turnId,
+        callId: "callId" in entry ? entry.callId : null,
+        tool: "tool" in entry ? entry.tool : null,
+        role: "role" in entry ? entry.role : null,
+        outcome: "outcome" in entry ? entry.outcome : null,
+        model,
+        truncated: "truncated" in entry && entry.truncated,
+        capTruncated: text.capTruncated,
+        sourceTruncated: text.sourceTruncated,
+        offeredBytes: text.offeredBytes,
+        capturedBytes: text.capturedBytes,
+        text:
+          text.state === "pending"
+            ? { state: "pending", binding: text.binding }
+            : text.state === "gap"
+              ? { state: "gap", reason: text.reason, binding: null }
+              : { state: text.state },
+      });
+      if (result.kind === "accepted" && text.state === "pending")
+        writes.push({
+          ref: { sequence: result.sequence, day: utcDay(at), binding: text.binding },
+          body: text.body,
+          excerpt: textExcerpt(text.body, text.field),
+          bytes: text.capturedBytes,
+        });
     }
-    this.ctx.graph.db
-      .query(sql`
-      UPDATE run_activity SET last_observed_at = ?, event_count = event_count + ? WHERE id = ?
-    `)
-      .run(at, added, stream.id);
   }
 
-  /** Keep the harness total, and return what it adds to the session's previous stream. */
-  private invocationUsage(id: string, total: RunUsage): RunUsage {
-    this.ctx.graph.db
-      .query(sql`INSERT OR REPLACE INTO run_activity_totals(activity_id, usage) VALUES (?, ?)`)
-      .run(id, JSON.stringify(total));
-    const previous = this.previousSessionTotal(id);
-    return previous === null ? total : usageSince(total, previous);
+  private seen(key: string | null): boolean {
+    return (
+      key !== null &&
+      this.ctx.graph.db
+        .query(sql`
+      SELECT 1 FROM run_activity_events WHERE event_key = ?
+      UNION ALL SELECT 1 FROM run_activity_superseded_usage WHERE event_key = ? LIMIT 1
+    `)
+        .get(key, key) !== null
+    );
+  }
+
+  private dayRemoved(at: number): boolean {
+    return (
+      this.ctx.graph.db
+        .query(sql`
+      SELECT 1 FROM run_activity_days WHERE day = ? AND removed = 1
+    `)
+        .get(Math.floor(at / dayMs) * dayMs) !== null
+    );
+  }
+
+  private refuseRetiredUsage(stream: string): boolean {
+    return (
+      this.ctx.graph.db
+        .query(sql`
+      UPDATE run_activity SET late_usage_refusals = late_usage_refusals + 1
+      WHERE id = ? AND EXISTS (SELECT 1 FROM run_activity_totals WHERE activity_id = ?)
+        AND NOT EXISTS (SELECT 1 FROM run_activity_events WHERE activity_id = ?
+          AND kind = 'usage' AND json_extract(usage, '$.scope') = 'session')
+    `)
+        .run(stream, stream, stream).changes > 0
+    );
   }
 
   private previousSessionTotal(id: string): RunUsage | null {
@@ -536,7 +651,7 @@ export class RunActivity {
         .query(sql`
         SELECT at, usage FROM run_activity_events
         WHERE activity_id = ? AND kind = 'usage' AND json_extract(usage, '$.scope') = 'session'
-          AND NOT EXISTS (SELECT 1 FROM run_activity_estimates WHERE activity_id = ?)
+          AND NOT EXISTS (SELECT 1 FROM run_activity_estimate_daily WHERE activity_id = ?)
       `)
         .get(id, id);
       if (row !== null) {
@@ -578,167 +693,128 @@ export class RunActivity {
     tokens: TokenCounts,
     usd: number | null,
   ): void {
-    this.ctx.graph.db
-      .query(sql`
-      INSERT INTO run_activity_estimates(activity_id, at, turn_id, model,
-        input_tokens, cache_read_tokens, cache_write_tokens, output_tokens, total_tokens, usd, rate_date)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `)
-      .run(
-        id,
-        at,
-        turnId,
-        model,
-        tokens.inputTokens,
-        tokens.cacheReadTokens,
-        tokens.cacheWriteTokens,
-        tokens.outputTokens,
-        tokens.totalTokens,
-        usd,
-        rateDate,
-      );
+    appendActivityEstimate(this.ctx.graph.db, {
+      activityId: id,
+      at,
+      turnId,
+      model,
+      tokens,
+      usd,
+      rateDate,
+    });
   }
 
   private estimatedCost(id: string) {
-    const { amount, missing } = estimateAggregate.parse(
-      this.ctx.graph.db
-        .query(sql`
-      SELECT SUM(usd) AS amount, COUNT(*) - COUNT(usd) AS missing
-      FROM run_activity_estimates WHERE activity_id = ?
-    `)
-        .get(id),
-    );
-    return amount === null ? null : { amount, currency: "USD" as const, partial: missing > 0 };
+    return readActivityEstimatedCost(this.ctx.graph.db, id);
   }
 
-  private resolve(id: string) {
-    const run = this.ctx.graph.all({
-      where: q.and(q.eq("id", id), q.eq(q.attr(agentAttributes.run), true)),
-      includeArchived: true,
-    })[0];
-    const handle = run === undefined ? id : run.attributes[agentAttributes.activity];
-    if (typeof handle !== "string")
-      throw new Fault("activity", "Run has no activity for its current invocation");
-    const row = this.ctx.graph.db
-      .query(sql`
-      SELECT ${headerColumns} FROM run_activity
-      WHERE id = ? OR identity = ? ORDER BY rowid DESC LIMIT 1
-    `)
-      .get(handle, id);
-    if (row === null)
-      throw new Fault("activity", "No run activity for this handle, run or identity");
-    return runActivityStreamSchema.parse(row);
-  }
-
-  private peek(
-    stream: Stream,
-    { limit: pageLimit, showEvents, showStream }: Extract<ActivityRead, { operation: "peek" }>,
-  ) {
-    const recent = events
-      .parse(
-        this.ctx.graph.db
-          .query(sql`
-        SELECT ${eventColumns} FROM run_activity_events
-        WHERE activity_id = ? ORDER BY sequence DESC LIMIT ?
-      `)
-          .all(stream.id, pageLimit),
-      )
-      .toReversed();
-    const tools = events.parse(
-      this.ctx.graph.db
-        .query(sql`
-        SELECT ${eventColumns} FROM run_activity_events AS started
-        WHERE activity_id = ? AND kind = 'tool-started'
-          AND NOT EXISTS (SELECT 1 FROM run_activity_events AS ended
-            WHERE ended.activity_id = started.activity_id AND ended.kind = 'tool-ended'
-              AND ended.call_id = started.call_id)
-          AND NOT EXISTS (SELECT 1 FROM run_activity_events AS boundary
-            WHERE boundary.activity_id = started.activity_id
-              AND boundary.kind IN ('turn-ended', 'session-ended')
-              AND boundary.sequence > started.sequence)
-        ORDER BY sequence DESC LIMIT ?
-      `)
-        .all(stream.id, pageLimit + 1),
-    );
-    const latestUsage =
-      events.parse(
-        this.ctx.graph.db
-          .query(sql`
-        SELECT ${eventColumns} FROM run_activity_events
-        WHERE activity_id = ? AND kind = 'usage' ORDER BY sequence DESC LIMIT 1
-      `)
-          .all(stream.id),
-      )[0]?.usage ?? null;
-    const preview = (event: z.infer<typeof runActivityEventSchema>) => ({
-      kind: event.kind,
-      tool: event.tool,
-      summary: event.summary.slice(0, 160),
-      outcome: event.outcome,
-      truncated: event.truncated || event.summary.length > 160,
-    });
-    const outstandingTools = tools.slice(0, pageLimit);
-    return {
-      stream:
-        showStream === true
-          ? stream
-          : { id: stream.id, eventCount: stream.eventCount, expiredAt: stream.expiredAt },
-      latestUsage,
-      estimatedCost: this.estimatedCost(stream.id),
-      moreRecent: stream.expiredAt === null && stream.eventCount > recent.length,
-      moreOutstandingTools: tools.length > pageLimit,
-      observedAgoMs:
-        stream.lastObservedAt === null ? null : this.ctx.clock.now() - stream.lastObservedAt,
-      outstandingTools:
-        showEvents === true ? outstandingTools : outstandingTools.map((event) => preview(event)),
-      recent: showEvents === true ? recent : recent.map((event) => preview(event)),
-    };
-  }
-
-  private header(id: string) {
-    return runActivityStreamSchema.parse(
-      this.ctx.graph.db
-        .query(sql`
-      SELECT ${headerColumns} FROM run_activity WHERE id = ?
-    `)
-        .get(id),
-    );
+  private header(id: string): Stream {
+    return this.inspection.header(id);
   }
 
   private end(id: string): void {
     this.ctx.graph.atomic(() => {
-      const at = this.ctx.clock.now();
-      const { changes } = this.ctx.graph.db
-        .query(sql`
-        UPDATE run_activity SET ended_at = ?, expires_at = ? WHERE id = ? AND ended_at IS NULL
-      `)
-        .run(at, at + this.retentionMs, id);
-      if (changes > 0) this.schedule(id, at + this.retentionMs);
-    }, this.authority);
-  }
-
-  private schedule(id: string, at: number): void {
-    this.ctx.scheduler.schedule(`agents/activity/${id}`, at, "agents/activity-expire", { id });
-  }
-
-  private expire(id: string): void {
-    this.ctx.graph.atomic(() => {
-      const at = this.ctx.clock.now();
-      const { changes } = this.ctx.graph.db
-        .query(sql`
-        UPDATE run_activity SET expired_at = ? WHERE id = ? AND expired_at IS NULL AND expires_at <= ?
-      `)
-        .run(at, id, at);
-      if (changes === 0) return;
-      this.ctx.graph.db.query(sql`DELETE FROM run_activity_events WHERE activity_id = ?`).run(id);
       this.ctx.graph.db
-        .query(sql`DELETE FROM run_activity_estimates WHERE activity_id = ?`)
-        .run(id);
-      this.ctx.scheduler.cancel(`agents/activity/${id}`);
+        .query(sql`
+        UPDATE run_activity SET ended_at = ? WHERE id = ? AND ended_at IS NULL
+      `)
+        .run(this.ctx.clock.now(), id);
     }, this.authority);
+  }
+
+  private cutoff(): number {
+    const { graph, clock } = this.ctx;
+    const persisted = activityCutoff(graph.db);
+    const proposed = clock.now() - this.options.detailMs;
+    if (persisted !== null && persisted >= proposed) return persisted;
+    return graph.atomic(() => advanceActivityCutoff(graph.db, proposed), this.authority);
+  }
+
+  private tasks(run: string): string[] {
+    return this.ctx.graph
+      .edges(run, agentRelations.serves)
+      .filter((edge) => edge.from_id === run)
+      .map((edge) => edge.to_id);
+  }
+
+  private repository(run: Node): string | null {
+    const metadata = run.attributes[agentAttributes.context];
+    if (
+      metadata !== null &&
+      typeof metadata === "object" &&
+      !Array.isArray(metadata) &&
+      typeof metadata["repo"] === "string"
+    )
+      return metadata["repo"];
+    const repos = new Set(
+      this.tasks(run.id).flatMap((task) => {
+        const keys = this.ctx.graph.show(task).attributes[workAttributes.repos];
+        return keys === undefined ? [] : z.array(z.string()).parse(keys);
+      }),
+    );
+    if (repos.size !== 1) return null;
+    return [...repos][0] ?? null;
   }
 }
 
+function activityFault<A>(work: Effect.Effect<A, Fault>): Effect.Effect<A, Fault> {
+  return Effect.catchCause(work, (cause) => {
+    const defect = Cause.findDefect(cause);
+    return Result.isSuccess(defect) && isFault(defect.success)
+      ? Effect.fail(defect.success)
+      : Effect.failCause(cause);
+  });
+}
+
+function asRef({
+  sequence,
+  binding,
+  at,
+}: {
+  sequence: number;
+  binding: string;
+  at: number;
+}): TextRef {
+  return { sequence, binding, day: utcDay(at) };
+}
+
 // -- Private helpers --
+
+function totalsFilter({
+  after,
+  limit,
+  since,
+  until,
+  run,
+  task,
+  field,
+  tool,
+  model,
+  outcome,
+  kind,
+  identity,
+  provider,
+  seat,
+  repo,
+}: Extract<ActivityRead, { operation: "totals" }>): ActivityTotalsFilter {
+  return {
+    after,
+    limit,
+    ...(since === undefined ? {} : { sinceDay: Math.floor(since / dayMs) * dayMs }),
+    ...(until === undefined ? {} : { untilDay: Math.ceil(until / dayMs) * dayMs }),
+    ...(run === undefined ? {} : { run }),
+    ...(task === undefined ? {} : { task }),
+    ...(field === undefined ? {} : { field }),
+    ...(tool === undefined ? {} : { tool }),
+    ...(model === undefined ? {} : { model }),
+    ...(outcome === undefined ? {} : { outcome }),
+    ...(kind === undefined ? {} : { kind }),
+    ...(identity === undefined ? {} : { identity }),
+    ...(provider === undefined ? {} : { provider }),
+    ...(seat === undefined ? {} : { seat }),
+    ...(repo === undefined ? {} : { repo }),
+  };
+}
 
 function usageSince(total: RunUsage, previous: RunUsage): RunUsage {
   const since = (now: number | null, before: number | null) =>

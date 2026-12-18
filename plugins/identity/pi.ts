@@ -3,15 +3,24 @@ import {
   activityExcerpt,
   type NativeEvent,
   type NativeObservation,
-  type RunActivityDetail,
   type RunUsage,
 } from "@botlake/native-session";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { z } from "zod";
 
 import { captureDialogue, type DialogueEvent } from "./adapters/dialogue.ts";
-import { stringify, toolExcerpt } from "./adapters/events.ts";
-import { reportNative, sessionEnvironment, type SessionReport } from "./session.ts";
+import { stringify, toolInputText } from "./adapters/events.ts";
+import { nativeClient } from "./client.ts";
+import {
+  createNativeReporter,
+  observedText,
+  sessionEnvironment,
+  stampActivity,
+  type ObservedDetail,
+  type SessionReport,
+} from "./session.ts";
 
 const messageSchema = z.compile(
   z.object({
@@ -26,6 +35,30 @@ const messageSchema = z.compile(
 const resultSchema = z.compile(
   z.object({ content: z.array(z.object({ type: z.string(), text: z.string().optional() })) }),
 );
+const piOutput = Schema.decodeUnknownOption(
+  Schema.Struct({
+    structuredContent: Schema.optionalKey(Schema.Unknown),
+    content: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+    details: Schema.optionalKey(Schema.Unknown),
+  }),
+);
+const bashOutput = Schema.decodeUnknownOption(
+  Schema.Struct({
+    output: Schema.String,
+    truncated: Schema.optionalKey(Schema.Boolean),
+  }),
+);
+const displayClip = Schema.decodeUnknownOption(
+  Schema.Struct({
+    truncation: Schema.Struct({ truncated: Schema.Boolean }),
+  }),
+);
+const textPart = Schema.decodeUnknownOption(
+  Schema.Struct({
+    type: Schema.Literal("text"),
+    text: Schema.String,
+  }),
+);
 const tokens = z.number().int().nonnegative().optional();
 const usageSchema = z.compile(
   z.object({
@@ -38,13 +71,39 @@ const usageSchema = z.compile(
   }),
 );
 
-/** Text parts of a tool result, else its JSON. */
-function resultText(result: unknown): string {
+/** The legacy error preview uses text parts or the result JSON. */
+function legacyResultText(result: unknown): string {
   const parsed = resultSchema.safeParse(result);
   const texts = parsed.success
     ? parsed.data.content.flatMap((part) => (part.type === "text" ? [part.text ?? ""] : []))
     : [];
   return texts.length > 0 ? texts.join("\n") : (stringify(result) ?? "");
+}
+
+function offeredParts(parts: readonly unknown[]): string | undefined {
+  const texts = parts.flatMap((part) => {
+    const text = Option.getOrUndefined(textPart(part));
+    return text === undefined ? [] : [text.text];
+  });
+  return texts.length === 0 ? undefined : texts.join("\n");
+}
+
+function offeredResult(
+  toolName: string,
+  result: unknown,
+): { output?: string; sourceTruncated?: boolean | undefined } {
+  const parts = Option.getOrUndefined(piOutput(result));
+  if (parts === undefined) return {};
+  const bash =
+    toolName === "bash" ? Option.getOrUndefined(bashOutput(parts.structuredContent)) : undefined;
+  if (bash !== undefined) return { output: bash.output, sourceTruncated: bash.truncated };
+  const output = parts.content === undefined ? undefined : offeredParts(parts.content);
+  return output === undefined
+    ? {}
+    : {
+        output,
+        sourceTruncated: Option.getOrUndefined(displayClip(parts.details))?.truncation.truncated,
+      };
 }
 
 interface DialoguePrompt {
@@ -131,6 +190,7 @@ function sessionUsage(used: ReturnType<typeof emptyUsage>): RunUsage {
 
 export default function identityExtension(pi: PiApi): void {
   if (process.env["PI_SUBAGENT"] === "1" || process.env["PI_SUBAGENT_CHILD"] === "1") return;
+  const reportNative = createNativeReporter(nativeClient(process.env), process.env, true);
   let managedSession = process.env["BL_NATIVE_SESSION_ID"];
   let turnId: string | undefined;
   let pendingPrompt: DialoguePrompt | undefined;
@@ -187,17 +247,20 @@ export default function identityExtension(pi: PiApi): void {
     ctx: PiContext,
     event: NativeEvent,
     nativeEvent: string,
-    activity: NativeObservation["activity"] = [],
+    activity: ObservedDetail[] = [],
     newSession = false,
   ): Promise<SessionReport> {
+    const stamp = Effect.runSync(stampActivity);
     const input = observation(ctx, event);
     if (managedSession === undefined && process.env["BL_RUN_REFERENCE"] !== undefined)
       managedSession = input.nativeSessionId;
     local(ctx);
-    return reportNative({ ...input, nativeEvent, activity }, process.env, {
-      unmanaged: managedSession !== undefined && managedSession !== input.nativeSessionId,
-      newSession,
-    });
+    return Effect.runPromise(
+      reportNative({ ...input, nativeEvent, activity }, stamp, {
+        unmanaged: managedSession !== undefined && managedSession !== input.nativeSessionId,
+        newSession,
+      }),
+    );
   }
   pi.on("session_start", async ({ reason }, ctx) => {
     pendingPrompt = undefined;
@@ -251,45 +314,57 @@ export default function identityExtension(pi: PiApi): void {
     );
   });
   pi.on("tool_execution_start", async (event, ctx) => {
+    const input = toolInputText(event.args);
     await report(ctx, "metadata", "tool_execution_start", [
-      {
-        kind: "tool-started",
-        turnId: turnId ?? null,
-        callId: event.toolCallId,
-        tool: event.toolName,
-        ...toolExcerpt(event.args),
-      },
+      observedText(
+        {
+          kind: "tool-started",
+          turnId: turnId ?? null,
+          callId: event.toolCallId,
+          tool: event.toolName,
+          ...activityExcerpt(input ?? ""),
+        },
+        input,
+      ),
     ]);
   });
   pi.on("tool_execution_end", async (event, ctx) => {
+    const result = offeredResult(event.toolName, event.result);
     await report(ctx, "metadata", "tool_execution_end", [
-      {
-        kind: "tool-ended",
-        turnId: turnId ?? null,
-        callId: event.toolCallId,
-        tool: event.toolName,
-        ...(event.isError
-          ? activityExcerpt(resultText(event.result), "tail")
-          : { summary: "", truncated: false }),
-        outcome: event.isError ? "failed" : "completed",
-      },
+      observedText(
+        {
+          kind: "tool-ended",
+          turnId: turnId ?? null,
+          callId: event.toolCallId,
+          tool: event.toolName,
+          ...(event.isError
+            ? activityExcerpt(legacyResultText(event.result), "tail")
+            : { summary: "", truncated: false }),
+          outcome: event.isError ? "failed" : "completed",
+        },
+        result.output,
+        { sourceTruncated: result.sourceTruncated },
+      ),
     ]);
   });
   pi.on("message_end", async (event, ctx) => {
     const message = messageSchema.safeParse(event.message);
     if (!message.success) return;
     const text = visibleMessageText(message.data.content);
-    const details: RunActivityDetail[] =
-      text.length === 0
-        ? []
-        : [
-            {
-              kind: "message",
-              role: message.data.role,
-              turnId: turnId ?? null,
-              ...activityExcerpt(text),
-            },
-          ];
+    const offered =
+      typeof message.data.content === "string"
+        ? message.data.content
+        : offeredParts(message.data.content);
+    const detail = observedText(
+      {
+        kind: "message",
+        role: message.data.role,
+        turnId: turnId ?? null,
+        ...activityExcerpt(text),
+      },
+      offered,
+      { legacy: text.length > 0 },
+    );
     const usage = usageSchema.safeParse(message.data.usage);
     if (message.data.role === "assistant" && usage.success) {
       used.input += usage.data.input ?? 0;
@@ -300,7 +375,7 @@ export default function identityExtension(pi: PiApi): void {
       if (usage.data.cost !== undefined) used.cost = (used.cost ?? 0) + usage.data.cost.total;
       used.messages += 1;
     }
-    if (details.length > 0) await report(ctx, "metadata", "message_end", details);
+    await report(ctx, "metadata", "message_end", [detail]);
   });
   pi.on("model_select", async (_, ctx) => {
     await report(ctx, "metadata", "model_select");

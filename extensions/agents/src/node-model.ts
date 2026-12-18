@@ -1,4 +1,4 @@
-import { activitySchema, runUsageSchema } from "@botlake/native-session";
+import { activitySchema, audienceSchema } from "@botlake/native-session";
 import { z } from "zod";
 
 /** Agents owns run records and process evidence, independently of Work assignment. */
@@ -94,15 +94,21 @@ export const runActivityRelations = {
   identity: "records-identity",
 } as const;
 
+const dayMs = 24 * 60 * 60 * 1000;
+const positiveInt = z.int().positive();
 export const runActivityOptionsSchema = z.compile(
   z.strictObject({
-    retentionMs: z
-      .number()
-      .int()
-      .positive()
-      .default(7 * 24 * 60 * 60 * 1000),
+    routineMs: positiveInt.default(7 * dayMs),
+    detailMs: positiveInt.default(90 * dayMs),
+    removal: z.boolean().default(false),
+    searchSliceBytes: positiveInt.max(1024 * 1024).default(1024 * 1024),
+    queueBytes: positiveInt.max(32 * 1024 * 1024).default(32 * 1024 * 1024),
+    queueWaitMs: positiveInt.max(10_000).default(10_000),
+    readWaitMs: positiveInt.max(2_000).default(2_000),
   }),
 );
+
+export type RunActivityOptions = z.output<typeof runActivityOptionsSchema>;
 
 /** SQL header and eventual tombstone; event payloads never live in graph attributes. */
 export const runActivityStreamSchema = z.compile(
@@ -121,35 +127,10 @@ export const runActivityStreamSchema = z.compile(
     expiresAt: z.number().nullable(),
     expiredAt: z.number().nullable(),
     eventCount: z.number(),
-  }),
-);
-
-export const runActivityEventSchema = z.compile(
-  z.object({
-    sequence: z.number(),
-    activity: z.string(),
-    at: z.number(),
-    kind: z.enum([
-      "session-started",
-      "session-ended",
-      "turn-started",
-      "turn-ended",
-      "tool-started",
-      "tool-ended",
-      "message",
-      "usage",
-    ]),
-    turnId: z.string().nullable(),
-    callId: z.string().nullable(),
-    tool: z.string().nullable(),
-    role: z.string().nullable(),
-    summary: z.string(),
-    outcome: z.string().nullable(),
-    truncated: z.number().transform((value) => value === 1),
-    usage: z
-      .string()
-      .transform((value) => runUsageSchema.parse(JSON.parse(value)))
-      .nullable(),
+    seat: z.string().nullable(),
+    repo: z.string().nullable(),
+    tasks: z.string().transform((value) => z.array(z.string()).parse(JSON.parse(value))),
+    audience: audienceSchema,
   }),
 );
 

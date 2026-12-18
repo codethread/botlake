@@ -217,24 +217,32 @@ Those methods permit execution; an observed output `sessionId` can bind identity
 
 ## Run activity
 
-```sh
-bl agent activity peek RUN_ID
-bl agent activity peek IDENTITY_NAME
-bl agent activity list ACTIVITY_HANDLE --limit 20
-bl agent activity list ACTIVITY_HANDLE --after NEXT_CURSOR
-bl agent activity search "VPN access" --target RUN_ID
-```
-
-Equivalent structured request, with an example empty search response:
+Start with the pattern, then open an event by its numeric sequence:
 
 ```sh
-bl --input '{"command":"activity","operation":"search","query":"VPN access","after":0,"limit":20}' agent
-# {"stream":null,"events":[],"nextCursor":null}
+bl agent activity totals --run RUN_ID
+bl agent activity list --task TASK_ID --limit 20
+bl agent activity search "VPN access" --run RUN_ID --field error
+bl agent activity show 123 --around 2
+bl agent activity show 123 --max-bytes 4096
 ```
 
-A run selects its current invocation, an identity its latest stream, and a handle that exact stream. Omit the list/search target for all retained events. `nextCursor` is a received sequence, not time/offset. Peek returns up to five recent events and five outstanding starts, with 160-character previews (`truncated` marks clipping), the stream handle, retained-stream expiry and [latest usage](#usage-and-cost). `moreRecent` and `moreOutstandingTools` indicate omitted retained rows. Use `--show-events` for the full retained rows and `--show-stream` for session/retention metadata; set `--limit` up to 100 or page `activity list` for older events. These are snapshots; observations prove neither progress nor liveness.
+`totals` reads daily counts, bytes, excerpt tokens, durations and reported or estimated spend without opening text files. Unknown measurements are null. `completed` is a harness outcome, not proof of success. A stream may appear under several task filters; count it once in overall totals. Spend is not attributed to individual tools.
 
-Optional native reporting supplies turn/tool events and visible excerpts capped at 2,048 characters (`truncated` marks clipping). Tool output/reasoning stay in the native transcript, referenced by `sessionId`/`sessionPath` when available. Stdout results are not an activity feed. Native subagents appear only as caller tool events.
+A list/search target can be a stream handle, a run's latest stream, or an identity's latest stream. `--run` selects all streams for that run; `--task` selects streams for its linked runs. Continue with `--after NEXT_CURSOR` until `nextCursor` is null. Search matches token phrases in retained text, not substrings or phrases across a capture omission. A page can be empty with a cursor. Inspect `complete` and `omissions` before using search as evidence of absence.
+
+`show` pairs a start and end by call ID **within the same stream**, with optional neighbors in sequence order. The default returns excerpts, not the full body. With `--max-bytes`, use the returned `body.nextOffset` as `--offset` until null. Offsets count retained UTF-8 bytes. Head and tail remain separate when `body.omittedBytes` is nonzero. A read without a row returns `unknown` or `no-longer-retained` (recorded removal), not an empty result.
+
+`peek RUN_ID` previews recent observations and outstanding tools; add `--show-events --show-stream` for IDs and native source metadata. A message role does not establish the author's identity or whether they are human. Observations do not prove progress or liveness.
+
+Only `text.state: "stored"` yields an excerpt. Empty, not offered, pending, redacted, expired, unavailable and missing text are different evidence. Capture keeps text the native harness supplies, with a 1 MiB cap per entry; it is not a complete transcript. `truncated` refers to the excerpt, with explicit harness clipping and the capture cap reported separately. Native subagent transcripts and private reasoning are not collected by Activity.
+
+Redact Activity text by ID; measurements remain. Review `hidden-erase-pending` with `bl agent activity status` and repeat redaction once the store is available. The redaction does not touch native transcripts, other domains, manual copies, or database free pages.
+
+```sh
+bl agent activity redact 123 124
+bl agent activity status
+```
 
 ### Usage and cost
 
@@ -267,17 +275,13 @@ Each increment uses the hook's model or the last observed session model. It assu
 
 Agents records each increment in `run_activity_estimates`, with `at` in epoch milliseconds at observation time, nullable `turn_id`, `model`, token counts and `usd`, and an ISO `rate_date`. Counter regressions within a stream are stale; on resume a lower first total can mark a reset. An identical report leaves the original usage timestamp unchanged; a continued turn can add tokens under the same turn ID. An in-progress stream's pre-upgrade usage is retained as an unpriced row at its existing usage timestamp when the first increment is added. Historical usage is never repriced. Readers use the recorded increments **or** the legacy usage event for that stream's token coverage, not both.
 
-Only the lake's Agents extension needs updating; existing Codex hooks still send the same observations. Before Agents activates and creates the table, SQLite consumers should use their legacy usage read.
-
 #### Retention
 
-```ts
-agents({ activity: { retentionMs: 7 * 24 * 60 * 60 * 1000 } }); // Default: seven days.
-```
+Activity defaults to seven routine days and ninety detail days. An explicit target or time range can reach older detail until the cutoff, regardless of whether a session ended. Changing the routine window moves no bytes; extending the detail window cannot revive expired text. Totals remain after detail retirement. Removal per whole UTC day is separate and off by default. Keep removal off during migration and measure storage growth before enabling it.
 
-An external session is visible from startup. If its only stream contains exactly `session-started` then `session-ended`, with no turn ID, details or usage, Agents discards the isolated run, identity and stream at close. The close reply still returns the original IDs, but they no longer resolve and cannot be reused. This rule concerns reported activity only; Botlake never deletes the native transcript.
+Configure `activity.routineMs`, `activity.detailMs` and `activity.removal` on `agents()`. These replace `activity.retentionMs`, which expired whole streams after settlement. An isolated external start and end with no other evidence is still discarded at close; other runs and graph links remain reachable.
 
-Managed runs, earlier streams, additional graph links, and references from run starters, lease claims, Work participation or Work Agents bindings keep the history. Retention starts at managed settlement or external session end, never mere quiet. Expiry removes events, search entries and estimates, but keeps the raw usage baseline for resumption and a stream tombstone with dates, count and native reference. Late observations cannot repopulate an expired stream.
+Agents refuses the old excerpt schema at startup. Follow the [Activity cutover guide](../../docs/engdocs/activity-cutover.md) before upgrading an existing lake. Activity text lives beside `world.db` in `world.db.text/`. Treat them as one restore set; replacing only one can make text unreadable. The native transcript has its own retention policy.
 
 ## Native integration
 

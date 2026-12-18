@@ -3,7 +3,7 @@ import { registrationSchema } from "@botlake/native-session";
 import { match } from "ts-pattern";
 import { z } from "zod";
 
-import { activityReadSchema } from "./activity.ts";
+import { activityEventKinds, activityOutcomes } from "./activity-cli.ts";
 import { agentAttributes, agentRunStateSchema } from "./node-model.ts";
 import { startSchema, type Agents } from "./runs.ts";
 
@@ -25,8 +25,19 @@ const showSchema = z.strictObject({
   showSettings: z.boolean().default(false),
   showError: z.boolean().default(false),
 });
-const [listActivity, searchActivity, peekActivity] = activityReadSchema.options;
 const activityCommand = { command: z.literal("activity") };
+const activityFilters = {
+  run: text.optional(),
+  task: text.optional(),
+  since: z.number().int().nonnegative().optional(),
+  until: z.number().int().nonnegative().optional(),
+  field: z.enum(["input", "output", "error", "message"]).optional(),
+};
+const activityPage = {
+  after: z.number().int().nonnegative().default(0),
+  limit: z.number().int().min(1).max(100).default(20),
+};
+const activityId = z.number().int().positive();
 
 export function registerAgent(ctx: Context, service: Agents): void {
   const input = z.compile(
@@ -36,9 +47,57 @@ export function registerAgent(ctx: Context, service: Agents): void {
       showSchema,
       z.strictObject({ command: z.literal("follow"), id: text, fromWorkspace: text }),
       z.discriminatedUnion("operation", [
-        listActivity.extend(activityCommand),
-        searchActivity.extend(activityCommand),
-        peekActivity.extend(activityCommand),
+        z.strictObject({
+          ...activityCommand,
+          ...activityFilters,
+          ...activityPage,
+          operation: z.literal("list"),
+          id: text.optional(),
+        }),
+        z.strictObject({
+          ...activityCommand,
+          ...activityFilters,
+          ...activityPage,
+          operation: z.literal("search"),
+          id: text.optional(),
+          query: text,
+        }),
+        z.strictObject({
+          ...activityCommand,
+          operation: z.literal("peek"),
+          id: text,
+          limit: z.number().int().min(1).max(100).default(5),
+          showEvents: z.boolean().optional(),
+          showStream: z.boolean().optional(),
+        }),
+        z.strictObject({
+          ...activityCommand,
+          operation: z.literal("show"),
+          event: activityId,
+          around: z.number().int().min(0).max(10).default(0),
+          offset: z.number().int().nonnegative().default(0),
+          maxBytes: z.number().int().min(1).max(65536).optional(),
+        }),
+        z.strictObject({
+          ...activityCommand,
+          operation: z.literal("totals"),
+          ...activityPage,
+          ...activityFilters,
+          tool: text.optional(),
+          model: text.optional(),
+          outcome: z.enum(activityOutcomes).optional(),
+          kind: z.enum(activityEventKinds).optional(),
+          identity: text.optional(),
+          provider: text.optional(),
+          seat: text.optional(),
+          repo: text.optional(),
+        }),
+        z.strictObject({ ...activityCommand, operation: z.literal("status") }),
+        z.strictObject({
+          ...activityCommand,
+          operation: z.literal("redact"),
+          events: z.array(activityId).min(1).max(64),
+        }),
       ]),
       z
         .strictObject({
@@ -83,6 +142,7 @@ export function registerAgent(ctx: Context, service: Agents): void {
         "Check reason=satisfied, then read the outcome with bl agent show RUN_ID --show-result.",
         "A wait timeout does not stop the run, and settlement does not close a served task.",
         "Use activity peek for recent observations; the native transcript is the full record.",
+        "Search phrases with activity search; continue with nextCursor as --after. Use show --max-bytes and nextOffset for body chunks.",
       ].join(" "),
       input,
       output: jsonSchema,
@@ -207,6 +267,18 @@ export function registerAgent(ctx: Context, service: Agents): void {
                   },
                 ],
                 flags: {
+                  run: { type: "string", description: "Filter by run ID" },
+                  task: { type: "string", description: "Filter by task ID" },
+                  since: {
+                    type: "number",
+                    description:
+                      "Inclusive epoch milliseconds; includes the entire matching UTC day",
+                  },
+                  until: {
+                    type: "number",
+                    description: "Exclusive epoch milliseconds; includes matching UTC days",
+                  },
+                  field: { type: "string", description: "input, output, error or message" },
                   after: {
                     type: "number",
                     description: "Exclusive cursor; continue at nextCursor (default 0; minimum 0)",
@@ -223,6 +295,11 @@ export function registerAgent(ctx: Context, service: Agents): void {
                 ],
                 positionals: [{ name: "query", type: "string", required: true }],
                 flags: {
+                  run: { type: "string", description: "Filter by run ID" },
+                  task: { type: "string", description: "Filter by task ID" },
+                  since: { type: "number", description: "Epoch milliseconds" },
+                  until: { type: "number", description: "Epoch milliseconds" },
+                  field: { type: "string", description: "input, output, error or message" },
                   target: {
                     key: "id",
                     type: "string",
@@ -235,6 +312,57 @@ export function registerAgent(ctx: Context, service: Agents): void {
                   },
                   limit: { type: "number", description: "Page size (default 20; range 1–100)" },
                 },
+              },
+              show: {
+                description:
+                  "Show an event, its pair and neighbors; body is opt-in and byte-bounded",
+                examples: [
+                  "bl agent activity show 123 --around 2",
+                  "bl agent activity show 123 --max-bytes 4096 --offset 4096",
+                ],
+                positionals: [{ name: "event", type: "number", required: true }],
+                flags: {
+                  around: {
+                    type: "number",
+                    description: "Neighbors each side (default 0; range 0–10)",
+                  },
+                  offset: {
+                    type: "number",
+                    description: "Retained UTF-8 byte offset with --max-bytes (default 0)",
+                  },
+                  "max-bytes": {
+                    key: "maxBytes",
+                    type: "number",
+                    description: "Include body chunk (1–65536 bytes)",
+                  },
+                },
+              },
+              totals: {
+                description: "Page daily rollups without reading text; continue at nextCursor",
+                examples: ["bl agent activity totals --since 1700000000000 --limit 20"],
+                flags: {
+                  run: { type: "string", description: "Filter by run ID" },
+                  task: { type: "string", description: "Filter by task ID" },
+                  since: { type: "number", description: "Epoch milliseconds" },
+                  until: { type: "number", description: "Epoch milliseconds" },
+                  field: { type: "string", description: "input, output, error or message" },
+                  after: { type: "number", description: "Exclusive cursor (default 0)" },
+                  limit: { type: "number", description: "Page size (default 20; 1–100)" },
+                  tool: { type: "string", description: "Filter by tool" },
+                  model: { type: "string", description: "Filter by model" },
+                  outcome: { type: "string", description: "Filter by outcome" },
+                  kind: { type: "string", description: "Filter by kind" },
+                  identity: { type: "string", description: "Filter by identity" },
+                  provider: { type: "string", description: "Filter by provider" },
+                  seat: { type: "string", description: "Filter by seat" },
+                  repo: { type: "string", description: "Filter by repository" },
+                },
+              },
+              status: { description: "Report text store, queue and gap status" },
+              redact: {
+                description: "Hide Activity text by event ID; returns an outcome per ID",
+                examples: ["bl agent activity redact 123 124"],
+                positionals: [{ name: "events", type: "number", multiple: true, required: true }],
               },
               peek: {
                 description:

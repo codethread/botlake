@@ -15,14 +15,18 @@
   ],
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./activity-migration": "./src/activity-migrate.ts"
   },
   "publishConfig": {
     "access": "public"
   },
   "dependencies": {
     "@botlake/extension-references": "workspace:^",
+    "@botlake/extension-work": "workspace:^",
     "@botlake/native-session": "workspace:^",
+    "effect": "4.2.0",
+    "gpt-tokenizer": "4.1.2",
     "ts-pattern": "^5.9.2",
     "xstate": "5.33.3",
     "zod": "^4.6.7"

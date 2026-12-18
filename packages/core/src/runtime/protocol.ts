@@ -5,7 +5,7 @@ import { encode, Fault, isFault, jsonSchema } from "../core/json.ts";
 import { recordSchema } from "../core/record-schema.ts";
 import { lakeWireVersion } from "./workspace-config.ts";
 
-export const requestLimit = 4 * 1024 * 1024;
+export const requestLimit = 16 * 1024 * 1024;
 const frameLimit = 16 * 1024 * 1024;
 
 export const environmentSchema = recordSchema(Schema.String, Schema.String);

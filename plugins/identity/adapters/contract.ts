@@ -1,17 +1,11 @@
-import {
-  activityExcerpt,
-  type NativeObservation,
-  type ProviderName,
-  type RunActivityDetail,
-  type RunUsage,
-} from "@botlake/native-session";
+import { activityExcerpt, type ProviderName, type RunUsage } from "@botlake/native-session";
 
-import type { SessionReport } from "../session.ts";
+import { observedText, type ObservedSession, type SessionReport } from "../session.ts";
 import type { NativeHookInput } from "./events.ts";
 
 export interface HookEvent {
   /** Parsed native identity, activity and metadata. */
-  observation: NativeObservation;
+  observation: ObservedSession;
   /** Whether this event is independent of an inherited managed run. */
   unmanaged: boolean;
   /** Whether the host accepts context on this event. */
@@ -27,13 +21,17 @@ export interface HookAdapter {
   decode(input: NativeHookInput): HookEvent;
   /** Cumulative session usage recorded in the host transcript; null when it holds none; rejects on unreadable or garbled lines. */
   sessionUsage(transcriptPath: string): Promise<RunUsage | null>;
-  /** Outcome of a finished tool call when the host's hook payload omits it; null when not found. */
-  toolResult?(
-    transcriptPath: string,
-    callId: string,
-  ): Promise<{ failed: boolean; output: string } | null>;
+  /** Keyed command completion in the host's bounded current tail, or null when not found. */
+  toolResult?(transcriptPath: string, callId: string): Promise<HookToolResult | null>;
   /** Deliver context through the host-specific transport. */
   deliver(event: HookEvent, report: SessionReport, env: NodeJS.ProcessEnv): Promise<unknown>;
+}
+
+export interface HookToolResult {
+  /** Preserve the historical failure and preview inference. */
+  legacy: { failed: boolean; output: string };
+  /** Vetted terminal command output; absent output is not an empty result. */
+  modern: { outcome: "completed" | "failed"; output: string | undefined } | null;
 }
 
 export function contextOutput(event: HookEvent, report: SessionReport): unknown {
@@ -67,41 +65,47 @@ export async function withSessionUsage(
   try {
     const usage = await adapter.sessionUsage(path);
     if (usage === null) return event;
-    const detail: RunActivityDetail = { kind: "usage", turnId: null, usage };
-    const activity = [...(event.observation.activity ?? []), detail];
+    const activity = [
+      ...event.observation.activity,
+      { kind: "usage", turnId: null, usage } as const,
+    ];
     return { ...event, observation: { ...event.observation, activity } };
   } catch {
     return event;
   }
 }
 
-/**
- * A PostToolUse the host reports as completed is checked against its transcript when the adapter
- * can: a failed call becomes outcome failed with the tail of its output. A missing or unreadable
- * result leaves the event as reported.
- */
+/** Enrich a Codex PostToolUse only from the existing keyed command result. */
 export async function withToolResult(adapter: HookAdapter, event: HookEvent): Promise<HookEvent> {
   const path = event.observation.sessionPath;
-  const ended = event.observation.activity?.find(
-    (detail) => detail.kind === "tool-ended" && detail.outcome === "completed",
-  );
+  const [ended] = event.observation.activity;
   if (
     adapter.toolResult === undefined ||
     event.nativeEvent !== "PostToolUse" ||
     typeof path !== "string" ||
-    ended?.kind !== "tool-ended"
+    ended === undefined ||
+    !("modern" in ended) ||
+    ended.modern.kind !== "tool-ended"
   )
     return event;
   try {
-    const result = await adapter.toolResult(path, ended.callId);
-    if (result === null || !result.failed) return event;
-    const failed: RunActivityDetail = {
-      ...ended,
-      ...activityExcerpt(result.output, "tail"),
-      outcome: "failed",
-    };
-    const activity = (event.observation.activity ?? []).map((detail) =>
-      detail === ended ? failed : detail,
+    const result = await adapter.toolResult(path, ended.modern.callId);
+    if (result === null) return event;
+    const legacy =
+      ended.legacy?.kind === "tool-ended" && result.legacy.failed
+        ? {
+            ...ended.legacy,
+            ...activityExcerpt(result.legacy.output, "tail"),
+            outcome: "failed" as const,
+          }
+        : ended.legacy;
+    const modern =
+      result.modern === null
+        ? ended.modern
+        : observedText({ ...ended.modern, outcome: result.modern.outcome }, result.modern.output)
+            .modern;
+    const activity = event.observation.activity.map((detail) =>
+      detail === ended ? { legacy, modern } : detail,
     );
     return { ...event, observation: { ...event.observation, activity } };
   } catch {

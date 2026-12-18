@@ -14,6 +14,7 @@ import {
 } from "@botlake/native-session";
 import { z } from "zod";
 
+import type { ActivityWrite } from "./activity-retention.ts";
 import type { RunActivity } from "./activity.ts";
 import { runLifecycle } from "./lifecycle.ts";
 import { agentAttributes } from "./node-model.ts";
@@ -29,7 +30,10 @@ export class NativeSessions {
     private readonly unmanagedSystemPrompt: SystemPrompt | undefined,
   ) {}
 
-  observe(input: NativeRegistration & { audience: Audience }): NativeBinding {
+  observe(
+    input: NativeRegistration & { audience: Audience },
+    writes: ActivityWrite[],
+  ): NativeBinding {
     return this.ctx.graph.atomic(() => {
       let run: Node;
       if (input.runId !== undefined) {
@@ -98,7 +102,7 @@ export class NativeSessions {
       const external = run.attributes[agentAttributes.external] === true;
 
       // Check the original links before repairing any missing participation on close.
-      if (this.activity.observe(run, input, binding) === "retained")
+      if (this.activity.observe(run, input, binding, writes) === "retained")
         recordParticipation(
           this.ctx,
           binding.identity,
@@ -150,7 +154,7 @@ export class NativeSessions {
       });
 
       recordParticipation(this.ctx, binding.identity, run.id, input.invocation ?? "external");
-      this.activity.observe(this.ctx.graph.show(run.id), input, binding);
+      this.activity.observe(this.ctx.graph.show(run.id), input, binding, []);
     }, this.authority);
   }
 

@@ -141,7 +141,10 @@ function listen(launch: Launch, dispatch: Dispatch) {
             (acc, chunk) => {
               acc.bytes += chunk.byteLength;
               if (acc.bytes > requestLimit)
-                throw new Fault("request-too-large", "Invocation request exceeds 4 MiB");
+                throw new Fault(
+                  "request-too-large",
+                  `Invocation request exceeds ${requestLimit} bytes`,
+                );
               acc.chunks.push(chunk);
               return acc;
             },

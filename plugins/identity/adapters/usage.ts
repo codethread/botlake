@@ -1,6 +1,8 @@
 import { claudeUsage, codexUsage, type RunUsage } from "@botlake/native-session";
 import { z } from "zod";
 
+import type { HookToolResult } from "./contract.ts";
+
 /** Hooks run every turn, so only the end of a transcript is read: the totals are written last. */
 const TAIL_BYTES = 512 * 1024;
 
@@ -16,6 +18,7 @@ const codexTokenCount = z.compile(
 
 const codexCommand = z.compile(
   z.object({
+    type: z.string().optional(),
     payload: z.object({
       type: z.literal("item_completed"),
       item: z.object({
@@ -50,22 +53,27 @@ export async function codexSessionUsage(path: string): Promise<RunUsage | null> 
 export async function codexToolResult(
   path: string,
   callId: string,
-): Promise<{ failed: boolean; output: string } | null> {
-  const line = await lastLine(path, '"type":"item_completed"', `"id":"${callId}"`);
+): Promise<HookToolResult | null> {
+  const line = await lastLine(path, '"type":"item_completed"', `"id":${JSON.stringify(callId)}`);
   const command = codexCommand.safeParse(line === undefined ? undefined : JSON.parse(line));
   // The markers only prove the id appears somewhere on the line.
   if (!command.success || command.data.payload.item.id !== callId) return null;
   const { status, exit_code, aggregated_output } = command.data.payload.item;
+  const failed = status === "failed" || (exit_code ?? 0) !== 0;
   return {
-    failed: status === "failed" || (exit_code ?? 0) !== 0,
-    output: aggregated_output ?? "",
+    legacy: { failed, output: aggregated_output ?? "" },
+    modern:
+      command.data.type === "event_msg" && (status === "completed" || status === "failed")
+        ? { outcome: failed ? "failed" : "completed", output: aggregated_output }
+        : null,
   };
 }
 
 async function lastLine(path: string, ...markers: string[]): Promise<string | undefined> {
   const file = Bun.file(path);
-  const start = Math.max(0, file.size - TAIL_BYTES);
-  const lines = (await file.slice(start).text()).split("\n");
+  const end = file.size;
+  const start = Math.max(0, end - TAIL_BYTES);
+  const lines = (await file.slice(start, end).text()).split("\n");
   // A tail that begins mid-file starts inside a line.
   if (start > 0) lines.shift();
   return lines.findLast((line) => markers.every((marker) => line.includes(marker)));

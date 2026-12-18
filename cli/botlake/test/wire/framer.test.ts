@@ -28,7 +28,7 @@ function reference(input: string): string[] {
 
 describe("lineFramer", () => {
   test.each([
-    ["request", requestLineLimit, 4 << 20],
+    ["request", requestLineLimit, 16 << 20],
     ["lake reply", lakeReplyLineLimit, 1 << 20],
     ["invocation frame", invokeFrameLimit, 16 << 20],
   ] as const)("%s fits exactly, and not one byte more", (_name, limit, expected) => {

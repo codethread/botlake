@@ -1,3 +1,4 @@
+-- Empty legacy Activity tables omitted; Activity cutover has its own stopped migration fixture.
 -- Shared schema copied from the offline lake backups.
 
 CREATE TABLE nodes (
@@ -60,25 +61,6 @@ CREATE TABLE flag_overrides (
   flag TEXT
 );
 
-CREATE TABLE run_activity (
-  id TEXT PRIMARY KEY, run_id TEXT NOT NULL, invocation TEXT, identity TEXT,
-  provider TEXT NOT NULL, session_id TEXT, session_path TEXT,
-  capabilities TEXT NOT NULL DEFAULT '[]', started_at INTEGER NOT NULL,
-  last_observed_at INTEGER, ended_at INTEGER, expires_at INTEGER,
-  expired_at INTEGER, event_count INTEGER NOT NULL DEFAULT 0
-);
-
-CREATE TABLE run_activity_events (
-  sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-  activity_id TEXT NOT NULL REFERENCES run_activity(id), at INTEGER NOT NULL,
-  kind TEXT NOT NULL, turn_id TEXT, call_id TEXT, tool TEXT, role TEXT,
-  summary TEXT NOT NULL, outcome TEXT, truncated INTEGER NOT NULL, usage TEXT
-);
-
-CREATE VIRTUAL TABLE run_activity_search USING fts5(
-  summary, content='run_activity_events', content_rowid='sequence'
-);
-
 CREATE TABLE lake_metadata (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
   lake_id TEXT NOT NULL UNIQUE
@@ -96,10 +78,6 @@ CREATE TABLE node_references (
   UNIQUE (lakeId, nodeId)
 );
 
-CREATE TABLE run_activity_totals (
-  activity_id TEXT PRIMARY KEY REFERENCES run_activity(id), usage TEXT NOT NULL
-);
-
 CREATE INDEX attrs_hot ON attributes(key, value) WHERE archived = 0;
 
 CREATE INDEX edges_to ON edges(to_id, relation);
@@ -108,28 +86,6 @@ CREATE UNIQUE INDEX single_serves ON edges(from_id) WHERE relation = 'serves';
 
 CREATE INDEX burns_node_id ON burns(node_id);
 
-CREATE INDEX run_activity_runs ON run_activity(run_id);
-
-CREATE INDEX run_activity_identities ON run_activity(identity);
-
-CREATE INDEX run_activity_expiry ON run_activity(expires_at)
-  WHERE expired_at IS NULL;
-
-CREATE INDEX run_activity_page ON run_activity_events(activity_id, sequence);
-
-CREATE INDEX run_activity_calls ON run_activity_events(activity_id, call_id, kind);
-
 CREATE INDEX references_workspace ON node_references(workspace, node_id);
 
 CREATE INDEX references_lake ON node_references(lakeId, node_id);
-
-CREATE INDEX run_activity_sessions ON run_activity(session_id);
-
-CREATE TRIGGER run_activity_search_insert AFTER INSERT ON run_activity_events BEGIN
-  INSERT INTO run_activity_search(rowid, summary) VALUES (new.sequence, new.summary);
-  END;
-
-CREATE TRIGGER run_activity_search_delete AFTER DELETE ON run_activity_events BEGIN
-  INSERT INTO run_activity_search(run_activity_search, rowid, summary)
-      VALUES ('delete', old.sequence, old.summary);
-  END;

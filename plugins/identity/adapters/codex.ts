@@ -10,9 +10,8 @@ export const codex: HookAdapter = {
       context: event.hook_event_name === "SessionStart",
       unmanaged: event.source === "clear" || event.source === "fork",
       observation: {
-        provider: "codex",
         nativeSessionId: event.session_id,
-        ...hookObservation(event),
+        ...hookObservation(event, "codex"),
       },
     };
   },

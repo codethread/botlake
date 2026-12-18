@@ -1,7 +1,7 @@
 import * as Data from "effect/Data";
 
 /** A client request line, newline included, must fit in this many bytes. */
-export const requestLineLimit = 4 * 1024 * 1024;
+export const requestLineLimit = 16 * 1024 * 1024;
 /** A lake's control-reply line. */
 export const lakeReplyLineLimit = 1024 * 1024;
 /** One frame of an invocation response. */

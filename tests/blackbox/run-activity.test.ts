@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { test, expect } from "bun:test";
-import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -13,8 +13,14 @@ import {
   sql,
   type Invocation,
   type Processes,
+  type ProcessFact,
 } from "@botlake/core";
-import { agents, resolveSessionContext, runActivityRelations } from "@botlake/extension-agents";
+import {
+  agentAttributes,
+  agents,
+  resolveSessionContext,
+  runActivityRelations,
+} from "@botlake/extension-agents";
 import { configureFlags } from "@botlake/extension-flags";
 import { identity, identityAttributes } from "@botlake/extension-identity";
 import { work } from "@botlake/extension-work";
@@ -61,7 +67,6 @@ const peek = z.object({
   latestUsage: z.unknown(),
 });
 const binding = z.object({ identity: z.string(), runId: z.string(), nodeId: z.string() });
-const count = z.object({ count: z.number() });
 const processes: Processes = {
   listOwned: async () => [],
   launch: unavailable,
@@ -161,189 +166,374 @@ test("native metadata producers preserve value, clear and omission semantics on 
   }
 });
 
-test("run activity pages and searches SQL events, preserves live streams, and expires to one linked tombstone across restart", async () => {
+test("Activity public reads keep pairing, search, time windows and numeric totals independent of day files", async () => {
   const dir = await mkdtemp(join(tmpdir(), "botlake-activity-"));
-  const clock = new ManualClock(1000);
+  const day = 86_400_000;
+  const start = Date.UTC(2026, 0, 1, 12);
+  const clock = new ManualClock(start);
   const database = join(dir, "lake.sqlite");
   let runtime = new Runtime({ database, clock, processes });
-  const extensions = () => [
-    identity(),
-    configureFlags([]),
-    agents({ activity: { retentionMs: 100 } }),
-  ];
-  try {
-    await runtime.start(extensions());
-    const session = {
-      provider: "codex",
-      nativeSessionId: "session",
+  const open = async (detailMs = 90 * day, removal = false) => {
+    await runtime.start([identity(), work(), agents({ activity: { detailMs, removal } })]);
+  };
+  const inspect = (operation: string, args: object = {}) =>
+    runtime.invoke("agent", { command: "activity", operation, ...args });
+  const native = (
+    event: string,
+    activity: object[] = [],
+    capture?: { version: number; id: string; observedAt: number },
+  ) =>
+    runtime.invoke("agent", {
+      command: "native",
+      provider: "pi",
+      nativeSessionId: "event-session",
       cwd: dir,
       sessionPath: "/native/session.jsonl",
-    };
-    const native = async (event: string, activity: unknown[] = []) =>
-      runtime.invoke("agent", {
-        command: "native",
-        ...session,
-        event,
-        activity,
-        capabilities: ["activity", "tools", "messages"],
-      });
+      audience: "agent",
+      model: "fixture-model",
+      event,
+      activity,
+      capture: capture ?? { version: 1, id: crypto.randomUUID(), observedAt: clock.now() },
+    });
+  const offered = (value: string) => ({
+    summary: "",
+    truncated: value.length > 2048,
+    text: {
+      kind: "whole",
+      value,
+      offeredBytes: Buffer.byteLength(value),
+      capturedBytes: Buffer.byteLength(value),
+    },
+  });
+  const startCall = (callId: string, value: string) => ({
+    kind: "tool-started",
+    callId,
+    tool: "shell",
+    ...offered(value),
+  });
+  const endCall = (callId: string, value: string) => ({
+    kind: "tool-ended",
+    callId,
+    tool: "shell",
+    outcome: "failed",
+    ...offered(value),
+  });
+  try {
+    await open();
     const registered = binding.parse(await native("session-start"));
-    await native("agent-start", [
-      { kind: "message", role: "user", summary: "Investigate VPN access" },
-    ]);
+    const incident = `${"unicode λ ".repeat(600)} error-receipt TASK-SENTINEL at VPN access`;
     await native("metadata", [
-      { kind: "tool-started", callId: "a", tool: "shell", summary: "bun test" },
+      startCall("left", "left call"),
+      startCall("right", "right call"),
+      startCall("open", "no ending"),
     ]);
-    await native("metadata", [
-      { kind: "tool-started", callId: "b", tool: "read", summary: "README.md" },
+    const replay = { version: 1, id: crypto.randomUUID(), observedAt: clock.now() };
+    await native("metadata", [endCall("right", incident), endCall("left", incident)], replay);
+    await native("metadata", [endCall("right", incident), endCall("left", incident)], replay);
+    const status = z.object({ queued: z.number() });
+    await waitUntil(async () => status.parse(await inspect("status")).queued === 0);
+    const full = page.parse(await inspect("list", { id: registered.runId }));
+    expect(full.events.map(({ callId }) => callId)).toEqual([
+      null,
+      "left",
+      "right",
+      "open",
+      "right",
+      "left",
     ]);
-    await native("metadata", [
-      { kind: "tool-ended", callId: "b", tool: "read", summary: "", outcome: "completed" },
-    ]);
-    const compact = await runtime.invoke("agent", {
-      command: "activity",
-      operation: "peek",
-      id: registered.identity,
+    const [session, left, right, openCall, failed, same] = full.events;
+    if (
+      session === undefined ||
+      left === undefined ||
+      right === undefined ||
+      openCall === undefined ||
+      failed === undefined ||
+      same === undefined
+    )
+      throw new Error("Incomplete incident fixture");
+    expect(await inspect("show", { event: failed.sequence, around: 2 })).toMatchObject({
+      status: "found",
+      event: { sequence: failed.sequence, text: { state: "stored", field: "error" } },
+      paired: { sequence: right.sequence },
+      body: null,
+      stream: { sessionPath: "/native/session.jsonl", audience: "agent" },
+      neighbors: [
+        { sequence: right.sequence },
+        { sequence: openCall.sequence },
+        { sequence: same.sequence },
+      ],
     });
-    expect(compact).toMatchObject({
-      moreRecent: true,
-      moreOutstandingTools: false,
-      outstandingTools: [{ kind: "tool-started", tool: "shell", summary: "bun test" }],
+    expect(await inspect("show", { event: openCall.sequence })).toMatchObject({ paired: null });
+    const bodyPage = z.object({
+      body: z.object({
+        nextOffset: z.number().nullable(),
+        parts: z.array(z.object({ text: z.string() })),
+      }),
     });
-    expect(compact).toHaveProperty("recent.length", 5);
-    expect(compact).not.toHaveProperty("outstandingTools.0.callId");
-    expect(compact).not.toHaveProperty("stream.sessionPath");
-    const inspecting = peek.parse(
-      await runtime.invoke("agent", {
-        command: "activity",
-        operation: "peek",
-        showEvents: true,
-        showStream: true,
-        id: registered.identity,
-      }),
-    );
-    expect(inspecting.outstandingTools.map((event) => event.callId)).toEqual(["a"]);
-    expect(inspecting.stream.sessionId).toBe("session");
-    expect(inspecting.stream.sessionPath).toBe("/native/session.jsonl");
-    const first = page.parse(
-      await runtime.invoke("agent", {
-        command: "activity",
-        operation: "list",
-        id: registered.runId,
-        limit: 2,
-      }),
-    );
-    expect(first.events).toHaveLength(2);
-    expect(first.nextCursor).not.toBeNull();
-    const next = page.parse(
-      await runtime.invoke("agent", {
-        command: "activity",
-        operation: "list",
-        id: first.stream.id,
-        after: first.nextCursor,
-        limit: 2,
-      }),
-    );
-    expect(next.events[0]?.sequence).toBeGreaterThan(first.events[1]?.sequence ?? 0);
-    const search = page.parse(
-      await runtime.invoke("agent", {
-        command: "activity",
-        operation: "search",
-        id: first.stream.id,
+    let recovered = "";
+    let offset: number | null = 0;
+    do {
+      const { body } = bodyPage.parse(
+        await inspect("show", { event: failed.sequence, maxBytes: 511, offset }),
+      );
+      recovered += body.parts.map(({ text }) => text).join("");
+      offset = body.nextOffset;
+    } while (offset !== null);
+    expect(recovered).toBe(incident);
+    const scan = await inspect("search", {
+      id: full.stream.id,
+      query: "error-receipt",
+      field: "error",
+      limit: 1,
+    });
+    expect(scan).toMatchObject({
+      complete: false,
+      nextCursor: failed.sequence,
+      events: [{ sequence: failed.sequence }],
+    });
+    expect(
+      await inspect("search", {
+        run: registered.runId,
         query: "VPN access",
+        after: failed.sequence,
       }),
-    );
-    expect(search.events.map((event) => event.summary)).toEqual(["Investigate VPN access"]);
-    clock.advance(5000);
-    await runtime.drain();
+    ).toMatchObject({
+      complete: true,
+      nextCursor: null,
+      events: [{ sequence: same.sequence, source: { run: registered.runId, audience: "agent" } }],
+    });
+    expect(await inspect("peek", { id: registered.runId })).toMatchObject({
+      outstandingTools: [{ summary: "no ending" }],
+      moreRecent: true,
+    });
+    const raw = runtime.graph.db.query(sql`PRAGMA table_info(run_activity_events)`).values();
+    expect(raw.some((columns) => columns[1] === "summary")).toBe(false);
     expect(
-      page.parse(
-        await runtime.invoke("agent", {
-          command: "activity",
-          operation: "list",
-          id: first.stream.id,
-        }),
-      ).events.length,
-    ).toBeGreaterThan(0);
-    await native("agent-end", [
-      { kind: "message", role: "assistant", summary: "VPN needs enabling" },
-    ]);
-    await native("session-end");
-    const ended = page.parse(
-      await runtime.invoke("agent", {
-        command: "activity",
-        operation: "list",
-        id: first.stream.id,
-      }),
-    );
-    expect(ended.stream.endedAt).toBe(5000);
-    await runtime.stop();
-    clock.advance(5101);
-    runtime = new Runtime({ database, clock, processes });
-    await runtime.start(extensions());
-    await runtime.drain();
-    const expired = page.parse(
-      await runtime.invoke("agent", {
-        command: "activity",
-        operation: "search",
-        id: first.stream.id,
-        query: "VPN",
-      }),
-    );
-    expect(expired.events).toEqual([]);
-    expect(expired.stream.id).toBe(first.stream.id);
-    expect(expired.stream.eventCount).toBe(ended.stream.eventCount);
-    expect(expired.stream.expiredAt).toBe(5101);
-    expect(
-      runtime.graph.edge(first.stream.id, registered.runId, runActivityRelations.run),
-    ).not.toBeNull();
-    expect(
-      runtime.graph.edge(first.stream.id, registered.nodeId, runActivityRelations.identity),
-    ).not.toBeNull();
-    expect(
-      count.parse(
-        runtime.graph.db.query(sql`SELECT count(*) AS count FROM run_activity_events`).get(),
-      ).count,
-    ).toBe(0);
-    expect(
-      count.parse(runtime.graph.db.query(sql`SELECT count(*) AS count FROM run_activity`).get())
-        .count,
-    ).toBe(1);
-    expect(
-      count.parse(
-        runtime.graph.db
-          .query(
-            sql`SELECT count(*) AS count FROM run_activity_search WHERE run_activity_search MATCH 'VPN'`,
-          )
-          .get(),
-      ).count,
-    ).toBe(0);
-    await native("metadata", [{ kind: "message", role: "assistant", summary: "Late delivery" }]);
-    expect(
-      page.parse(
-        await runtime.invoke("agent", {
-          command: "activity",
-          operation: "list",
-          id: first.stream.id,
-        }),
-      ).events,
+      runtime.graph.db
+        .query(sql`SELECT 1 FROM sqlite_schema WHERE name LIKE 'run_activity_search%'`)
+        .all(),
     ).toEqual([]);
-    await native("session-start");
-    const fresh = page.parse(
-      await runtime.invoke("agent", {
-        command: "activity",
-        operation: "list",
-        id: registered.runId,
-      }),
+    expect(await Bun.file(database).text()).not.toContain("TASK-SENTINEL");
+
+    const readTotals = () => inspect("totals", { run: registered.runId });
+    const beforeFault = await readTotals();
+    const textDir = `${database}.text`;
+    await rename(textDir, `${textDir}.hidden`);
+    await writeFile(textDir, "fixture blocker");
+    expect(await readTotals()).toEqual(beforeFault);
+    expect(await inspect("show", { event: failed.sequence })).toMatchObject({
+      event: { summary: "", text: { state: "unavailable" } },
+    });
+    expect(await runtime.invoke("work", { command: "list" })).toMatchObject({ total: 0 });
+    expect(await inspect("redact", { events: [failed.sequence] })).toMatchObject({
+      outcomes: [{ event: failed.sequence, outcome: "hidden-erase-pending" }],
+    });
+    await rm(textDir);
+    await rename(`${textDir}.hidden`, textDir);
+    expect(await inspect("show", { event: failed.sequence, maxBytes: 4096 })).toMatchObject({
+      event: { summary: "", text: { state: "redacted" } },
+      body: null,
+    });
+    expect(await inspect("show", { event: same.sequence })).toMatchObject({
+      event: { text: { state: "stored" } },
+    });
+    const redactedTotals = await readTotals();
+    expect(redactedTotals).not.toEqual(beforeFault);
+
+    clock.advance(start + 8 * day);
+    expect(await inspect("list")).toMatchObject({ events: [] });
+    expect(await inspect("list", { run: registered.runId })).toMatchObject({
+      events: [
+        { sequence: session.sequence },
+        { sequence: left.sequence },
+        { sequence: right.sequence },
+        { sequence: openCall.sequence },
+        { sequence: failed.sequence },
+        { sequence: same.sequence },
+      ],
+    });
+    clock.advance(start + 89 * day);
+    expect(await inspect("show", { event: same.sequence })).toMatchObject({
+      event: { text: { state: "stored" } },
+    });
+    clock.advance(start + 90 * day);
+    expect(await inspect("show", { event: same.sequence, maxBytes: 4096 })).toMatchObject({
+      event: { text: { state: "expired" } },
+      body: null,
+    });
+    expect(await readTotals()).toEqual(redactedTotals);
+    expect(
+      runtime.graph.edge(full.stream.id, registered.runId, runActivityRelations.run),
+    ).not.toBeNull();
+    await runtime.stop();
+    runtime = new Runtime({ database, clock, processes });
+    await open(120 * day);
+    expect(await inspect("show", { event: same.sequence })).toMatchObject({
+      event: { text: { state: "expired" } },
+    });
+    await runtime.stop();
+    clock.advance(start + 91 * day);
+    runtime = new Runtime({ database, clock, processes });
+    await open(90 * day, true);
+    await waitUntil(
+      async () =>
+        z.object({ status: z.string() }).parse(await inspect("show", { event: same.sequence }))
+          .status === "no-longer-retained",
     );
-    expect(fresh.stream.id).not.toBe(first.stream.id);
-    expect(fresh.stream.expiredAt).toBeNull();
+    expect(await inspect("show", { event: same.sequence + 100 })).toEqual({ status: "unknown" });
+    expect(await readTotals()).toEqual(redactedTotals);
+    await native("metadata", [endCall("right", incident)], replay);
+    expect(await inspect("status")).toMatchObject({ lateRefusals: 1 });
     expect(runtime.errors).toEqual([]);
   } finally {
     await runtime.stop();
     await rm(dir, { recursive: true, force: true });
   }
+}, 25_000);
+
+test("a task ID discovers every served invocation on days 8 and 89", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "botlake-task-activity-"));
+  const start = Date.UTC(2026, 0, 1);
+  const day = 86_400_000;
+  const clock = new ManualClock(start);
+  const facts = new Map<string, ProcessFact>();
+  const stdout = join(dir, "stdout");
+  const stderr = join(dir, "stderr");
+  await Bun.write(stdout, "");
+  await Bun.write(stderr, "synthetic result");
+  const custody: Processes = {
+    listOwned: async () => [...facts.values()],
+    launch: async ({ owner, key }) => {
+      const fact = {
+        owner,
+        key,
+        handle: key,
+        phase: "running",
+        output: { stdout_ref: stdout, stderr_ref: stderr },
+      } as const;
+      facts.set(key, fact);
+      return fact;
+    },
+    get: unavailable,
+    cancel: unavailable,
+    acknowledge: unavailable,
+  };
+  const runtime = new Runtime({ database: join(dir, "world.db"), clock, processes: custody });
+  const op = (record: object) => runtime.invoke("agent", record);
+  try {
+    await runtime.start([identity(), work({ repos: ["fixture-repo"] }), agents()]);
+    const id = z.object({ id: z.string() });
+    const task = id.parse(
+      await runtime.invoke("work", {
+        command: "create",
+        purpose: "implementation",
+        title: "Synthetic investigation",
+        by: "fixture",
+        repos: ["fixture-repo"],
+      }),
+    ).id;
+    const runs = [];
+    for (const label of ["first", "second"]) {
+      const runId = id.parse(
+        await op({ command: "start", seat: "pi", cwd: dir, prompt: "synthetic", target: task }),
+      ).id;
+      await op({ command: "reconcile" });
+      const invocation = z
+        .string()
+        .parse(runtime.graph.show(runId).attributes[agentAttributes.invocation]);
+      await op({
+        command: "native",
+        provider: "pi",
+        nativeSessionId: label,
+        runId,
+        invocation,
+        event: "metadata",
+        cwd: dir,
+        capture: {
+          version: 1,
+          id: crypto.randomUUID(),
+          observedAt: label === "first" ? start - 3_600_000 : start,
+        },
+        activity: [
+          {
+            kind: "message",
+            role: "assistant",
+            summary: "",
+            text: {
+              kind: "whole",
+              value: `synthetic ${label}`,
+              offeredBytes: 10 + label.length,
+              capturedBytes: 10 + label.length,
+            },
+          },
+        ],
+      });
+      runs.push(runId);
+      if (label === "first") {
+        const key = `${runId}/${invocation}`;
+        const fact = facts.get(key);
+        if (fact === undefined) throw new Error("First fixture run did not launch");
+        facts.set(key, { ...fact, phase: "terminal", exit: { code: 1, signal: null } });
+        await op({ command: "reconcile" });
+      }
+    }
+    await waitUntil(
+      async () =>
+        z
+          .object({ queued: z.number() })
+          .parse(await op({ command: "activity", operation: "status" })).queued === 0,
+    );
+    for (const age of [8, 89]) {
+      clock.advance(start + age * day);
+      const list = await op({ command: "activity", operation: "list", task, field: "message" });
+      expect(list).toMatchObject({
+        stream: null,
+        nextCursor: null,
+        events: [
+          { summary: "synthetic first", source: { run: runs[0], audience: "agent" } },
+          { summary: "synthetic second", source: { run: runs[1], audience: "agent" } },
+        ],
+      });
+      const events = z.object({ events: z.array(detail) }).parse(list).events;
+      for (const { sequence } of events)
+        expect(await op({ command: "activity", operation: "show", event: sequence })).toMatchObject(
+          { stream: { tasks: [task], repo: "fixture-repo" }, event: { text: { state: "stored" } } },
+        );
+      const buckets = z
+        .object({
+          events: z.array(
+            z.object({
+              run: z.string(),
+              repo: z.string(),
+              tasks: z.array(z.string()),
+              events: z.number(),
+            }),
+          ),
+        })
+        .parse(await op({ command: "activity", operation: "totals", task })).events;
+      expect(buckets).toEqual(
+        runs.map((run) => ({ run, tasks: [task], repo: "fixture-repo", events: 1 })),
+      );
+      const streams = runtime.graph.db
+        .query<{ started_at: number; last_observed_at: number }, [string]>(sql`
+        SELECT started_at, last_observed_at FROM run_activity WHERE run_id = ?
+      `)
+        .all(runs[0] ?? "");
+      expect(streams).toEqual([{ started_at: start - 3_600_000, last_observed_at: start }]);
+    }
+  } finally {
+    await runtime.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
 });
+
+async function waitUntil(check: () => Promise<boolean>): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (await check()) return;
+    await Bun.sleep(20);
+  }
+  throw new Error("Activity fixture did not settle");
+}
 
 testExternalSession(
   "removes standalone empty history on shutdown",
@@ -481,6 +671,13 @@ testExternalSession(
     });
     await native("agent-end");
     await native("session-end");
+    await waitUntil(
+      async () =>
+        z
+          .object({ queued: z.number() })
+          .parse(await runtime.invoke("agent", { command: "activity", operation: "status" }))
+          .queued === 0,
+    );
     const earlier = await list(opened.runId);
 
     expect(await native("session-start")).toEqual(opened);
@@ -616,6 +813,14 @@ testExternalSession("retains usage reported only at shutdown", async ({ runtime,
 
 test("packed native plugins report tools, visible message excerpts and harness-reported usage through the public CLI", async () => {
   const host = await system();
+  const settled = () =>
+    waitUntil(
+      async () =>
+        z
+          .object({ queued: z.number() })
+          .parse(await host.cli(["--workspace", "activity", "agent", "activity", "status"]))
+          .queued === 0,
+    );
   try {
     const workspace = await host.workspace("activity", [
       "@botlake/extension-identity",
@@ -734,6 +939,7 @@ test("packed native plugins report tools, visible message excerpts and harness-r
       expect(
         await Bun.file(join(state, `${provider}-dialogue`, `${nativeSessionId}.jsonl`)).text(),
       ).toContain(submitted);
+      await settled();
       const preview = await host.cli(["--workspace", "activity", "agent", "activity", "peek", id]);
       const message = z
         .object({
@@ -843,6 +1049,7 @@ test("packed native plugins report tools, visible message excerpts and harness-r
         ]);
       }
       await send("SessionEnd");
+      await settled();
       const recorded = page.parse(
         await host.cli(["--workspace", "activity", "agent", "activity", "list", id]),
       );
@@ -869,7 +1076,7 @@ test("packed native plugins report tools, visible message excerpts and harness-r
         recorded.events.find((event) => event.kind === "tool-ended" && event.callId === "a")
           ?.outcome,
       ).toBe("failed");
-      // A failure keeps the tail of what the call returned; a success keeps its command.
+      // An error keeps its tail. Legacy completion only reports the command again, not output.
       const failed = recorded.events.find(
         (event) => event.kind === "tool-ended" && event.callId === "a",
       );
@@ -878,7 +1085,7 @@ test("packed native plugins report tools, visible message excerpts and harness-r
       expect(failed?.truncated).toBe(true);
       expect(
         recorded.events.find((event) => event.kind === "tool-ended" && event.callId === "ok"),
-      ).toMatchObject({ outcome: "completed", summary: "echo fine" });
+      ).toMatchObject({ outcome: "completed", summary: "" });
       if (provider === "claude")
         expect(
           recorded.events.find(
@@ -932,6 +1139,7 @@ await emit("agent_end");await emit("session_shutdown");`,
       .parse(JSON.parse((await run(["bun", piHost])).trim()) as unknown);
     const id = sessionIdentity({ provider: "pi", nativeSessionId: "pi-activity" });
     expect(piOutput).toEqual({ actor: id, model: "fixture/model", effort: "high" });
+    await settled();
     const pi = peek.parse(
       await host.cli([
         "--workspace",
@@ -1014,7 +1222,7 @@ function testExternalSession(
     const clock = new ManualClock(1000);
     const runtime = new Runtime({ database: join(dir, "lake.sqlite"), clock, processes });
     try {
-      await runtime.start([identity(), agents({ activity: { retentionMs: 100 } })]);
+      await runtime.start([identity(), agents()]);
       await verify({
         runtime,
         native: async (event, details) =>

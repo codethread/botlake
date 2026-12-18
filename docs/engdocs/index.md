@@ -4,6 +4,9 @@
 - [Roll back a CLI release](cli-release.md)
 - [Replace or recover a source-linked lake](core-cutover.md)
 - [Measure plugin start-up cost](plugin-startup.md)
+- [Activity retention requirements](activity-retention.md)
+- [Move a lake to Activity retention](activity-cutover.md)
+- [Rehearse stopped Activity migration](activity-migration-trial.md)
 
 ## Decisions
 
@@ -20,3 +23,4 @@
 - [11. Extensions have two authoring APIs](adr/0011-two-extension-apis.md)
 - [12. Tasks name their repositories from a lake's catalog](adr/0012-task-repositories.md)
 - [13. Work records results by purpose, not in generic notes](adr/0013-purpose-specific-work-records.md)
+- [14. Activity keeps text in daily files and totals in the main database](adr/0014-activity-retention.md)

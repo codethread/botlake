@@ -4,6 +4,10 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+[Agents](extensions/agents/README.md#run-activity) stores Activity text separately from daily measurements and exposes bounded incident reads, text search, redaction, totals and store status. Await the Promise from `readActivity` outside graph transactions. The old excerpt schema requires a stopped, verified migration. Follow the [cutover guide](docs/engdocs/activity-cutover.md) before upgrading. Physical removal is off by default.
+
+The [native-session protocol](packages/native-session/README.md#activity-capture-v1) adds versioned Activity observations. With a compatible lake, the identity plugins send bounded tool inputs, offered results and visible messages. Without a valid acknowledgement they retry once without nonempty text. Older lakes still receive the original excerpts. The supervisor and Core raise their inbound request limit to 16 MiB of encoded data. Response limits are unchanged.
+
 ## 0.18.0
 
 `bl cron run JOB` queues one occurrence of a configured [Cron](extensions/cron/README.md) job immediately, without moving its schedule. It records a `JOB/run-<ms>` occurrence in `bl cron history` and follows the job's overlap and retry policies. Code that uses `Cron` gains `run({ job })`.
