@@ -287,6 +287,88 @@ test("cron overlap and retry outcomes retain occurrence IDs and attempt evidence
   });
 });
 
+test("cron records a failure across host sleep as slept, without retrying, and runs once on blind clocks", async () => {
+  const rows = z.compile(
+    z.array(z.object({ attempt: z.number(), status: z.string(), error: z.string().nullable() })),
+  );
+  const outcome = async (
+    observe: boolean,
+    retry: { attempts: number; delayMs: number },
+    action: (clock: ManualClock) => Promise<void>,
+  ) => {
+    const clock = new ManualClock(0);
+    // Without observation, a clock that cannot see sleep but shares the runtime's timers.
+    const blind = { now: () => clock.now(), arm: clock.arm.bind(clock) };
+    let runs = 0;
+    let service: Cron | undefined;
+    const extension: Extension = {
+      name: "jobs",
+      activate(ctx) {
+        service = new Cron(
+          observe
+            ? ctx
+            : new Proxy(ctx, {
+                get: (target, key) => {
+                  const value: unknown = key === "clock" ? blind : Reflect.get(target, key);
+                  return value;
+                },
+              }),
+          [defineJob({ id: "job", action: "job", schedule: { everyMs: 10000 }, retry })],
+          {
+            job: async () => {
+              runs++;
+              await action(clock);
+            },
+          },
+        );
+        ctx.resource(service);
+      },
+    };
+    let history: unknown[] = [];
+    let page: unknown;
+    await world([extension], clock, async (runtime) => {
+      clock.advance(10000);
+      await runtime.drain();
+      await service?.drain();
+      clock.advance(16000);
+      await runtime.drain();
+      await service?.drain();
+      history = service?.history("job") ?? [];
+      page = service?.historyPage({ job: "job", details: true });
+    });
+    return { runs, first: rows.parse(history)[0], page };
+  };
+
+  const slept = await outcome(true, { attempts: 2, delayMs: 500 }, async (clock) => {
+    clock.suspend(5000);
+    throw new Error("ssh: connect to host github.com: Operation timed out");
+  });
+  expect(slept).toMatchObject({
+    runs: 1,
+    first: { attempt: 1, status: "slept" },
+    page: { items: [{ status: "slept" }] },
+  });
+  expect(slept.first?.error).toContain("Host slept for at least 5s while this ran: ssh: connect");
+  expect(
+    await outcome(false, { attempts: 0, delayMs: 500 }, async () => {
+      throw new Error("offline");
+    }),
+  ).toMatchObject({
+    runs: 1,
+    first: {
+      attempt: 1,
+      status: "failed",
+      error: "Error: offline (This clock does not observe host sleep)",
+    },
+  });
+  // An unprintable rejection still settles the row instead of leaving it running.
+  expect(
+    await outcome(true, { attempts: 0, delayMs: 500 }, async () => {
+      throw Object.create(null);
+    }),
+  ).toMatchObject({ runs: 1, first: { status: "failed", error: "[object Object]" } });
+});
+
 test("missed-run policies tolerate timer jitter and namespaced jobs do not overlap each other", async () => {
   const clock = new ManualClock(0);
   const gate = Promise.withResolvers<void>();

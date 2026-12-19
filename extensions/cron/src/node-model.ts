@@ -48,7 +48,7 @@ const occurrenceSchema = z.compile(
     id: z.string(),
     job: z.string(),
     scheduled_at: z.number(),
-    status: z.enum(["pending", "running", "succeeded", "failed", "skipped"]),
+    status: z.enum(["pending", "running", "succeeded", "failed", "slept", "skipped"]),
     attempt: z.number(),
     retry_at: z.number().nullable(),
     result: z.string().nullable(),

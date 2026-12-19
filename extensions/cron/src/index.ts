@@ -8,6 +8,7 @@ import {
   type Context,
   type Extension,
 } from "@botlake/core";
+import { awake, SleptThrough, SuspensionUnsupported } from "@botlake/core/promise";
 import { CronExpressionParser } from "cron-parser";
 import { z } from "zod";
 
@@ -482,38 +483,90 @@ export class Cron {
   }
 
   private async execute(job: Job, occurrence: Occurrence): Promise<void> {
-    try {
-      const action = this.actions[job.action];
-      if (action === undefined) throw new Fault("dependency", `Unknown action ${job.action}`);
+    const outcome = await this.attempt(job, occurrence);
+    if (outcome.ok)
+      try {
+        this.ctx.graph.db
+          .query(sql`
+            UPDATE cron_occurrences
+            SET status = 'succeeded',
+                result = ?,
+                error = NULL
+            WHERE id = ?
+          `)
+          .run(encode(outcome.result ?? null), occurrence.id);
+        return;
+      } catch (error) {
+        this.fail(job, occurrence, { ok: false, error, slept: false, note: "" });
+        return;
+      }
+    this.fail(job, occurrence, outcome);
+  }
 
-      const result = await action(this.ctx, occurrence);
-      this.ctx.graph.db
-        .query(sql`
-          UPDATE cron_occurrences
-          SET status = 'succeeded',
-              result = ?,
-              error = NULL
-          WHERE id = ?
-        `)
-        .run(encode(result ?? null), occurrence.id);
+  /** Run the action once and settle its outcome; only the action's own failure can be slept. */
+  private async attempt(job: Job, occurrence: Occurrence): Promise<Outcome> {
+    const action = this.actions[job.action];
+    if (action === undefined)
+      return {
+        ok: false,
+        error: new Fault("dependency", `Unknown action ${job.action}`),
+        slept: false,
+        note: "",
+      };
+    let started = false;
+    let note = "";
+    const run = async () => {
+      started = true;
+      return action(this.ctx, occurrence);
+    };
+    try {
+      const result = await awake(this.ctx.clock, run).catch(async (error: unknown) => {
+        // awake refuses before running when sleep is unobservable: run once, unmeasured.
+        if (!(error instanceof SuspensionUnsupported) || started) throw error;
+        note = ` (${error.message})`;
+        return run();
+      });
+      return { ok: true, result };
     } catch (error) {
-      const retry = occurrence.attempt <= job.retry.attempts;
-      this.ctx.graph.db
-        .query(sql`
-          UPDATE cron_occurrences
-          SET status = ?,
-              retry_at = ?,
-              error = ?
-          WHERE id = ?
-        `)
-        .run(
-          retry ? "pending" : "failed",
-          retry ? this.ctx.clock.now() + job.retry.delayMs : null,
-          String(error),
-          occurrence.id,
-        );
+      return { ok: false, error, slept: error instanceof SleptThrough, note };
     }
   }
+
+  private fail(job: Job, occurrence: Occurrence, outcome: Extract<Outcome, { ok: false }>): void {
+    // A failure the host slept through ends the occurrence; the next one is its retry.
+    const retry = !outcome.slept && occurrence.attempt <= job.retry.attempts;
+    this.ctx.graph.db
+      .query(sql`
+        UPDATE cron_occurrences
+        SET status = ?,
+            retry_at = ?,
+            error = ?
+        WHERE id = ?
+      `)
+      .run(
+        outcome.slept ? "slept" : retry ? "pending" : "failed",
+        retry ? this.ctx.clock.now() + job.retry.delayMs : null,
+        describe(outcome.error) + outcome.note,
+        occurrence.id,
+      );
+  }
+}
+
+type Outcome =
+  | { ok: true; result: Json | void }
+  | { ok: false; error: unknown; slept: boolean; note: string };
+
+/** A history line for any thrown value, and it never throws, so the row always settles. */
+function describe(error: unknown): string {
+  const lines = [() => String(error), () => Object.prototype.toString.call(error)];
+  for (const line of lines) {
+    try {
+      return line();
+    } catch {
+      // Try the next, plainer line.
+    }
+  }
+  return `Unprintable ${typeof error}`;
 }
 
 export function cron(options: { jobs: Job[]; actions: Record<string, Action> }): Extension {
