@@ -2,6 +2,8 @@
 
 This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.md) is separate.
 
+## Unreleased
+
 ## 0.20.0
 
 Core can tell whether the host slept while work ran. `awake(clock, work)`, from `@botlake/core` as an Effect and from `@botlake/core/promise` taking a callback, runs work once. A failure becomes `SleptThrough` (`sleptMs`, `cause`) only when kernel clocks prove the host slept during it. Otherwise the failure is unchanged. Pass `ctx.clock`. On hosts or clocks that cannot observe sleep, it fails with `SuspensionUnsupported` without running the work. macOS is supported; Linux is not yet. `ManualClock.suspend(ms)` simulates a sleep in tests. `Clock` gains an optional member, so existing clocks still compile. See [ADR 15](docs/engdocs/adr/0015-host-sleep-evidence.md).
