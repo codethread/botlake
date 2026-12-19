@@ -367,6 +367,14 @@ test("cron records a failure across host sleep as slept, without retrying, and r
       throw Object.create(null);
     }),
   ).toMatchObject({ runs: 1, first: { status: "failed", error: "[object Object]" } });
+  const revoked = Proxy.revocable({}, {});
+  revoked.revoke();
+  expect(
+    await outcome(false, { attempts: 0, delayMs: 500 }, async () => {
+      // Inspecting this value reaches a revoked proxy, so instanceof and String both throw.
+      throw Object.create(revoked.proxy);
+    }),
+  ).toMatchObject({ runs: 1, first: { status: "failed" } });
 });
 
 test("missed-run policies tolerate timer jitter and namespaced jobs do not overlap each other", async () => {

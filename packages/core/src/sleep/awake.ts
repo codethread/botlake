@@ -80,7 +80,11 @@ function seconds(ms: number): string {
 /** Never throws: a getter or a revoked proxy must not stop the failure being classified. */
 function describe(cause: unknown): string {
   const lines = [
-    () => (cause instanceof Error ? cause.message : String(cause)),
+    () => {
+      // A message can be any value at runtime, such as a symbol, which interpolation rejects.
+      const message: unknown = cause instanceof Error ? cause.message : cause;
+      return String(message);
+    },
     () => Object.prototype.toString.call(cause),
   ];
   for (const line of lines) {

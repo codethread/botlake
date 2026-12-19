@@ -522,13 +522,13 @@ export class Cron {
     try {
       const result = await awake(this.ctx.clock, run).catch(async (error: unknown) => {
         // awake refuses before running when sleep is unobservable: run once, unmeasured.
-        if (!(error instanceof SuspensionUnsupported) || started) throw error;
+        if (started || !isInstance(error, SuspensionUnsupported)) throw error;
         note = ` (${error.message})`;
         return run();
       });
       return { ok: true, result };
     } catch (error) {
-      return { ok: false, error, slept: error instanceof SleptThrough, note };
+      return { ok: false, error, slept: isInstance(error, SleptThrough), note };
     }
   }
 
@@ -555,6 +555,15 @@ export class Cron {
 type Outcome =
   | { ok: true; result: Json | void }
   | { ok: false; error: unknown; slept: boolean; note: string };
+
+/** Never throws: an uninspectable rejection, such as a revoked proxy, is an ordinary failure. */
+function isInstance<T>(value: unknown, type: abstract new (...args: never[]) => T): value is T {
+  try {
+    return value instanceof type;
+  } catch {
+    return false;
+  }
+}
 
 /** A history line for any thrown value, and it never throws, so the row always settles. */
 function describe(error: unknown): string {

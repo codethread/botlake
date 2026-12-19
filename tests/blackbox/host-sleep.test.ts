@@ -120,6 +120,13 @@ test("the Promise form rejects with the caller's own value, whatever it is", asy
     throw hostile;
   }).catch((error: unknown) => error);
   expect(classified instanceof SleptThrough && classified.cause).toBe(hostile);
+
+  const symbolic = Object.assign(new Error(), { message: Symbol("odd") });
+  const coerced = await awakePromise(clock, async () => {
+    clock.suspend(1_000);
+    throw symbolic;
+  }).catch((error: unknown) => error);
+  expect(coerced instanceof SleptThrough && coerced.cause).toBe(symbolic);
 });
 
 test("an unobservable clock refuses before running the work", async () => {
