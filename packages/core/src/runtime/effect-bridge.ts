@@ -18,6 +18,14 @@ export function runLakeEffect<A, E>(work: Effect.Effect<A, E>, signal?: AbortSig
   });
 }
 
+/** Reject with the typed failure exactly as the work produced it, unwrapping nothing. */
+export function runExactEffect<A, E>(work: Effect.Effect<A, E>): Promise<A> {
+  return Effect.runPromiseExit(work).then((exit) => {
+    if (Exit.isSuccess(exit)) return exit.value;
+    throw Cause.squash(exit.cause);
+  });
+}
+
 /** The Promise facade preserves the external caller's abort reason, not Effect's interrupt marker. */
 export async function runSignalledLakeEffect<A, E>(
   work: Effect.Effect<A, E>,

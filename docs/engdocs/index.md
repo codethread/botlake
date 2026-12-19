@@ -24,3 +24,4 @@
 - [12. Tasks name their repositories from a lake's catalog](adr/0012-task-repositories.md)
 - [13. Work records results by purpose, not in generic notes](adr/0013-purpose-specific-work-records.md)
 - [14. Activity keeps text in daily files and totals in the main database](adr/0014-activity-retention.md)
+- [15. Core reads host sleep from kernel clocks through `bun:ffi`](adr/0015-host-sleep-evidence.md)

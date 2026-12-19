@@ -1,4 +1,5 @@
 import type { StandardJSONSchemaV1, StandardSchemaV1 } from "@standard-schema/spec";
+import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
 import * as JsonSchema from "effect/JsonSchema";
 import * as Predicate from "effect/Predicate";
@@ -11,7 +12,7 @@ import { Fault } from "./core/json.ts";
 import type { Mutation } from "./core/store.ts";
 import type { Command } from "./runtime/command-line.ts";
 import type { Processes } from "./runtime/context.ts";
-import { isStream, runSignalledLakeEffect } from "./runtime/effect-bridge.ts";
+import { isStream, runExactEffect, runSignalledLakeEffect } from "./runtime/effect-bridge.ts";
 import type { EventData, EventHandle } from "./runtime/event-delivery.ts";
 import {
   selectExtension,
@@ -51,6 +52,9 @@ import { projectPeerCustody, type PromisePeers } from "./runtime/peer-custody-co
 import { asyncIteratorContext, enterProjectedPromise } from "./runtime/service-projection.ts";
 import { standardSchemaFault } from "./runtime/standard-schema.ts";
 import type { ReadTx, Settled, Tx } from "./runtime/transaction.ts";
+import { awake as nativeAwake, SleptThrough } from "./sleep/awake.ts";
+import { SuspensionUnsupported } from "./sleep/evidence.ts";
+import type { Clock } from "./wakes/clock.ts";
 import { makeWake, type WakeDefinition } from "./wakes/definition.ts";
 
 export { withLegacyContext } from "./compat-r1.ts";
@@ -58,6 +62,33 @@ export { Fault, isFault } from "./core/json.ts";
 export { optional } from "./runtime/extension-definition.ts";
 export type { Host, Outcome } from "./runtime/extension-work.ts";
 export type { ReadTx, Tx } from "./runtime/transaction.ts";
+export { SleptThrough, SuspensionUnsupported };
+
+/**
+ * Run work once and say whether a failure happened across host sleep. Success passes through.
+ * A rejection becomes `SleptThrough` only when kernel clocks prove the host slept while the work
+ * ran; otherwise the work's own rejection stands, unchanged. Nothing is interrupted.
+ * Rejects with `SuspensionUnsupported`, before calling `work`, when sleep is unobservable.
+ */
+export function awake<A>(clock: Clock, work: () => Promise<A>): Promise<A> {
+  const attempt = Effect.tryPromise({
+    try: work,
+    catch: (rejection) => new Rejected({ rejection }),
+  });
+  return runExactEffect(
+    nativeAwake(clock, attempt).pipe(
+      // Reject with the caller's own value, never a wrapper around it.
+      Effect.mapError((error) => {
+        if (error instanceof Rejected) return error.rejection;
+        if (error instanceof SleptThrough && error.cause instanceof Rejected)
+          return new SleptThrough(error.sleptMs, error.cause.rejection);
+        return error;
+      }),
+    ),
+  );
+}
+
+class Rejected extends Data.TaggedError("Rejected")<{ readonly rejection: unknown }> {}
 
 export interface Call extends NativeCall {
   /** Aborts with the request's reason before the iterator is closed. */

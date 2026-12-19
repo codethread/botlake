@@ -66,6 +66,8 @@ export type { Bin } from "./runtime/executables.ts";
 export { ManualClock, systemClock } from "./runtime/clock.ts";
 
 export type { Clock } from "./runtime/clock.ts";
+export { awake, SleptThrough } from "./sleep/awake.ts";
+export { SuspensionUnsupported } from "./sleep/evidence.ts";
 export { configJsonSchema, workspaceSchema } from "./compat-r1.ts";
 export {
   createLake,
