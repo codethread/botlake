@@ -1,6 +1,6 @@
 {
   "name": "@botlake/extension-references",
-  "version": "0.19.2",
+  "version": "0.20.0",
   "description": "Source-owned node summaries and cross-lake subscriptions.",
   "license": "MIT",
   "repository": {
