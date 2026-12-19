@@ -9,7 +9,7 @@ import { builtCli, executables } from "./fixtures/executables.ts";
 import { install, requestLine, system } from "./fixtures/system.ts";
 
 interface CliResult {
-  code: number;
+  code: number | null;
   stdout: string;
   stderr: string;
 }

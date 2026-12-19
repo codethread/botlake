@@ -1,4 +1,5 @@
 recipes:
+  - bun
   - bun-monorepo
   - oxlint
   - oxfmt

@@ -44,7 +44,7 @@
     "@codethread/cli-changelog": "github:codethread/cli-changelog#c457e0a28686ce6349ce0956b1375635d53148d8",
     "@codethread/skillbox": "0.8.0",
     "@effect/tsgo": "0.76.2",
-    "@types/bun": "^1.4.5",
+    "@types/bun": "^1.5.0",
     "@types/react": "^19",
     "effect": "4.2.0",
     "husky": "^9.1.7",
@@ -69,7 +69,7 @@
     ],
     "*.{json,jsonc,json5,md,markdown,mdx,yml,yaml,toml}": "oxfmt --write"
   },
-  "packageManager": "bun@1.4.5",
+  "packageManager": "bun@1.5.0",
   "patchedDependencies": {
     "xstate@5.33.3": "patches/xstate@5.33.3.patch"
   }

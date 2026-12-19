@@ -729,7 +729,7 @@ test("static priming appends operation guidance and validates configured targets
     const dir = await mkdtemp(join(tmpdir(), "botlake-priming-invalid-"));
     const runtime = new Runtime({ database: join(dir, "world.db") });
     try {
-      expect(runtime.start([priming({ [target]: "invalid" }), operations])).rejects.toThrow(
+      await expect(runtime.start([priming({ [target]: "invalid" }), operations])).rejects.toThrow(
         `Priming target is not a CLI-visible operation: ${target}`,
       );
     } finally {
@@ -741,7 +741,7 @@ test("static priming appends operation guidance and validates configured targets
   const dir = await mkdtemp(join(tmpdir(), "botlake-priming-duplicate-"));
   const runtime = new Runtime({ database: join(dir, "world.db") });
   try {
-    expect(
+    await expect(
       runtime.start([priming({ author: "one" }), priming({ both: () => "two" }), operations]),
     ).rejects.toThrow("Duplicate extension: @botlake/core/priming");
   } finally {

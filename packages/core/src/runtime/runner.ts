@@ -7,7 +7,6 @@ import * as Exit from "effect/Exit";
 import * as Stream from "effect/Stream";
 
 import { Fault } from "../core/json.ts";
-import { listenUnix } from "./bun-unix-http.ts";
 import { failureValue, runLakeEffect } from "./effect-bridge.ts";
 import {
   failure,
@@ -128,43 +127,52 @@ process.exit(
 
 function listen(launch: Launch, dispatch: Dispatch) {
   return Effect.sync(() => {
-    const listener = listenUnix(launch.socket, (request) => {
-      if (request.method !== "POST" || new URL(request.url).pathname !== "/v1/invoke")
-        return Response.json(failure(new Fault("request", "Unknown lake endpoint")), {
-          status: 404,
-        });
-      return runLakeEffect(
-        Effect.gen(function* () {
-          const raw = yield* Stream.runFold(
-            readBytes(request.body),
-            () => ({ bytes: 0, chunks: [] as Uint8Array[] }),
-            (acc, chunk) => {
-              acc.bytes += chunk.byteLength;
-              if (acc.bytes > requestLimit)
-                throw new Fault(
-                  "request-too-large",
-                  `Invocation request exceeds ${requestLimit} bytes`,
-                );
-              acc.chunks.push(chunk);
-              return acc;
-            },
-          );
-          const input = yield* readInvocation(
-            new TextDecoder().decode(Buffer.concat(raw.chunks, raw.bytes)),
-          );
-          if (input.workspace !== launch.workspace || input.generation !== launch.generation)
-            throw new Fault("generation", "Invocation generation does not match the live lake");
-          const id = input.invocation_id ?? input.request_id;
-          const frames = dispatch(id, input, (frame) => standaloneFrame(id, frame), request.signal);
-          return new Response(Stream.toReadableStream(frames), {
-            headers: { "content-type": "application/x-ndjson" },
+    const listener = Bun.serve({
+      unix: launch.socket,
+      idleTimeout: 0,
+      fetch(request) {
+        if (request.method !== "POST" || new URL(request.url).pathname !== "/v1/invoke")
+          return Response.json(failure(new Fault("request", "Unknown lake endpoint")), {
+            status: 404,
           });
-        }).pipe(
-          Effect.catchCause((cause) =>
-            Effect.succeed(Response.json(failure(failureValue(cause)), { status: 400 })),
+        return runLakeEffect(
+          Effect.gen(function* () {
+            const raw = yield* Stream.runFold(
+              readBytes(request.body),
+              () => ({ bytes: 0, chunks: [] as Uint8Array[] }),
+              (acc, chunk) => {
+                acc.bytes += chunk.byteLength;
+                if (acc.bytes > requestLimit)
+                  throw new Fault(
+                    "request-too-large",
+                    `Invocation request exceeds ${requestLimit} bytes`,
+                  );
+                acc.chunks.push(chunk);
+                return acc;
+              },
+            );
+            const input = yield* readInvocation(
+              new TextDecoder().decode(Buffer.concat(raw.chunks, raw.bytes)),
+            );
+            if (input.workspace !== launch.workspace || input.generation !== launch.generation)
+              throw new Fault("generation", "Invocation generation does not match the live lake");
+            const id = input.invocation_id ?? input.request_id;
+            const frames = dispatch(
+              id,
+              input,
+              (frame) => standaloneFrame(id, frame),
+              request.signal,
+            );
+            return new Response(Stream.toReadableStream(frames), {
+              headers: { "content-type": "application/x-ndjson" },
+            });
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.succeed(Response.json(failure(failureValue(cause)), { status: 400 })),
+            ),
           ),
-        ),
-      );
+        );
+      },
     });
     return Effect.tryPromise((_signal) => listener.stop(true));
   });

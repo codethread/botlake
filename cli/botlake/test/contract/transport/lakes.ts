@@ -51,7 +51,6 @@ function parseSteer(value: unknown): Steer {
 }
 
 for (const socket of sockets) {
-  // @ts-expect-error Bun's Unix types omit idleTimeout: oven-sh/bun#46138.
   Bun.serve({
     unix: socket,
     idleTimeout: 0,

@@ -6,7 +6,6 @@ import * as FiberSet from "effect/FiberSet";
 import * as Schema from "effect/Schema";
 
 import { Fault } from "../core/json.ts";
-import { listenUnix } from "./bun-unix-http.ts";
 import { failureValue, runLakeEffect } from "./effect-bridge.ts";
 import {
   decodeInvocation,
@@ -63,56 +62,59 @@ const serve = Effect.fnUntraced(function* (socket: string, botlakeSocket: string
 
   const listener = yield* Effect.acquireRelease(
     Effect.sync(() =>
-      listenUnix<Connection>(socket, {
-        open(client) {
-          client.data = {
-            decoder: new TextDecoder(),
-            input: "",
-            inputBytes: 0,
-            handled: false,
-            closed: false,
-          };
-          client.timeout(10);
-        },
-        data(client, bytes) {
-          const data = client.data;
-          if (data.handled) return;
-          data.inputBytes += bytes.byteLength;
-          if (data.inputBytes > requestLimit) {
-            client.terminate();
-            return;
-          }
-          data.input += data.decoder.decode(bytes, { stream: true });
-          const newline = data.input.indexOf("\n");
-          if (newline < 0) return;
-          data.handled = true;
-          client.timeout(0);
-          const line = data.input.slice(0, newline);
-          data.input = "";
-          run(
-            handle(client, line).pipe(
-              Effect.catchCause((cause) =>
-                Effect.sync(() => {
-                  if (!data.closed)
-                    reply(client, { ok: false, error: failure(failureValue(cause), "host") });
-                }),
+      Bun.listen<Connection>({
+        unix: socket,
+        socket: {
+          open(client) {
+            client.data = {
+              decoder: new TextDecoder(),
+              input: "",
+              inputBytes: 0,
+              handled: false,
+              closed: false,
+            };
+            client.timeout(10);
+          },
+          data(client, bytes) {
+            const data = client.data;
+            if (data.handled) return;
+            data.inputBytes += bytes.byteLength;
+            if (data.inputBytes > requestLimit) {
+              client.terminate();
+              return;
+            }
+            data.input += data.decoder.decode(bytes, { stream: true });
+            const newline = data.input.indexOf("\n");
+            if (newline < 0) return;
+            data.handled = true;
+            client.timeout(0);
+            const line = data.input.slice(0, newline);
+            data.input = "";
+            run(
+              handle(client, line).pipe(
+                Effect.catchCause((cause) =>
+                  Effect.sync(() => {
+                    if (!data.closed)
+                      reply(client, { ok: false, error: failure(failureValue(cause), "host") });
+                  }),
+                ),
               ),
-            ),
-          );
-        },
-        drain: flush,
-        timeout(client) {
-          client.terminate();
-        },
-        error(client) {
-          client.terminate();
-        },
-        close(client) {
-          client.data.closed = true;
-          const exchange = client.data.exchange;
-          if (exchange === undefined) return;
-          release(exchange);
-          post(exchange.member, { kind: "cancel", dispatch: exchange.dispatch });
+            );
+          },
+          drain: flush,
+          timeout(client) {
+            client.terminate();
+          },
+          error(client) {
+            client.terminate();
+          },
+          close(client) {
+            client.data.closed = true;
+            const exchange = client.data.exchange;
+            if (exchange === undefined) return;
+            release(exchange);
+            post(exchange.member, { kind: "cancel", dispatch: exchange.dispatch });
+          },
         },
       }),
     ),
