@@ -17,7 +17,6 @@ export const publicPackages = [
   { directory: "extensions/diary", assets: ["src", "README.md", "LICENSE"] },
   { directory: "extensions/flags", assets: ["src", "README.md", "LICENSE"] },
   { directory: "extensions/identity", assets: ["src", "README.md", "LICENSE"] },
-  { directory: "extensions/lease", assets: ["src", "README.md", "LICENSE"] },
   { directory: "extensions/mail", assets: ["src", "README.md", "LICENSE"] },
   { directory: "extensions/mail-agents", assets: ["src", "README.md", "LICENSE"] },
   { directory: "extensions/mail-identity", assets: ["src", "README.md", "LICENSE"] },

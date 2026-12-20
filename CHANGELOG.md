@@ -4,6 +4,10 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ## Unreleased
 
+**Breaking: the runtime no longer ships `@botlake/extension-lease`.** Previously published versions remain on npm. Before upgrading, stop new claims, use `bl lease list` to find holders and have them finish and release their slots. Remove the `leases(...)` registration, its import and the package dependency, then restart the lake. Only then switch scripts from `bl lease` to a separate resource manager such as Qlock.
+
+Existing `lease_claims` and `lease_history` rows stay in SQLite. Without the extension, Botlake neither enforces those claims nor transfers them to another manager.
+
 ## 0.20.0
 
 Core can tell whether the host slept while work ran. `awake(clock, work)`, from `@botlake/core` as an Effect and from `@botlake/core/promise` taking a callback, runs work once. A failure becomes `SleptThrough` (`sleptMs`, `cause`) only when kernel clocks prove the host slept during it. Otherwise the failure is unchanged. Pass `ctx.clock`. On hosts or clocks that cannot observe sleep, it fails with `SuspensionUnsupported` without running the work. macOS is supported; Linux is not yet. `ManualClock.suspend(ms)` simulates a sleep in tests. `Clock` gains an optional member, so existing clocks still compile. See [ADR 15](docs/engdocs/adr/0015-host-sleep-evidence.md).

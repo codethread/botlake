@@ -11,7 +11,6 @@ minimumReleaseAgeExcludes = [
   "@botlake/extension-diary",
   "@botlake/extension-flags",
   "@botlake/extension-identity",
-  "@botlake/extension-lease",
   "@botlake/extension-mail",
   "@botlake/extension-mail-agents",
   "@botlake/extension-mail-identity",

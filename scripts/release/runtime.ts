@@ -17,9 +17,14 @@ const publishLimitMs = 60 * 60_000;
 export const runtime: Target = {
   name: "runtime",
   tagPrefix: "npm-v",
-  ships: publicPackages.flatMap(({ directory, assets }) =>
-    ["package.json", ...assets].map((asset) => `${directory}/${asset}`),
-  ),
+  ships: [
+    // Match deleted manifests too: retired packages are no longer in publicPackages.
+    ":(glob)packages/*/package.json",
+    ":(glob)extensions/*/package.json",
+    ...publicPackages.flatMap(({ directory, assets }) =>
+      assets.map((asset) => `${directory}/${asset}`),
+    ),
+  ],
   sourceOf: (_repo, release) => release.commit,
   missing: (origin) =>
     unreleasedEntry(git(["show", `${origin.main}:CHANGELOG.md`], origin.repo)) === ""

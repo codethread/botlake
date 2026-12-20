@@ -32,7 +32,6 @@
     "@botlake/extension-diary": "workspace:*",
     "@botlake/extension-flags": "workspace:*",
     "@botlake/extension-identity": "workspace:*",
-    "@botlake/extension-lease": "workspace:*",
     "@botlake/extension-mail": "workspace:*",
     "@botlake/extension-mail-agents": "workspace:*",
     "@botlake/extension-references": "workspace:*",
