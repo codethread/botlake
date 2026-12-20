@@ -2,7 +2,7 @@
 
 This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.md) is separate.
 
-## Unreleased
+## 0.21.0
 
 **Breaking: the runtime no longer ships `@botlake/extension-lease`.** Previously published versions remain on npm. Before upgrading, stop new claims, use `bl lease list` to find holders and have them finish and release their slots. Remove the `leases(...)` registration, its import and the package dependency, then restart the lake. Only then switch scripts from `bl lease` to a separate resource manager such as Qlock.
 
