@@ -20,7 +20,9 @@
     "lint-staged": "lint-staged",
     "prepare": "husky",
     "build:cli": "bun scripts/build-cli.ts",
-    "test": "bun test tests/blackbox --parallel --randomize",
+    "test": "bun run test:deadlines && bun run test:parallel",
+    "test:deadlines": "bun test tests/blackbox/native-activity-capture.test.ts tests/blackbox/mail-plugin.test.ts --randomize",
+    "test:parallel": "bun test tests/blackbox --parallel --randomize --path-ignore-patterns='**/native-activity-capture.test.ts' --path-ignore-patterns='**/mail-plugin.test.ts'",
     "test:compat": "bun scripts/test-compat.ts"
   },
   "devDependencies": {

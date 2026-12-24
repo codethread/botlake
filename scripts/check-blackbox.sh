@@ -37,7 +37,10 @@ set -m
 ) &
 quiet=$!
 
-timed blackbox bun run test
+# These hooks have real deadlines. macOS scans each new executable on first launch, one at a time,
+# so the binaries other tests build can hold a hook's child past its deadline. Run them alone.
+timed deadlines bun run test:deadlines
+timed blackbox bun run test:parallel
 timed compat bun run test:compat
 timed supervisor-contracts bash -c 'cd cli/botlake/test/contract && bun test --path-ignore-patterns=transport/quiet.test.ts'
 timed standalone-host bash cli/botlake/test/standalone-lake-host-contract.sh
