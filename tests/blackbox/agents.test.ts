@@ -1,13 +1,17 @@
 import { Database } from "bun:sqlite";
 import { test, expect } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdir, realpath } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { canonical } from "@botlake/core";
-import { agentAttributes } from "@botlake/extension-agents";
+import { canonical, ManualClock, Runtime, type ProcessFact, type Processes } from "@botlake/core";
+import { agentAttributes, agents } from "@botlake/extension-agents";
+import { batteries } from "@botlake/extension-batteries";
+import { identity } from "@botlake/extension-identity";
 import { z } from "zod";
 
+import { rejected } from "./assert.ts";
 import { system } from "./fixtures/system.ts";
 
 const status = z.compile(
@@ -295,6 +299,13 @@ if(prompt==="cancel"){setInterval(()=>{},1000);}else{console.log(JSON.stringify(
         agentAttributes.identity
       ],
     ).toBe(parentA.attributes[agentAttributes.identity]);
+    // Once the child settles, an active writer cannot be the reason for refusing a fork.
+    expect((await settle(childA.id)).attributes[agentAttributes.settled]).toBe(true);
+    const fork = await host.cli(
+      ["--workspace", workspace, "--json", "agent", "resume", parentA.id, "Fork"],
+      false,
+    );
+    expect(JSON.parse(z.string().parse(fork))).toMatchObject({ code: "resume" });
     const cancellable = status.parse(
       await host.bl("agents", "agent", {
         command: "start",
@@ -418,3 +429,148 @@ if(prompt==="cancel"){setInterval(()=>{},1000);}else{console.log(JSON.stringify(
     await host.close();
   }
 }, 60000);
+
+const launchFailure = { phase: "terminal", launch_failure: { message: "No executable" } } as const;
+
+test("a launch failure settles and can be retried", async () => {
+  await withRun(launchFailure, async (runtime, run) => {
+    expect(run).toMatchObject({ state: "failed", substatus: "launch", settled: true });
+    const { id } = run;
+    expect(await runtime.invoke("agent", { command: "retry", id })).toEqual({
+      id,
+      state: "running",
+      substatus: "pending",
+      settled: false,
+    });
+  });
+});
+
+test("a request ID prevents retry of an otherwise retryable launch failure", async () => {
+  await withRun({ ...launchFailure, requestId: "once" }, async (runtime, run) => {
+    expect(run).toMatchObject({ state: "failed", substatus: "launch", settled: true });
+    expect(await rejected(runtime.invoke("agent", { command: "retry", id: run.id }))).toMatchObject(
+      { code: "retry" },
+    );
+  });
+});
+
+test("an uncertain cancellation blocks retry and remains unsettled until exit is observed", async () => {
+  await withRun({ phase: "running" }, async (runtime, { id }, fact) => {
+    fact.phase = "terminal";
+    fact.cancellation = { reason: "cancel", stop: "uncertain" };
+    await runtime.invoke("agent", { command: "reconcile" });
+    const show = () => runtime.invoke("agent", { command: "show", id });
+    expect(await show()).toMatchObject({
+      state: "stopped",
+      substatus: "requested",
+      settled: false,
+    });
+    expect(await rejected(runtime.invoke("agent", { command: "retry", id }))).toMatchObject({
+      code: "retry",
+    });
+
+    fact.cancellation.stop = "observed";
+    fact.exit = { code: 1, signal: null };
+    await runtime.invoke("agent", { command: "reconcile" });
+    expect(await show()).toMatchObject({
+      state: "stopped",
+      substatus: "requested",
+      settled: true,
+      sessionId: "fixture",
+      errorAvailable: false,
+    });
+    expect(runtime.graph.show(id).attributes[agentAttributes.sessionConfirmed]).toBe(true);
+  });
+});
+
+test("terminal custody without an exit blocks retry until reconciliation observes the exit", async () => {
+  await withRun({ phase: "running" }, async (runtime, { id }, fact) => {
+    fact.phase = "terminal";
+    await runtime.invoke("agent", { command: "reconcile" });
+    const show = () => runtime.invoke("agent", { command: "show", id });
+    expect(await show()).toMatchObject({
+      state: "failed",
+      substatus: "reconciliation",
+      settled: false,
+    });
+    expect(await rejected(runtime.invoke("agent", { command: "retry", id }))).toMatchObject({
+      code: "retry",
+    });
+
+    fact.exit = { code: 0, signal: null };
+    await runtime.invoke("agent", { command: "reconcile" });
+    expect(await show()).toMatchObject({ state: "stopped", substatus: "completed", settled: true });
+  });
+});
+
+test("await agent-run-stopped distinguishes stopped runs from running ones", async () => {
+  await withRun({ phase: "running" }, async (runtime, _run, fact) => {
+    const probe = () =>
+      runtime.invoke("await", {
+        query: "agent-run-stopped",
+        minCount: 1,
+        timeoutSecs: 0,
+      });
+    expect(await probe()).toMatchObject({ reason: "timeout", count: 0 });
+    fact.phase = "terminal";
+    fact.exit = { code: 0, signal: null };
+    await runtime.invoke("agent", { command: "reconcile" });
+    expect(await probe()).toMatchObject({ reason: "satisfied", count: 1 });
+  });
+});
+
+// Supply custody facts to a real lake without relying on a process race to hide an exit.
+async function withRun(
+  { requestId, ...initial }: Pick<ProcessFact, "phase" | "launch_failure"> & { requestId?: string },
+  check: (runtime: Runtime, run: z.infer<typeof status>, fact: ProcessFact) => Promise<void>,
+) {
+  const dir = await mkdtemp(join(tmpdir(), "botlake-agents-"));
+  const output = { stdout_ref: join(dir, "stdout"), stderr_ref: join(dir, "stderr") };
+  const facts: ProcessFact[] = [];
+  const unavailable = async (): Promise<never> => {
+    throw new Error("Unexpected custody operation");
+  };
+  const processes: Processes = {
+    listOwned: async () => facts,
+    async launch({ owner, key }) {
+      const fact: ProcessFact = {
+        owner,
+        key,
+        handle: key,
+        output,
+        ...(facts.length === 0 ? initial : { phase: "running" }),
+      };
+      facts.push(fact);
+      return fact;
+    },
+    get: unavailable,
+    cancel: unavailable,
+    acknowledge: unavailable,
+  };
+  const runtime = new Runtime({
+    database: join(dir, "lake.sqlite"),
+    clock: new ManualClock(),
+    processes,
+  });
+  try {
+    await Bun.write(output.stdout_ref, JSON.stringify({ session_id: "fixture", result: "done" }));
+    await Bun.write(output.stderr_ref, "");
+    await runtime.start([batteries(), identity(), agents()]);
+    const run = status.parse(
+      await runtime.invoke("agent", {
+        command: "start",
+        seat: "claude",
+        cwd: dir,
+        prompt: "Start",
+        requestId,
+      }),
+    );
+    const [fact] = facts;
+    if (fact === undefined) throw new Error("Run did not launch");
+    await check(runtime, run, fact);
+    expect(runtime.errors).toEqual([]);
+  } finally {
+    await runtime.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+}
