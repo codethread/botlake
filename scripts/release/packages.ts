@@ -21,13 +21,6 @@ export const publicPackages = [
   { directory: "extensions/mail-agents", assets: ["src", "README.md", "LICENSE"] },
   { directory: "extensions/mail-identity", assets: ["src", "README.md", "LICENSE"] },
   { directory: "extensions/references", assets: ["src", "README.md", "LICENSE"] },
-  { directory: "extensions/work", assets: ["src", "README.md", "LICENSE"] },
-  { directory: "extensions/work-agents", assets: ["src", "README.md", "LICENSE"] },
-  { directory: "extensions/work-auto-bot", assets: ["src", "README.md", "LICENSE"] },
-  {
-    directory: "extensions/workflow",
-    assets: ["src", "examples", "README.md", "LICENSE"],
-  },
 ] as const;
 
 export function archiveName(name: string, version: string): string {

@@ -87,7 +87,7 @@ Waiting requires explicitly selected [Batteries](../batteries/README.md). Check 
 { "state": "stopped", "substatus": "requested", "settled": false }
 ```
 
-**Settled custody is not execution success or task completion.** Settlement includes failure/cancellation; `completed` indicates successful execution. Check `resultAvailable` and `errorAvailable`, then request `--show-result` or `--show-error` for exact text. `--show-prompt`, `--show-settings` and `--show-launch` expand the accepted instructions, frozen settings and launch specification independently. Closed/stopped alone proves neither settlement nor success. Uncertain custody blocks retry and assignment release; inactivity is not exit evidence.
+**Settled custody is not execution success or task completion.** Settlement includes failure/cancellation; `completed` indicates successful execution. Check `resultAvailable` and `errorAvailable`, then request `--show-result` or `--show-error` for exact text. `--show-prompt`, `--show-settings` and `--show-launch` expand the accepted instructions, frozen settings and launch specification independently. Closed/stopped alone proves neither settlement nor success. Uncertain custody blocks retry; inactivity is not exit evidence.
 
 ```sh
 bl agent list --state failed --limit 10
@@ -107,15 +107,13 @@ bl agent reconcile
 | reconcile | `{ reconciled: true }` means a pass ran, not that custody settled. |
 | list | `{ runs, total, nextOffset }`; follow `nextOffset` until null. Default 20, maximum 100; pages are not snapshots. |
 
-Accepted runs freeze resolved settings and prompt text across retry/resume. Flag changes affect new selection only. `--request-id` enables exact replay of the original accepted request, even if its alias is now disabled. External sessions have null substatus/settled and no managed stop authority. Run success never closes its task. `agent/stopped-at` records when custody settled for the invocation, independently of success; retry clears it. Consumers such as Mail calculate their own grace periods from that timestamp.
+Accepted runs freeze resolved settings and prompt text across retry/resume. Flag changes affect new selection only. `--request-id` enables exact replay of the original accepted request, even if its alias is now disabled. External sessions have null substatus/settled and no managed stop authority. Run success never closes its target. `agent/stopped-at` records when custody settled for the invocation, independently of success; retry clears it. Consumers such as Mail calculate their own grace periods from that timestamp.
 
 ### Automatic continuation integrations
 
 Typed consumers use `resumeAutomatically(id, prompt, requestId)` for automatic native continuation. It shares `resume`'s session verification, idempotent replay and one-child fence. Domain extensions can register synchronous `guardAutomaticContinuation(parent)` callbacks; they run in the admission transaction before a new automatic continuation. Explicit manual `resume` (including the CLI) does not invoke those policies. `sessionAvailable(id)` reads tracked session-writer custody; idle external turns still own their session.
 
 `recoverLaunch(id, prompt, requestId)` is a narrow automatic fresh-launch path: only settled preparation/launch failures with **no native session** qualify. It creates a new run with frozen settings/cwd and a `continues` edge, but no inherited identity/session. It invokes the same guards and cannot compete with an already accepted resume. Execution/session failures and cancellation do not qualify. This does not loosen generic `retry` or provide a CLI retry bypass. The `continues` relation therefore records both verified session resumption and explicit pre-session launch recovery; `agent/resumes` distinguishes them.
-
-[Work Auto Bot](../work-auto-bot/README.md) supplies its task eligibility and bounded policy through this seam. Agents itself installs no retry loop or Work policy.
 
 ## Working across repositories
 
@@ -128,9 +126,9 @@ bl --workspace OWNER await --query agent-run-settled --params '{"runId":"RUN_ID"
 bl --workspace OWNER agent activity peek RUN_ID
 ```
 
-`--workspace` selects the owner: seats, flags, prompts, custody, results and activity. `--cwd` changes only execution context and its native repository instructions; `OTHER_REPO` needs no lake. Targets must be original tasks in the owning lake, not imported references. Linked Git worktrees normally share their main checkout's lake.
+`--workspace` selects the owner: seats, flags, prompts, custody, results and activity. `--cwd` changes only execution context and its native repository instructions; `OTHER_REPO` needs no lake. Targets must be active nodes in the owning lake, not imported references. Linked Git worktrees normally share their main checkout's lake.
 
-Managed children receive the owner's absolute `BL_WORKSPACE`. Keep it intact: plain `bl`, `botlake lake`/`bin` and native reporting stay at the owner after `cd`. Explicit `--workspace OTHER` addresses another lake without relocating the run or its activity; cross-lake mutations do not create a local managed assignment binding.
+Managed children receive the owner's absolute `BL_WORKSPACE`. Keep it intact: plain `bl`, `botlake lake`/`bin` and native reporting stay at the owner after `cd`. Explicit `--workspace OTHER` addresses another lake without relocating the run or its activity.
 
 ### Execute and record at the destination
 
@@ -142,7 +140,7 @@ bl --workspace OWNER agent follow RUN_ID --from-workspace DEST
 bl --workspace DEST agent show RUN_ID
 ```
 
-Start `DEST` with its required extensions/seats first. Its configuration applies, including `BL_WORKSPACE=DEST` for the child. For task dependencies, use Work's [cross-lake links](../work/README.md#relationships); remote task closure affects readiness, not coordinator task completion.
+Start `DEST` with its required extensions/seats first. Its configuration applies, including `BL_WORKSPACE=DEST` for the child.
 
 Admission rejects a missing cwd or a non-directory parent path component with a typed `cwd` fault. No native session is relocated and no fresh worker is substituted. Automatic consumers such as Mail can report this expected admission refusal without failing lake activation; unexpected filesystem defects still propagate.
 

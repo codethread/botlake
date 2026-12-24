@@ -23,7 +23,6 @@
   },
   "dependencies": {
     "@botlake/extension-references": "workspace:^",
-    "@botlake/extension-work": "workspace:^",
     "@botlake/native-session": "workspace:^",
     "effect": "4.2.0",
     "gpt-tokenizer": "4.1.2",

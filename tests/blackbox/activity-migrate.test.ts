@@ -67,7 +67,7 @@ const legacySchema = `
   END;
 `;
 
-test("source-linked stopped fixture verifies Activity text, refuses unsafe targets and restores Work/Mail as a pair", async () => {
+test("source-linked stopped fixture verifies Activity text, refuses unsafe targets and restores Node/Mail as a pair", async () => {
   const binaries = executables(await builtCli());
   const botlake = realpathSync(binaries.botlake);
   const bl = realpathSync(binaries.bl);
@@ -116,7 +116,7 @@ test("source-linked stopped fixture verifies Activity text, refuses unsafe targe
     const packages = {
       core: "packages/core",
       "extension-identity": "extensions/identity",
-      "extension-work": "extensions/work",
+      "extension-batteries": "extensions/batteries",
       "extension-mail": "extensions/mail",
     };
     for (const [name, path] of Object.entries(packages))
@@ -140,12 +140,12 @@ test("source-linked stopped fixture verifies Activity text, refuses unsafe targe
         `
       import { createLake } from "@botlake/core";
       import identity from "@botlake/extension-identity";
-      import work from "@botlake/extension-work";
+      import batteries from "@botlake/extension-batteries";
       import mail from "@botlake/extension-mail";
       const expiry = { name: "legacy-expiry", activate(ctx) {
         ctx.scheduler.register("agents/activity-expire", () => {});
       }};
-      export const lake = createLake({ extensions: [identity, work, mail, ...(${legacy} ? [expiry] : [])] });
+      export const lake = createLake({ extensions: [identity, batteries, mail, ...(${legacy} ? [expiry] : [])] });
     `,
       );
     };
@@ -162,10 +162,9 @@ test("source-linked stopped fixture verifies Activity text, refuses unsafe targe
       await supervisor.assertTarget(hostStatus);
       await lake("start");
       const task = id.parse(
-        await call("work", {
-          command: "create",
+        await call("node", {
+          command: "add",
           title: "Before Activity migration",
-          purpose: "implementation",
         }),
       ).id;
       const mail = id.parse(
@@ -178,8 +177,9 @@ test("source-linked stopped fixture verifies Activity text, refuses unsafe targe
         }),
       ).id;
       const proveSentinels = async () => {
-        expect(await call("work", { command: "show", id: task })).toMatchObject({
-          item: { id: task, title: "Before Activity migration" },
+        expect(await call("node", { command: "show", id: task })).toMatchObject({
+          id: task,
+          title: "Before Activity migration",
         });
         expect(await call("mail", { command: "read", id: mail })).toMatchObject({
           id: mail,
@@ -194,14 +194,13 @@ test("source-linked stopped fixture verifies Activity text, refuses unsafe targe
       expect(lakeInfo).toMatchObject({
         extensions: [
           { name: "identity", source: join(source, "extensions/identity/src/index.ts") },
-          { name: "work", source: join(source, "extensions/work/src/index.ts") },
+          { name: "batteries", source: join(source, "extensions/batteries/src/index.ts") },
           { name: "mail", source: join(source, "extensions/mail/src/index.ts") },
         ],
       });
       const run = id.parse(
-        await call("work", {
-          command: "create",
-          purpose: "exploration",
+        await call("node", {
+          command: "add",
           title: "Historical run fixture",
         }),
       ).id;
@@ -288,8 +287,8 @@ test("source-linked stopped fixture verifies Activity text, refuses unsafe targe
       expect(legacyEvents(backup)).toEqual(old);
       const bindings = withReadonly(database, (db) => {
         expect(
-          db.query("SELECT tasks, expires_at FROM run_activity WHERE id = 'stream'").get(),
-        ).toEqual({ tasks: JSON.stringify([task]), expires_at: null });
+          db.query("SELECT tasks, repo, expires_at FROM run_activity WHERE id = 'stream'").get(),
+        ).toEqual({ tasks: JSON.stringify([task]), repo: "fixture-repo", expires_at: null });
         expect(
           db.query("SELECT key FROM wakes WHERE handler = 'agents/activity-expire'").all(),
         ).toEqual([]);
@@ -388,14 +387,13 @@ test("source-linked stopped fixture verifies Activity text, refuses unsafe targe
       await lake("start");
       await proveSentinels();
       const after = id.parse(
-        await call("work", {
-          command: "create",
+        await call("node", {
+          command: "add",
           title: "Explicitly lost on rollback",
-          purpose: "implementation",
         }),
       ).id;
-      expect(await call("work", { command: "show", id: after })).toMatchObject({
-        item: { id: after },
+      expect(await call("node", { command: "show", id: after })).toMatchObject({
+        id: after,
       });
       await lake("stop");
       expect(await admin("lake", "list")).toEqual([]);
@@ -465,6 +463,10 @@ function seedLegacy(path: string, run: string, task: string) {
     "INSERT INTO run_activity(id, run_id, provider, started_at, event_count, expires_at) VALUES ('stream', ?, 'pi', ?, 7, ?)",
     [run, at, at + 1000],
   );
+  db.run("INSERT INTO attributes (node_id, key, value) VALUES (?, 'agent/context', ?)", [
+    run,
+    JSON.stringify({ repo: "fixture-repo" }),
+  ]);
   db.run("INSERT INTO edges VALUES (?, ?, 'serves', '{}')", [run, task]);
   db.run(
     `INSERT INTO wakes(key, at, handler, payload, generation)

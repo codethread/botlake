@@ -31,7 +31,6 @@ extensions/cron/src/index.ts
 extensions/cron/src/node-model.ts
 
 # extensions/ct-config
-extensions/ct-config/src/delay-probe.ts
 extensions/ct-config/src/index.ts
 extensions/ct-config/src/roster.ts
 
@@ -62,39 +61,7 @@ extensions/references/src/index.ts
 extensions/references/src/model.ts
 extensions/references/src/sync.ts
 
-# extensions/work-agents
-extensions/work-agents/src/index.ts
-extensions/work-agents/src/node-model.ts
 
-# extensions/work-auto-bot
-extensions/work-auto-bot/src/index.ts
-
-# extensions/work
-extensions/work/src/abandonment.ts
-extensions/work/src/diagnostics.ts
-extensions/work/src/events.ts
-extensions/work/src/gates.ts
-extensions/work/src/index.ts
-extensions/work/src/links.ts
-extensions/work/src/node-model.ts
-extensions/work/src/probes.ts
-extensions/work/src/references.ts
-extensions/work/src/render.ts
-extensions/work/src/store.ts
-extensions/work/src/topology.ts
-extensions/work/src/types.ts
-
-# extensions/workflow
-extensions/workflow/examples/gate-escalation.ts
-extensions/workflow/examples/nested-machines.ts
-extensions/workflow/examples/parallel.ts
-extensions/workflow/src/about.ts
-extensions/workflow/src/catalogue.ts
-extensions/workflow/src/definition.ts
-extensions/workflow/src/engine.ts
-extensions/workflow/src/frontier.ts
-extensions/workflow/src/index.ts
-extensions/workflow/src/node-model.ts
 
 # packages/native-session
 packages/native-session/src/index.ts

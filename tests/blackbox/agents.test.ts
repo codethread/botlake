@@ -30,10 +30,8 @@ const performed = z.compile(
   }),
 );
 const nativeRun = z.compile(z.object({ runId: z.string() }));
-const workItem = z.compile(
-  z.object({ id: z.string(), kind: z.enum(["task", "group"]), state: z.string() }),
-);
-test("Agents publishes, binds actual native sessions, fences writes, reconciles custody and resumes without Workflow", async () => {
+const identifier = z.compile(z.object({ id: z.string() }));
+test("Agents publishes, binds actual native sessions, fences writes, reconciles custody and resumes", async () => {
   const host = await system();
   try {
     const workspace = await host.workspace("agents", [
@@ -41,7 +39,6 @@ test("Agents publishes, binds actual native sessions, fences writes, reconciles 
       "@botlake/extension-identity",
       "./flags.ts",
       "./providers.ts",
-      "@botlake/extension-work",
     ]);
     await Bun.write(
       join(workspace, "flags.ts"),
@@ -62,12 +59,10 @@ if(prompt==="cancel"){setInterval(()=>{},1000);}else{console.log(JSON.stringify(
       `import {agents,builtinProviders,agentFlags} from "@botlake/extension-agents";const base=builtinProviders.codex({flag:agentFlags.codex});export default agents({providers:[{...base,prepare(run){if(run.prompt==="preparation-failure")throw new Error("fixture preparation failure");return {command:["bun",${JSON.stringify(childPath)}],stdin:"",env:{...(run.resumes?{BL_SESSION_ID:run.sessionId}:{}),TEST_PROMPT:run.prompt}};}}],aliases:{worker:{provider:"codex"}}});`,
     );
     await host.botlake(["lake", "start", "--workspace", workspace]);
-    const target = workItem.parse(
-      await host.bl("agents", "work", {
-        command: "create",
-        purpose: "implementation",
-        kind: "task",
-        title: "Work",
+    const target = identifier.parse(
+      await host.bl("agents", "node", {
+        command: "add",
+        title: "Run target",
       }),
     );
     const first = status.parse(
@@ -316,23 +311,24 @@ if(prompt==="cancel"){setInterval(()=>{},1000);}else{console.log(JSON.stringify(
     ).toContain("no stop authority");
 
     // A queued run restores without launching, and can be abandoned without process custody.
-    const prerequisite = workItem.parse(
-      await host.bl("agents", "work", {
-        command: "create",
-        purpose: "implementation",
-        kind: "task",
+    const prerequisite = identifier.parse(
+      await host.bl("agents", "node", {
+        command: "add",
         title: "Prerequisite",
       }),
     );
-    const waiting = workItem.parse(
-      await host.bl("agents", "work", {
-        command: "create",
-        purpose: "implementation",
-        kind: "task",
+    const waiting = identifier.parse(
+      await host.bl("agents", "node", {
+        command: "add",
         title: "Waiting work",
-        prerequisites: [prerequisite.id],
       }),
     );
+    await host.bl("agents", "edge", {
+      command: "add",
+      from: waiting.id,
+      to: prerequisite.id,
+      relation: "depends-on",
+    });
     const queued = status.parse(
       await host.bl("agents", "agent", {
         command: "start",

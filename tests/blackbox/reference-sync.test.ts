@@ -14,9 +14,7 @@ import {
   type Peers,
 } from "@botlake/core";
 import { batteries } from "@botlake/extension-batteries";
-import { identity } from "@botlake/extension-identity";
 import { references } from "@botlake/extension-references";
-import { work, workReferenceProjections } from "@botlake/extension-work";
 import { z } from "zod";
 
 import { rejected } from "./assert.ts";
@@ -111,7 +109,7 @@ test("reference I/O is available only after resource startup and stops with its 
 test("an import retries when a committed owner invalidation races its snapshot", async () => {
   const lakes = await pairedLakes();
   try {
-    const task = await createTask(lakes.owner, "Publish source contract");
+    const task = await createRecord(lakes.owner, "Publish source contract");
     const gate = lakes.hold("snapshot", lakes.ownerRoute, task.id);
     const importing = lakes.refs.follow(
       { workspace: lakes.ownerRoute, nodeId: task.id },
@@ -119,25 +117,16 @@ test("an import retries when a committed owner invalidation races its snapshot",
     );
     await gate.reached.promise;
     const processed = lakes.afterEvent(task.id);
-    await lakes.owner.invoke("work", { command: "close", id: task.id, by: "test" });
+    await lakes.owner.invoke("node", { command: "update", id: task.id, state: "closed" });
     await processed;
     gate.release.resolve();
     const observed = acknowledgement.parse(await importing);
     expect(observed.state).toBe("closed");
     expect(lakes.reads.filter((read) => read.ids.includes(task.id))).toHaveLength(2);
     expect(referencePage.parse(lakes.refs.list()).total).toBe(1);
-    const dependent = identifier.parse(
-      await lakes.consumer.invoke("work", {
-        command: "create",
-        purpose: "implementation",
-        title: "Use source contract",
-        prerequisites: [observed.id],
-        by: "test",
-      }),
-    );
-    expect(
-      await lakes.consumer.invoke("work", { command: "show", id: dependent.id }),
-    ).toMatchObject({ ready: true });
+    const dependent = lakes.consumer.graph.add({ title: "Use source contract" });
+    lakes.consumer.graph.connect(dependent.id, observed.id, "depends-on");
+    expect(lakes.consumer.graph.all({ ready: true }).map(({ id }) => id)).toContain(dependent.id);
   } finally {
     await lakes.close();
   }
@@ -147,8 +136,8 @@ for (const operation of ["add", "refresh"] as const) {
   test(`an in-flight ${operation} cannot commit a response from a retired source route`, async () => {
     const lakes = await pairedLakes();
     try {
-      const first = await createTask(lakes.owner, "Already selected");
-      const second = await createTask(lakes.owner, "Pending selection");
+      const first = await createRecord(lakes.owner, "Already selected");
+      const second = await createRecord(lakes.owner, "Pending selection");
       const original = acknowledgement.parse(
         await lakes.refs.follow({ workspace: lakes.ownerRoute, nodeId: first.id }, lakes.signal),
       );
@@ -181,13 +170,13 @@ for (const operation of ["add", "refresh"] as const) {
 test("a background snapshot finishing after forget cannot recreate the local reference", async () => {
   const lakes = await pairedLakes();
   try {
-    const task = await createTask(lakes.owner, "Source node");
+    const task = await createRecord(lakes.owner, "Source node");
     const imported = acknowledgement.parse(
       await lakes.refs.follow({ workspace: lakes.ownerRoute, nodeId: task.id }, lakes.signal),
     );
     const gate = lakes.hold("snapshot", lakes.ownerRoute, task.id, true);
     const processed = lakes.afterEvent(task.id);
-    await lakes.owner.invoke("work", {
+    await lakes.owner.invoke("node", {
       command: "update",
       id: task.id,
       title: "Updated source node",
@@ -216,8 +205,8 @@ test("a background snapshot finishing after forget cannot recreate the local ref
     } finally {
       await reopened.stop();
     }
-    expect(await lakes.owner.invoke("work", { command: "show", id: task.id })).toMatchObject({
-      item: { title: "Updated source node" },
+    expect(await lakes.owner.invoke("node", { command: "show", id: task.id })).toMatchObject({
+      title: "Updated source node",
     });
   } finally {
     await lakes.close();
@@ -227,7 +216,7 @@ test("a background snapshot finishing after forget cannot recreate the local ref
 test("an old refresh cannot adopt a new local reference after forget and re-import", async () => {
   const lakes = await pairedLakes();
   try {
-    const task = await createTask(lakes.owner, "Source with a new selection");
+    const task = await createRecord(lakes.owner, "Source with a new selection");
     const original = acknowledgement.parse(
       await lakes.refs.follow({ workspace: lakes.ownerRoute, nodeId: task.id }, lakes.signal),
     );
@@ -253,7 +242,7 @@ test("an old refresh cannot adopt a new local reference after forget and re-impo
 test("an import waiting through failed connections completes after clock-driven reconnects", async () => {
   const lakes = await pairedLakes(2);
   try {
-    const task = await createTask(lakes.owner, "Source after recovery");
+    const task = await createRecord(lakes.owner, "Source after recovery");
     const pending = lakes.refs.follow(
       { workspace: lakes.ownerRoute, nodeId: task.id },
       lakes.signal,
@@ -274,7 +263,7 @@ for (const command of ["source", "snapshot"] as const) {
   test(`shutdown aborts an unresponsive ${command} peer read`, async () => {
     const lakes = await pairedLakes();
     try {
-      const task = await createTask(lakes.owner, "Source node");
+      const task = await createRecord(lakes.owner, "Source node");
       const imported =
         command === "snapshot"
           ? acknowledgement.parse(
@@ -314,8 +303,8 @@ async function pairedLakes(failedConnections = 0) {
     workspace: ownerRoute,
     clock: clock.clock,
   });
-  const library = references({ projections: workReferenceProjections, reconnectMs: 500 });
-  await owner.start([batteries(), identity(), library, work({ references: library })]);
+  const library = references({ reconnectMs: 500 });
+  await owner.start([batteries(), library]);
   const routes = new Map([
     [ownerRoute, owner],
     [movedRoute, owner],
@@ -381,7 +370,7 @@ async function pairedLakes(failedConnections = 0) {
     clock: clock.clock,
     peers,
   });
-  await consumer.start([batteries(), identity(), library, work({ references: library })]);
+  await consumer.start([batteries(), library]);
   return {
     owner,
     consumer,
@@ -484,10 +473,8 @@ async function abortable(operation: Promise<void>, signal: AbortSignal): Promise
   });
 }
 
-async function createTask(owner: Runtime, title: string) {
-  const task = identifier.parse(
-    await owner.invoke("work", { command: "create", purpose: "implementation", title, by: "test" }),
-  );
+async function createRecord(owner: Runtime, title: string) {
+  const task = identifier.parse(await owner.invoke("node", { command: "add", title }));
   await owner.drain();
   return task;
 }

@@ -1,8 +1,9 @@
 import { createLake } from "@botlake/core";
-import { mail, references, ui, work } from "@botlake/extension-ct-config";
+import batteriesExtension from "@botlake/extension-batteries";
+import { mail, references, ui } from "@botlake/extension-ct-config";
 import identityExtension from "@botlake/extension-identity";
 
 export const lake = createLake({
   name: "botlake",
-  extensions: [identityExtension, references, work, mail, ui],
+  extensions: [batteriesExtension, identityExtension, references, mail, ui],
 });

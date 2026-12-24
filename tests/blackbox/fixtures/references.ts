@@ -37,26 +37,22 @@ export default { name: "reference-fixture", requires: [refs.name], activate(ctx)
   }));
 }};`;
 
-export async function referenceBoard(host: Awaited<ReturnType<typeof system>>, name: string) {
+export const contractProjectionModule = `import { q } from "@botlake/core";
+import { references } from "@botlake/extension-references";
+export default references({ projections: [{ kind: "fixture/contract", where: q.eq(q.attr("contract"), true) }] });`;
+
+export async function referenceBoard(
+  host: Awaited<ReturnType<typeof system>>,
+  name: string,
+  extra: string[] = [],
+) {
   const workspace = await host.workspace(name, [
     "@botlake/extension-batteries",
-    "@botlake/extension-identity",
     "./references.ts",
-    "./work.ts",
     "./reference-fixture.ts",
+    ...extra,
   ]);
-  await Bun.write(
-    join(workspace, "references.ts"),
-    `import { references } from "@botlake/extension-references";
-import { workReferenceProjections } from "@botlake/extension-work";
-export default references({ projections: workReferenceProjections });`,
-  );
-  await Bun.write(
-    join(workspace, "work.ts"),
-    `import { work } from "@botlake/extension-work";
-import references from "./references.ts";
-export default work({ references });`,
-  );
+  await Bun.write(join(workspace, "references.ts"), contractProjectionModule);
   await Bun.write(join(workspace, "reference-fixture.ts"), referenceFixtureModule);
   return realpath(workspace);
 }

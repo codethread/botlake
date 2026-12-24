@@ -22,7 +22,6 @@ test("only a known starter gets one safe notice per failed run; a mail refusal d
     const workspace = await host.workspace("failure-mail", [
       "@botlake/extension-batteries",
       "@botlake/extension-identity",
-      "@botlake/extension-work",
       "./agents.ts",
       "@botlake/extension-mail",
       "./delivery.ts",
@@ -103,19 +102,11 @@ export default {
         }),
       ).identity;
     const starter = await register("starter-session");
-    const assignee = await register("assignee-session");
+    const otherCaller = await register("otherCaller-session");
     const inactive = await register("inactive-session", "session-end");
-    const makeTask = async (title: string) =>
-      idSchema.parse(
-        await host.bl(workspace, "work", { command: "create", purpose: "implementation", title }),
-      ).id;
-    const target = await makeTask("Work");
-    expect(
-      await host.cli([...prefix, "--identity", assignee, "work", "claim", target]),
-    ).toMatchObject({
-      assignment: { assignee },
-    });
-
+    const makeTarget = async (title: string) =>
+      idSchema.parse(await host.bl(workspace, "node", { command: "add", title })).id;
+    const target = await makeTarget("Run target");
     const start = async (prompt: string, caller = starter, flags: string[] = []) =>
       idSchema.parse(
         await host.cli([
@@ -174,14 +165,14 @@ export default {
         },
       ],
     });
-    expect(await sent(assignee, noticeSubject(failed))).toMatchObject({ messages: [] });
-    expect(await start("fail", assignee, flags)).toBe(failed);
+    expect(await sent(otherCaller, noticeSubject(failed))).toMatchObject({ messages: [] });
+    expect(await start("fail", otherCaller, flags)).toBe(failed);
 
     const retry = await start("fail");
     await settled(retry);
     await wait("mail-pending", { recipient: starter }, 2);
     // A separate run is retryable without a target or request key. Retry under a different identity.
-    await host.cli([...prefix, "--identity", assignee, "agent", "retry", retry]);
+    await host.cli([...prefix, "--identity", otherCaller, "agent", "retry", retry]);
     await settled(retry);
     expect(await showError(retry)).toMatchObject({ state: "failed", attempt: 2 });
 
@@ -207,7 +198,7 @@ export default {
 
     const undeliverable = await start("fail", inactive);
     await settled(undeliverable);
-    const refused = await start("fail", starter, ["--target", await makeTask("Refuse notice")]);
+    const refused = await start("fail", starter, ["--target", await makeTarget("Refuse notice")]);
     await settled(refused);
     await wait("fixture-notice-refused", { id: refused });
     expect(await showError(refused)).toMatchObject({

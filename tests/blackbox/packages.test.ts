@@ -9,11 +9,6 @@ import { install, system } from "./fixtures/system.ts";
 
 const catalog = z.compile(z.array(z.object({ name: z.string() })));
 const providers = z.compile(z.object({ providers: z.array(z.string()) }));
-const workItem = z.compile(
-  z.object({ id: z.string(), kind: z.enum(["task", "group"]), state: z.string() }),
-);
-const workDetail = z.compile(z.object({ item: z.object({ title: z.string() }) }));
-
 test("lake start --install installs before activation and leaves an active lake alone", async () => {
   const host = await system();
   try {
@@ -219,31 +214,41 @@ test("packed core runs alone; installed extensions require explicit selection an
       nextOffset: null,
     });
 
-    const board = await host.workspace("board", ["@botlake/extension-work"]);
-    expect(await host.botlake(["lake", "start", "--workspace", board], false)).toContain(
+    const journal = await host.workspace("journal", ["@botlake/extension-diary"]);
+    expect(await host.botlake(["lake", "start", "--workspace", journal], false)).toContain(
       "requires explicitly selected identity",
     );
     await Bun.write(
-      join(board, ".botlake/lake.ts"),
-      'import {createLake} from "@botlake/core"; import work from "@botlake/extension-work"; import identity from "@botlake/extension-identity"; export const lake=createLake({name:"board",extensions:[work,identity]});',
+      join(journal, ".botlake/lake.ts"),
+      `import {createLake} from "@botlake/core";
+import diary from "@botlake/extension-diary";
+import identity from "@botlake/extension-identity";
+export const lake=createLake({name:"journal",extensions:[diary,identity]});`,
     );
-    await host.botlake(["lake", "start", "--workspace", board]);
+    await host.botlake(["lake", "start", "--workspace", journal]);
     expect(
       catalog
-        .parse(await host.bl("board", "help", {}))
+        .parse(await host.bl("journal", "help", {}))
         .map((op) => op.name)
         .toSorted(),
-    ).toEqual(["bins", "events", "gate", "identity", "work"]);
-    const task = workItem.parse(
-      await host.bl("board", "work", {
-        command: "create",
-        purpose: "implementation",
-        title: "No Batteries",
+    ).toEqual(["bins", "diary", "events", "identity"]);
+    const { identity } = z.object({ identity: z.string() }).parse(
+      await host.bl("journal", "identity", {
+        command: "startup",
+        provider: "pi",
+        nativeSessionId: "diarist",
       }),
     );
-    expect(
-      workDetail.parse(await host.bl("board", "work", { command: "show", id: task.id })).item.title,
-    ).toBe("No Batteries");
+    const entry = z.object({ id: z.string() }).parse(
+      await host.bl("journal", "diary", {
+        command: "add",
+        identity,
+        text: "No Batteries",
+      }),
+    );
+    expect(await host.bl("journal", "diary", { command: "show", id: entry.id })).toMatchObject({
+      text: "No Batteries",
+    });
 
     const agents = await host.workspace("configured", [
       "@botlake/extension-identity",
@@ -265,9 +270,6 @@ export default agents({...agentConfigSchema.parse(config), providers: [builtinPr
     expect(
       providers.parse(await host.bl("configured", "agent", { command: "catalog" })).providers,
     ).toEqual([]);
-    expect(
-      catalog.parse(await host.bl("configured", "help", {})).map((op) => op.name),
-    ).not.toContain("work-agent");
     await Bun.write(
       join(agents, "flags.ts"),
       `import { agentFlags } from "@botlake/extension-agents";
@@ -275,20 +277,13 @@ import { configureFlags } from "@botlake/extension-flags";
 export default configureFlags([[agentFlags.codex, true], [agentFlags.pi, true], [agentFlags.claude, true]]);`,
     );
     await Bun.write(
-      join(agents, "work-agents.ts"),
-      `import { workAgents } from "@botlake/extension-work-agents";
-export default workAgents({ checkIntervalMs: 60000 });`,
-    );
-    await Bun.write(
       join(agents, ".botlake/lake.ts"),
       `import {createLake} from "@botlake/core";
 import identity from "@botlake/extension-identity";
 import flags from "../flags.ts";
 import agents from "../agents.ts";
-import work from "@botlake/extension-work";
-import workAgents from "../work-agents.ts";
 import cron from "@botlake/extension-cron";
-export const lake=createLake({name:"configured",extensions:[identity,flags,agents,work,workAgents,cron]});`,
+export const lake=createLake({name:"configured",extensions:[identity,flags,agents,cron]});`,
     );
     await host.botlake(["lake", "restart", "--workspace", agents]);
     expect(
@@ -296,17 +291,7 @@ export const lake=createLake({name:"configured",extensions:[identity,flags,agent
         .parse(await host.bl("configured", "help", {}))
         .map((op) => op.name)
         .toSorted(),
-    ).toEqual([
-      "agent",
-      "bins",
-      "cron",
-      "events",
-      "flag",
-      "gate",
-      "identity",
-      "work",
-      "work-agent",
-    ]);
+    ).toEqual(["agent", "bins", "cron", "events", "flag", "identity"]);
     expect(
       z
         .compile(z.object({ aliases: z.record(z.string(), z.unknown()) }))

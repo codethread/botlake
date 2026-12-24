@@ -27,17 +27,17 @@ const settings = {
 };
 const slices = [256 * KiB, MiB] as const;
 const payloads = [64 * KiB, MiB];
-const extensions = ["batteries", "identity", "flags", "agents", "work", "mail"];
+const extensions = ["batteries", "identity", "flags", "agents", "mail"];
 const corpusCount = 8;
 const phrase = "sampletrialevidence";
 const arms = ["control", "search-only", "capture"] as const;
-const services = ["work", "mail"] as const;
+const services = ["node", "mail"] as const;
 const phases = ["cold", "warm"] as const;
 const id = z.string().min(1);
 const count = z.int().nonnegative();
 const seq = z.int().positive();
-const workCreated = z.object({ id, kind: z.literal("task"), state: z.literal("open") });
-const workRead = z.object({ item: workCreated.extend({ title: z.string() }) });
+const nodeCreated = z.object({ id, state: z.literal("active") });
+const nodeRead = nodeCreated.extend({ title: z.string() });
 const mailSent = z.object({ id, from: id, to: id, subject: id, status: z.literal("sent") });
 const mailRead = mailSent.extend({ body: z.string() });
 const nativeReply = z.object({ runId: id, identity: id, external: z.literal(true) });
@@ -210,8 +210,8 @@ async function trial(): Promise<void> {
       ["agent", "native"],
       ["agent", "activity"],
       ...["list", "search", "show", "status", "totals"].map((leaf) => ["agent", "activity", leaf]),
-      ["work", "create"],
-      ["work", "show"],
+      ["node", "add"],
+      ["node", "show"],
       ["mail", "send"],
       ["mail", "read"],
     ]) {
@@ -305,7 +305,7 @@ function bind(host: System, workspace: string) {
 ${extensions.map((name) => `import ${name === "agents" ? "{ agents }" : name} from "@botlake/extension-${name}";`).join("\n")}
 import { createLake } from "@botlake/core";
 export const lake = createLake({ name: "activity-cost", extensions: [
-  batteries, identity, flags, agents(${JSON.stringify({ activity: { ...settings, searchSliceBytes, removal } })}), work, mail,
+  batteries, identity, flags, agents(${JSON.stringify({ activity: { ...settings, searchSliceBytes, removal } })}), mail,
 ] });
 `,
       ),
@@ -395,12 +395,10 @@ export const lake = createLake({ name: "activity-cost", extensions: [
       assert.equal(code, 0, `agent native --input - (${blob.size} bytes): ${stderr}`);
       return { ...nativeReply.parse(JSON.parse(stdout)), stdinBytes: blob.size };
     },
-    workCreate: async (title: string) =>
-      workCreated.parse(
-        await host.bl(workspace, "work", { command: "create", title, purpose: "implementation" }),
-      ),
-    workRead: async (workId: string) =>
-      workRead.parse(await host.bl(workspace, "work", { command: "show", id: workId })).item,
+    nodeCreate: async (title: string) =>
+      nodeCreated.parse(await host.bl(workspace, "node", { command: "add", title })),
+    nodeRead: async (nodeId: string) =>
+      nodeRead.parse(await host.bl(workspace, "node", { command: "show", id: nodeId })),
     mailSend: async (subject: string, body: string) =>
       mailSent.parse(
         await cli(...mailArgs("cost-sender", "send", "cost-recipient", subject, body)),
@@ -628,8 +626,8 @@ async function preflightControls(lake: Lake, proof: Record<string, unknown>): Pr
     Array.from({ length: 10 }, (_, i) => result(i, whole(payload(MiB, i, "recoverytraffic")))),
   );
   const pid = await lake.target();
-  const [work, mail] = await Promise.all([
-    lake.workCreate("Before interruption"),
+  const [node, mail] = await Promise.all([
+    lake.nodeCreate("Before interruption"),
     lake.mailSend("Before interruption", "synthetic mail"),
   ]);
   const receipt = await lake.observe(burst);
@@ -644,9 +642,9 @@ async function preflightControls(lake: Lake, proof: Record<string, unknown>): Pr
   await lake.admin("start");
   const newPid = await lake.target();
   assert.notEqual(newPid, pid);
-  assert.equal((await lake.workRead(work.id)).title, "Before interruption");
+  assert.equal((await lake.nodeRead(node.id)).title, "Before interruption");
   assert.equal((await lake.mailRead(mail.id)).body, "synthetic mail");
-  const workMailUsableMs = performance.now() - interruptedAt;
+  const nodeMailUsableMs = performance.now() - interruptedAt;
   let recovered = await lake.list(receipt.runId);
   for (let i = 0; recovered.some(({ text }) => text.state === "pending") && i < 80; i++) {
     await Bun.sleep(40);
@@ -661,7 +659,7 @@ async function preflightControls(lake: Lake, proof: Record<string, unknown>): Pr
     pending,
     recovered,
     recoveredTotal,
-    workMailUsableMs,
+    nodeMailUsableMs,
     activityUsableMs,
     statusAfter: await lake.status(),
   };
@@ -809,14 +807,14 @@ async function runArm(
 }
 
 async function ordinaryLoad(lake: Lake, phase: string, origin: number) {
-  const work = async () => {
+  const node = async () => {
     const raw: Sample[] = [];
     const ids: string[] = [];
     for (let i = 0; i < samples; i++) {
-      const title = `Synthetic ${phase} task ${i}`;
-      const answer = await timeSample(raw, "write", origin, () => lake.workCreate(title));
+      const title = `Synthetic ${phase} node ${i}`;
+      const answer = await timeSample(raw, "write", origin, () => lake.nodeCreate(title));
       ids.push(answer.id);
-      const item = await timeSample(raw, "read", origin, () => lake.workRead(answer.id));
+      const item = await timeSample(raw, "read", origin, () => lake.nodeRead(answer.id));
       assert.equal(item.id, answer.id);
       assert.equal(item.title, title);
     }
@@ -837,13 +835,13 @@ async function ordinaryLoad(lake: Lake, phase: string, origin: number) {
     }
     return { ids, ...summarize(raw) };
   };
-  const [w, m] = await Promise.all([work(), mail()]);
+  const [w, m] = await Promise.all([node(), mail()]);
   assert.equal(
     new Set([...w.ids, ...m.ids]).size,
     2 * samples,
     "Ordinary writes returned reused receipts",
   );
-  return { work: w, mail: m };
+  return { node: w, mail: m };
 }
 
 async function timeSample<T>(

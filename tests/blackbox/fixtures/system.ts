@@ -24,7 +24,6 @@ const releasedPackages = {
   "@botlake/extension-batteries": "0.7.5",
   "@botlake/extension-identity": "0.7.5",
   "@botlake/extension-references": "0.7.5",
-  "@botlake/extension-work": "0.7.5",
 };
 
 type Env = Record<string, string | undefined>;
@@ -294,10 +293,6 @@ async function setup(dir: string, bins: Executables, options: FixtureOptions): P
       "flags",
       "agents",
       "ct-config",
-      "work",
-      "work-agents",
-      "work-auto-bot",
-      "workflow",
     ])
       packages[`@botlake/extension-${name}`] = await pack(`extensions/${name}`, name);
     packages["@botlake/identity"] = await pack("plugins/identity", "native-identity");

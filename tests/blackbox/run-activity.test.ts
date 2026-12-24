@@ -23,8 +23,6 @@ import {
 } from "@botlake/extension-agents";
 import { configureFlags } from "@botlake/extension-flags";
 import { identity, identityAttributes } from "@botlake/extension-identity";
-import { work } from "@botlake/extension-work";
-import { workAgents } from "@botlake/extension-work-agents";
 import {
   sessionIdentity,
   type NativeEvent,
@@ -174,7 +172,7 @@ test("Activity public reads keep pairing, search, time windows and numeric total
   const database = join(dir, "lake.sqlite");
   let runtime = new Runtime({ database, clock, processes });
   const open = async (detailMs = 90 * day, removal = false) => {
-    await runtime.start([identity(), work(), agents({ activity: { detailMs, removal } })]);
+    await runtime.start([identity(), agents({ activity: { detailMs, removal } })]);
   };
   const inspect = (operation: string, args: object = {}) =>
     runtime.invoke("agent", { command: "activity", operation, ...args });
@@ -317,6 +315,7 @@ test("Activity public reads keep pairing, search, time windows and numeric total
 
     const readTotals = () => inspect("totals", { run: registered.runId });
     const beforeFault = await readTotals();
+    const nodesBeforeFault = runtime.graph.count();
     const textDir = `${database}.text`;
     await rename(textDir, `${textDir}.hidden`);
     await writeFile(textDir, "fixture blocker");
@@ -324,7 +323,7 @@ test("Activity public reads keep pairing, search, time windows and numeric total
     expect(await inspect("show", { event: failed.sequence })).toMatchObject({
       event: { summary: "", text: { state: "unavailable" } },
     });
-    expect(await runtime.invoke("work", { command: "list" })).toMatchObject({ total: 0 });
+    expect(runtime.graph.count()).toBe(nodesBeforeFault);
     expect(await inspect("redact", { events: [failed.sequence] })).toMatchObject({
       outcomes: [{ event: failed.sequence, outcome: "hidden-erase-pending" }],
     });
@@ -421,21 +420,20 @@ test("a task ID discovers every served invocation on days 8 and 89", async () =>
   const runtime = new Runtime({ database: join(dir, "world.db"), clock, processes: custody });
   const op = (record: object) => runtime.invoke("agent", record);
   try {
-    await runtime.start([identity(), work({ repos: ["fixture-repo"] }), agents()]);
+    await runtime.start([identity(), agents()]);
     const id = z.object({ id: z.string() });
-    const task = id.parse(
-      await runtime.invoke("work", {
-        command: "create",
-        purpose: "implementation",
-        title: "Synthetic investigation",
-        by: "fixture",
-        repos: ["fixture-repo"],
-      }),
-    ).id;
+    const task = runtime.graph.add({ title: "Synthetic investigation" }).id;
     const runs = [];
     for (const label of ["first", "second"]) {
       const runId = id.parse(
-        await op({ command: "start", seat: "pi", cwd: dir, prompt: "synthetic", target: task }),
+        await op({
+          command: "start",
+          seat: "pi",
+          cwd: dir,
+          prompt: "synthetic",
+          target: task,
+          context: { repo: "fixture-repo" },
+        }),
       ).id;
       await op({ command: "reconcile" });
       const invocation = z
@@ -706,88 +704,6 @@ testExternalSession("retains a stream with an outside link", async ({ runtime, n
   const closed = await list(runId);
   expect(closed.stream.id).toBe(stream.id);
   expect(closed.events.map(({ kind }) => kind)).toEqual(["session-started", "session-ended"]);
-});
-
-test.each(["creator", "assignee"])(
-  "Work retains the %s without a Work Agents binding",
-  async (role) => {
-    const runtime = new Runtime({ database: ":memory:", processes });
-    try {
-      await runtime.start([identity(), agents(), work()]);
-      const native = (event: NativeEvent) =>
-        runtime.invoke("agent", {
-          command: "native",
-          provider: "pi",
-          nativeSessionId: role,
-          cwd: process.cwd(),
-          event,
-        });
-      const { identity: name, nodeId, runId } = binding.parse(await native("session-start"));
-      const { id } = z.object({ id: z.string() }).parse(
-        await runtime.invoke("work", {
-          command: "create",
-          title: "Session participation",
-          ...(role === "creator"
-            ? { kind: "group", by: name }
-            : { purpose: "implementation", by: "lead", assignee: name }),
-        }),
-      );
-      await native("session-end");
-      const participant = { name, nodeId, kind: "identity", roles: [role] };
-      expect(await runtime.invoke("work", { command: "show", id })).toMatchObject({
-        participants:
-          role === "creator"
-            ? [participant]
-            : [{ name: "lead", kind: "named", roles: ["creator", "assigner"] }, participant],
-      });
-      expect(runtime.graph.show(nodeId).state).toBe("closed");
-      const { stream } = page.parse(
-        await runtime.invoke("agent", { command: "activity", operation: "list", id: runId }),
-      );
-      expect(stream.endedAt).not.toBeNull();
-    } finally {
-      await runtime.stop();
-    }
-  },
-);
-
-test("external native session retains an assignment binding and releases work on close", async () => {
-  const runtime = new Runtime({ database: ":memory:", processes });
-  try {
-    await runtime.start([identity(), agents(), work(), workAgents({ checkIntervalMs: 1000 })]);
-    const native = (event: NativeEvent) =>
-      runtime.invoke("agent", {
-        command: "native",
-        provider: "pi",
-        nativeSessionId: "worker",
-        cwd: process.cwd(),
-        audience: "agent",
-        event,
-      });
-    const { identity: assignee, nodeId, runId } = binding.parse(await native("session-start"));
-    const { id } = z.object({ id: z.string() }).parse(
-      await runtime.invoke(
-        "work",
-        {
-          command: "create",
-          title: "Session assignment",
-          purpose: "implementation",
-          by: "lead",
-          assignee,
-        },
-        { env: {} },
-      ),
-    );
-    const show = () => runtime.invoke("work", { command: "show", id });
-    expect(await show()).toMatchObject({ item: { assignment: { assignee } } });
-    await native("session-end");
-    await runtime.drain();
-    expect(runtime.graph.show(nodeId).state).toBe("closed");
-    expect(runtime.graph.show(runId).id).toBe(runId);
-    expect(await show()).toMatchObject({ item: { assignment: null } });
-  } finally {
-    await runtime.stop();
-  }
 });
 
 testExternalSession("retains usage reported only at shutdown", async ({ runtime, native }) => {

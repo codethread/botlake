@@ -262,14 +262,8 @@ function migrateStreams(db: Database, migratedAt: number): void {
                WHERE from_id = a.run_id AND relation = 'serves'),
       seat = (SELECT json_extract(value, '$') FROM attributes
               WHERE node_id = a.run_id AND key = 'agent/seat' AND json_type(value) = 'text'),
-      repo = COALESCE(
-        (SELECT json_extract(value, '$.repo') FROM attributes
-         WHERE node_id = a.run_id AND key = 'agent/context' AND json_type(value, '$.repo') = 'text'),
-        (SELECT CASE WHEN count(DISTINCT repo.value) = 1 THEN min(repo.value) END
-         FROM edges e JOIN attributes t ON t.node_id = e.to_id AND t.key = 'work/repos',
-              json_each(t.value) repo
-         WHERE e.from_id = a.run_id AND e.relation = 'serves' AND repo.type = 'text')
-      )
+      repo = (SELECT json_extract(value, '$.repo') FROM attributes
+              WHERE node_id = a.run_id AND key = 'agent/context' AND json_type(value, '$.repo') = 'text')
   `);
 }
 

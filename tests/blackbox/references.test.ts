@@ -4,13 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { dependencyAttributes, ManualClock, Runtime, q } from "@botlake/core";
+import { agentAttributes } from "@botlake/extension-agents";
 import { batteries } from "@botlake/extension-batteries";
-import { identity } from "@botlake/extension-identity";
-import { work } from "@botlake/extension-work";
 import { z } from "zod";
 
 import { rejected } from "./assert.ts";
-import { referenceBoard as board, referenceFixtureModule } from "./fixtures/references.ts";
+import {
+  contractProjectionModule,
+  referenceBoard as board,
+  referenceFixtureModule,
+} from "./fixtures/references.ts";
 import { system } from "./fixtures/system.ts";
 
 type Host = Awaited<ReturnType<typeof system>>;
@@ -46,11 +49,10 @@ const sourceInfo = z.object({
   projections: z.array(z.string()),
 });
 const errorResponse = z.object({ type: z.literal("error"), code: z.string(), message: z.string() });
-const workDetail = z.object({ ready: z.boolean() });
+const readyNodes = z.object({ nodes: z.array(identifier) });
 
-test("packaged references keep source facts read-only and gate Work through disconnect, reconnect and source deletion", async () => {
+test("packaged references keep source facts read-only and gate readiness through disconnect, reconnect and source deletion", async () => {
   const host = await system();
-  let stream: ReturnType<typeof Bun.spawn> | undefined;
   try {
     const owner = await board(host, "owner");
     const consumer = await board(host, "consumer");
@@ -58,11 +60,10 @@ test("packaged references keep source facts read-only and gate Work through disc
     await host.botlake(["lake", "start", "--workspace", consumer]);
     const ownerInfo = sourceInfo.parse(await host.bl(owner, "references", { command: "source" }));
     const remote = identifier.parse(
-      await host.bl(owner, "work", {
-        command: "create",
-        purpose: "implementation",
+      await host.bl(owner, "node", {
+        command: "add",
         title: "Publish API contract",
-        description: "Source-only implementation brief",
+        attributes: { contract: true, description: "Source-only implementation brief" },
       }),
     );
     const imported = acknowledgement.parse(
@@ -76,7 +77,7 @@ test("packaged references keep source facts read-only and gate Work through disc
       lakeId: ownerInfo.lakeId,
       workspace: owner,
       nodeId: remote.id,
-      kind: "work/task",
+      kind: "fixture/contract",
       status: "current",
     });
     expect(
@@ -89,19 +90,23 @@ test("packaged references keep source facts read-only and gate Work through disc
       ).id,
     ).toBe(imported.id);
     const local = identifier.parse(
-      await host.bl(consumer, "work", {
-        command: "create",
-        purpose: "implementation",
+      await host.bl(consumer, "node", {
+        command: "add",
         title: "Consume API contract",
-        prerequisites: [imported.id],
       }),
     );
-    expect(
-      workDetail.parse(await host.bl(consumer, "work", { command: "show", id: local.id })).ready,
-    ).toBe(false);
-    expect((await failure(host, consumer, "work", { command: "claim", id: local.id })).code).toBe(
-      "waiting",
-    );
+    await host.bl(consumer, "edge", {
+      command: "add",
+      from: local.id,
+      to: imported.id,
+      relation: "depends-on",
+      attributes: { [dependencyAttributes.referenceKinds]: ["fixture/contract"] },
+    });
+    const isReady = async () =>
+      readyNodes
+        .parse(await host.bl(consumer, "node", { command: "ready" }))
+        .nodes.some(({ id }) => id === local.id);
+    expect(await isReady()).toBe(false);
     for (const input of [
       { command: "update", id: imported.id, state: "closed" },
       { command: "set-attributes", id: imported.id, attributes: { "agent/run": true } },
@@ -152,58 +157,18 @@ test("packaged references keep source facts read-only and gate Work through disc
         .attributes,
     ).toEqual({});
 
-    const subscription = Bun.spawn(
-      [
-        host.blBin,
-        "--workspace",
-        consumer,
-        "--timeout",
-        "30s",
-        "events",
-        "stream",
-        "--event",
-        "work.changed",
-      ],
-      { env: host.env, stdout: "pipe", stderr: "pipe" },
-    );
-    stream = subscription;
-    const events = jsonLines(subscription.stdout)[Symbol.asyncIterator]();
-    expect((await events.next()).value).toMatchObject({ type: "ready", events: ["work.changed"] });
-    await host.bl(owner, "work", { command: "close", id: remote.id });
-    await untilObserved(host, consumer, imported.id, "current", "closed", events);
-    expect(
-      workDetail.parse(await host.bl(consumer, "work", { command: "show", id: local.id })).ready,
-    ).toBe(true);
-    const graph = z
-      .object({ nodes: z.array(z.object({ id: z.string(), reference: reference.optional() })) })
-      .parse(
-        await host.bl(consumer, "work", {
-          command: "graph",
-          id: local.id,
-          state: "all",
-          lean: true,
-        }),
-      );
-    expect(graph.nodes.find((node) => node.id === imported.id)?.reference?.lakeId).toBe(
-      ownerInfo.lakeId,
-    );
-
+    await host.bl(owner, "node", { command: "update", id: remote.id, state: "closed" });
+    await untilObserved(host, consumer, imported.id, "current", "closed");
+    expect(await isReady()).toBe(true);
     await host.botlake(["lake", "stop", "--workspace", owner]);
-    await untilObserved(host, consumer, imported.id, "stale", "closed", events);
-    expect(
-      workDetail.parse(await host.bl(consumer, "work", { command: "show", id: local.id })).ready,
-    ).toBe(false);
-    expect((await failure(host, consumer, "work", { command: "claim", id: local.id })).code).toBe(
-      "waiting",
-    );
+    await untilObserved(host, consumer, imported.id, "stale", "closed");
+    expect(await isReady()).toBe(false);
     await host.botlake(["lake", "start", "--workspace", owner]);
-    await untilObserved(host, consumer, imported.id, "current", "closed", events);
+    await untilObserved(host, consumer, imported.id, "current", "closed");
     expect(sourceInfo.parse(await host.bl(owner, "references", { command: "source" })).lakeId).toBe(
       ownerInfo.lakeId,
     );
-    expect(
-      workDetail.parse(await host.bl(consumer, "work", { command: "show", id: local.id })).ready,
-    ).toBe(true);
+    expect(await isReady()).toBe(true);
 
     const artifact = identifier.parse(
       await host.bl(owner, "node", {
@@ -220,28 +185,8 @@ test("packaged references keep source facts read-only and gate Work through disc
       }),
     );
     expect(generic.reference.kind).toBeNull();
-    expect(
-      (
-        await failure(host, consumer, "work", {
-          command: "link",
-          from: local.id,
-          to: generic.id,
-          relation: "depends-on",
-        })
-      ).code,
-    ).toBe("work-links");
-    expect(
-      (
-        await failure(host, consumer, "edge", {
-          command: "add",
-          from: local.id,
-          to: generic.id,
-          relation: "depends-on",
-        })
-      ).code,
-    ).toBe("work-links");
-    await host.bl(consumer, "work", {
-      command: "link",
+    await host.bl(consumer, "edge", {
+      command: "add",
       from: local.id,
       to: generic.id,
       relation: "references",
@@ -268,14 +213,10 @@ test("packaged references keep source facts read-only and gate Work through disc
     expect((await failure(host, consumer, "node", { command: "show", id: generic.id })).code).toBe(
       "not-found",
     );
-    expect(
-      z
-        .object({ item: z.object({ state: z.string() }) })
-        .parse(await host.bl(owner, "work", { command: "show", id: remote.id })).item.state,
-    ).toBe("closed");
+    expect(await host.bl(owner, "node", { command: "show", id: remote.id })).toMatchObject({
+      state: "closed",
+    });
   } finally {
-    stream?.kill();
-    if (stream !== undefined) await stream.exited;
     await host.close();
   }
 }, 60000);
@@ -464,8 +405,7 @@ test("reference package imports stay inert, selection stays domain-independent a
       importScript,
       `import { Runtime } from "@botlake/core";
 import { references } from "@botlake/extension-references";
-import { workReferenceProjections } from "@botlake/extension-work";
-const selected = references({ projections: workReferenceProjections });
+const selected = references();
 const runtime = new Runtime({ database: ":memory:" });
 await runtime.start([]);
 console.log(JSON.stringify({ extension: selected.name, operations: runtime.discovery().map((op) => op.name), nodes: runtime.graph.all().length }));
@@ -560,6 +500,117 @@ await runtime.stop();`,
   }
 }, 60000);
 
+test("queued Agents honor a reference kind constraint when the source classification changes", async () => {
+  const host = await system();
+  try {
+    const source = await board(host, "projection-owner");
+    const consumer = await board(host, "projection-agent", [
+      "@botlake/extension-identity",
+      "./providers.ts",
+    ]);
+    const marker = join(consumer, "launched.txt");
+    const child = join(consumer, "worker.ts");
+    await Bun.write(
+      child,
+      `await Bun.write(${JSON.stringify(marker)}, "admitted");
+console.log(JSON.stringify({type:"thread.started",thread_id:"projection-fixture-session"}));
+console.log(JSON.stringify({type:"item.completed",item:{type:"agent_message",text:"done"}}));
+console.log(JSON.stringify({type:"turn.completed"}));`,
+    );
+    await Bun.write(
+      join(consumer, "providers.ts"),
+      `import { agents, builtinProviders } from "@botlake/extension-agents";
+export default agents({providers:[builtinProviders.codex({ command: ["bun", ${JSON.stringify(child)}] })]});`,
+    );
+    for (const workspace of [source, consumer])
+      await host.botlake(["lake", "start", "--workspace", workspace]);
+    const remote = identifier.parse(
+      await host.bl(source, "node", {
+        command: "add",
+        title: "Completed contract",
+        state: "closed",
+        attributes: { contract: true },
+      }),
+    );
+    const target = identifier.parse(
+      await host.bl(consumer, "node", {
+        command: "add",
+        title: "Consume the contract",
+      }),
+    );
+    const imported = acknowledgement.parse(
+      await host.bl(consumer, "reference-fixture", {
+        command: "add",
+        workspace: source,
+        node: remote.id,
+      }),
+    );
+    await host.bl(consumer, "edge", {
+      command: "add",
+      from: target.id,
+      to: imported.id,
+      relation: "depends-on",
+      attributes: { [dependencyAttributes.referenceKinds]: ["fixture/contract"] },
+    });
+    const ready = async () =>
+      readyNodes
+        .parse(await host.bl(consumer, "node", { command: "ready" }))
+        .nodes.some(({ id }) => id === target.id);
+    const changeClassification = async (module: string, kind: string | null) => {
+      await Bun.write(join(source, "references.ts"), module);
+      await host.botlake(["lake", "restart", "--workspace", source]);
+      expect(
+        await host.bl(consumer, "reference-fixture", { command: "refresh", id: imported.id }),
+      ).toMatchObject({ state: "closed", reference: { kind, status: "current" } });
+    };
+    expect(await ready()).toBe(true);
+    await changeClassification(
+      `import { references } from "@botlake/extension-references"; export default references();`,
+      null,
+    );
+    expect(await ready()).toBe(false);
+    const run = identifier.parse(
+      await host.bl(consumer, "agent", {
+        command: "start",
+        seat: "codex",
+        cwd: consumer,
+        target: target.id,
+        prompt: "Record admission",
+      }),
+    );
+    await host.bl(consumer, "agent", { command: "reconcile" });
+    const show = () => host.bl(consumer, "node", { command: "show", id: run.id });
+    expect(await show()).toMatchObject({
+      attributes: {
+        [agentAttributes.lifecycle]: "pending",
+        [agentAttributes.attempt]: 0,
+      },
+    });
+    expect(await Bun.file(marker).exists()).toBe(false);
+
+    await changeClassification(contractProjectionModule, "fixture/contract");
+    expect(await ready()).toBe(true);
+    await host.bl(consumer, "agent", { command: "reconcile" });
+    expect(
+      await host.bl(consumer, "await", {
+        query: "agent-run-settled",
+        params: { runId: run.id },
+        minCount: 1,
+        timeoutSecs: 10,
+      }),
+    ).toMatchObject({ reason: "satisfied" });
+    expect(await show()).toMatchObject({
+      attributes: {
+        [agentAttributes.lifecycle]: "completed",
+        [agentAttributes.attempt]: 1,
+      },
+    });
+    expect(await Bun.file(marker).text()).toBe("admitted");
+  } finally {
+    await host.close();
+  }
+}, 60_000);
+
 test("opening an existing lake invalidates retained observations even without selecting synchronization", async () => {
   const directory = await mkdtemp(join(tmpdir(), "botlake-reference-reopen-"));
   const clock = new ManualClock();
@@ -567,48 +618,31 @@ test("opening an existing lake invalidates retained observations even without se
   const database = join(directory, "local.db");
   let local = new Runtime({ database, clock });
   try {
-    await remote.start([identity(), work()]);
-    await local.start([identity(), work()]);
-    const prerequisite = identifier.parse(
-      await remote.invoke("work", {
-        command: "create",
-        purpose: "implementation",
-        title: "Remote prerequisite",
-        by: "tester",
-      }),
-    );
-    await remote.invoke("work", { command: "close", id: prerequisite.id, by: "tester" });
+    await remote.start([]);
+    await local.start([]);
+    const prerequisite = remote.graph.add({ title: "Remote prerequisite", state: "closed" });
     const snapshot = remote.graph.snapshots([prerequisite.id])[0];
     if (snapshot === undefined) throw new Error("Expected authoritative prerequisite snapshot");
     const { id: nodeId, ...facts } = snapshot;
     const imported = local.graph.observeReference(
       { lakeId: remote.graph.lakeId, workspace: "/remote", nodeId },
-      { ...facts, kind: "work/task" },
+      { ...facts, kind: "fixture/contract" },
     );
-    const task = identifier.parse(
-      await local.invoke("work", {
-        command: "create",
-        purpose: "implementation",
-        title: "Retained local work",
-        prerequisites: [imported.id],
-        by: "tester",
-      }),
-    );
-    expect(
-      workDetail.parse(await local.invoke("work", { command: "show", id: task.id })).ready,
-    ).toBe(true);
+    const dependent = local.graph.add({ title: "Retained local dependent" });
+    local.graph.connect(dependent.id, imported.id, "depends-on");
+    const isReady = () =>
+      local.graph.all({ ready: true, where: q.eq("id", dependent.id) }).length === 1;
+    expect(isReady()).toBe(true);
     const observedAt = imported.reference?.observedAt;
     const lakeId = local.graph.lakeId;
     await local.stop();
     local = new Runtime({ database, clock });
-    await local.start([identity(), work()]);
+    await local.start([]);
     const retained = local.graph.show(imported.id);
     expect(local.graph.lakeId).toBe(lakeId);
     expect(retained.reference).toMatchObject({ status: "stale", observedAt });
     expect(retained.revision).toBeGreaterThan(imported.revision);
-    expect(
-      workDetail.parse(await local.invoke("work", { command: "show", id: task.id })).ready,
-    ).toBe(false);
+    expect(isReady()).toBe(false);
   } finally {
     await local.stop();
     await remote.stop();
@@ -751,26 +785,12 @@ async function untilObserved(
   id: string,
   status: z.output<typeof reference>["status"],
   state: string,
-  events: AsyncIterator<unknown>,
 ): Promise<void> {
+  const deadline = Date.now() + 30_000;
   for (;;) {
     const node = observedNode.parse(await host.bl(workspace, "node", { command: "show", id }));
     if (node.reference.status === status && node.state === state) return;
-    const next = await events.next();
-    if (next.done === true) throw new Error(`Work stream ended before ${status}/${state}`);
-  }
-}
-
-async function* jsonLines(stream: ReadableStream<Uint8Array>): AsyncGenerator {
-  const decoder = new TextDecoder();
-  let buffer = "";
-  for await (const chunk of stream) {
-    buffer += decoder.decode(chunk, { stream: true });
-    for (;;) {
-      const end = buffer.indexOf("\n");
-      if (end < 0) break;
-      yield JSON.parse(buffer.slice(0, end));
-      buffer = buffer.slice(end + 1);
-    }
+    if (Date.now() >= deadline) throw new Error(`Reference did not observe ${status}/${state}`);
+    await Bun.sleep(50);
   }
 }
