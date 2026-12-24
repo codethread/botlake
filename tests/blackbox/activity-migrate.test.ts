@@ -31,7 +31,7 @@ const nextDay = "2026-12-17";
 const text = "original ☃ input";
 const error = "error: ".padEnd(1998, "x") + "🧪";
 
-// The legacy Activity tables only. Core, Work and Mail are bootstrapped by the real linked lake.
+// The legacy Activity tables only. Core and Mail are bootstrapped by the real linked lake.
 const legacySchema = `
   CREATE TABLE run_activity (
     id TEXT PRIMARY KEY, run_id TEXT NOT NULL, invocation TEXT, identity TEXT,

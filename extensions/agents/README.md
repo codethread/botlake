@@ -109,9 +109,9 @@ bl agent reconcile
 
 Accepted runs freeze resolved settings and prompt text across retry/resume. Flag changes affect new selection only. `--request-id` enables exact replay of the original accepted request, even if its alias is now disabled. External sessions have null substatus/settled and no managed stop authority. Run success never closes its target. `agent/stopped-at` records when custody settled for the invocation, independently of success; retry clears it. Consumers such as Mail calculate their own grace periods from that timestamp.
 
-### Automatic continuation integrations
+### Continuation integrations
 
-Typed consumers such as Mail use `resumeAutomatically(id, prompt, requestId)`. It shares `resume`'s verified-session requirement, request replay and one-writer fence. An idle external turn still owns its session until an end observation.
+Typed consumers such as Mail Agents call `resume(id, prompt, requestId)`, with the same verified-session requirement, request replay and one-writer fence as the CLI. An idle external turn still owns its session until an end observation.
 
 ## Working across repositories
 

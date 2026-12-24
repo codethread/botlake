@@ -323,10 +323,6 @@ export class Agents {
     }, this.authority);
   }
 
-  resumeAutomatically(id: string, prompt: string, requestId: string): Node {
-    return this.resume(id, prompt, requestId);
-  }
-
   async acknowledge(id: string): Promise<Node> {
     const run = this.run(id);
     if (run.attributes[agentAttributes.external] === true)

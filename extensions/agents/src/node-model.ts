@@ -31,7 +31,6 @@ export const agentAttributes = {
   cwd: "agent/cwd",
   /** Accepted user-visible instructions. */
   prompt: "agent/prompt",
-  /** Task completion guidance supplied to the worker. */
   /** Caller-provided contextual attributes. */
   context: "agent/context",
   /** Frozen resolved seat/provider settings. */
@@ -77,7 +76,7 @@ export const agentAttributes = {
 export const agentRelations = {
   /** Run to its target node. */
   serves: "serves",
-  /** Continuation to its parent: verified session resume or explicit pre-session launch recovery. */
+  /** Continuation to the run whose verified session it resumes. */
   continues: "continues",
 } as const;
 
