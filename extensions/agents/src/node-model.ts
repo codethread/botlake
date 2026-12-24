@@ -1,7 +1,7 @@
 import { activitySchema, audienceSchema } from "@botlake/native-session";
 import { z } from "zod";
 
-/** Agents owns run records and process evidence, independently of Work assignment. */
+/** Agents owns run records and process evidence. */
 export const agentAttributes = {
   /** Marks a tracked managed invocation or observed external session. */
   run: "agent/run",
@@ -32,7 +32,6 @@ export const agentAttributes = {
   /** Accepted user-visible instructions. */
   prompt: "agent/prompt",
   /** Task completion guidance supplied to the worker. */
-  policy: "agent/policy",
   /** Caller-provided contextual attributes. */
   context: "agent/context",
   /** Frozen resolved seat/provider settings. */
@@ -76,7 +75,7 @@ export const agentAttributes = {
 } as const;
 
 export const agentRelations = {
-  /** Run to its task; admission guidance, not the Work assignment ledger. */
+  /** Run to its target node. */
   serves: "serves",
   /** Continuation to its parent: verified session resume or explicit pre-session launch recovery. */
   continues: "continues",

@@ -8,6 +8,8 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 Removed Work, Work Agents, Work Auto Bot and Workflow, including the `work`, `gate`, `work-agent` and `workflow` operations and the corresponding ct-config exports. Remove those extensions from your lake selection before upgrading, or stay on 0.21.0 if you still need them. Existing records are left in place. Agents reads repository attribution only from the run context.
 
+Agents also removes `--policy` and the `AssignmentRun`, `resolveAssignmentRun` and `readAgentLiveness` exports and the `guardAutomaticContinuation`, `recoverLaunch` and `sessionAvailable` methods. Identity removes `identityRetentionRequested`. Replaying a pre-upgrade `agent start --request-id` fails without launching another run; stored runs remain readable, resumable and retryable under the normal custody rules.
+
 ## 0.21.0
 
 **Breaking: the runtime no longer ships `@botlake/extension-lease`.** Previously published versions remain on npm. Before upgrading, stop new claims, use `bl lease list` to find holders and have them finish and release their slots. Remove the `leases(...)` registration, its import and the package dependency, then restart the lake. Only then switch scripts from `bl lease` to a separate resource manager such as Qlock.

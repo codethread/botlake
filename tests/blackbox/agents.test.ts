@@ -1,7 +1,10 @@
+import { Database } from "bun:sqlite";
 import { test, expect } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 
+import { canonical } from "@botlake/core";
 import { agentAttributes } from "@botlake/extension-agents";
 import { z } from "zod";
 
@@ -31,7 +34,7 @@ const performed = z.compile(
 );
 const nativeRun = z.compile(z.object({ runId: z.string() }));
 const identifier = z.compile(z.object({ id: z.string() }));
-test("Agents publishes, binds actual native sessions, fences writes, reconciles custody and resumes", async () => {
+test("Agents publishes, binds actual native sessions, fences writes, resumes and retries stored runs", async () => {
   const host = await system();
   try {
     const workspace = await host.workspace("agents", [
@@ -65,16 +68,14 @@ if(prompt==="cancel"){setInterval(()=>{},1000);}else{console.log(JSON.stringify(
         title: "Run target",
       }),
     );
-    const first = status.parse(
-      await host.bl("agents", "agent", {
-        command: "start",
-        seat: "worker",
-        cwd: workspace,
-        prompt: "Do work",
-        requestId: "one",
-        target: target.id,
-      }),
-    );
+    const request = {
+      seat: "worker",
+      cwd: await realpath(workspace),
+      prompt: "Inspect the node",
+      requestId: "one",
+      target: target.id,
+    };
+    const first = status.parse(await host.bl("agents", "agent", { command: "start", ...request }));
     expect(first.state).toBe("running");
     expect(
       await host.bl(
@@ -91,16 +92,7 @@ if(prompt==="cancel"){setInterval(()=>{},1000);}else{console.log(JSON.stringify(
         false,
       ),
     ).toContain("Stale");
-    const replay = status.parse(
-      await host.bl("agents", "agent", {
-        command: "start",
-        seat: "worker",
-        cwd: workspace,
-        prompt: "Do work",
-        requestId: "one",
-        target: target.id,
-      }),
-    );
+    const replay = status.parse(await host.bl("agents", "agent", { command: "start", ...request }));
     expect(replay.id).toBe(first.id);
     expect(
       await host.bl(
@@ -121,51 +113,15 @@ if(prompt==="cancel"){setInterval(()=>{},1000);}else{console.log(JSON.stringify(
       await host.bl("agents", "node", { command: "update", id: first.id, state: "closed" }, false),
     ).toContain("Agents API");
     // Public reconciliation is the synchronization boundary; it observes Botlake's terminal fact.
-    let settled = row.parse(await host.bl("agents", "node", { command: "show", id: first.id }));
-    for (
-      let attempts = 0;
-      attempts < 100 && settled.attributes[agentAttributes.settled] !== true;
-      attempts++
-    ) {
-      await host.bl("agents", "agent", { command: "reconcile" });
-      settled = row.parse(await host.bl("agents", "node", { command: "show", id: first.id }));
-    }
+    const settled = await settle(first.id);
     expect(settled.attributes[agentAttributes.substatus]).toBe("completed");
     expect(
       row.parse(await host.bl("agents", "node", { command: "show", id: target.id })).state,
     ).toBe("active");
-    const resumed = status.parse(
-      await host.bl("agents", "agent", {
-        command: "resume",
-        id: first.id,
-        prompt: "Continue",
-        requestId: "two",
-      }),
-    );
-    const resumedRun = row.parse(
-      await host.bl("agents", "node", { command: "show", id: resumed.id }),
-    );
-    expect(resumedRun.attributes[agentAttributes.identity]).toBe(
-      settled.attributes[agentAttributes.identity],
-    );
-    expect(resumedRun.attributes[agentAttributes.sessionId]).toBe(
-      settled.attributes[agentAttributes.sessionId],
-    );
-    expect(
-      await host.bl(
-        "agents",
-        "agent",
-        {
-          command: "native",
-          provider: "codex",
-          cwd: workspace,
-          nativeSessionId: "forged",
-          runId: resumed.id,
-          invocation: "stale",
-        },
-        false,
-      ),
-    ).toContain("Stale");
+    const initialSettings = z
+      .object({ systemPrompt: z.string() })
+      .parse(settled.attributes[agentAttributes.settings]);
+    expect(initialSettings.systemPrompt).toBe(`This run serves node ${target.id}.`);
     const other = join(host.dir, "other-cwd");
     await mkdir(other);
     const retryStart = status.parse(
@@ -190,6 +146,91 @@ if(prompt==="cancel"){setInterval(()=>{},1000);}else{console.log(JSON.stringify(
     }
     let retry = await settle(retryStart.id);
     expect(retry.attributes[agentAttributes.substatus]).toBe("execution");
+
+    // Seed historical rows while the disposable lake is stopped. The old admission
+    // fingerprint included the default policy even when the caller did not supply it.
+    await host.botlake(["lake", "stop", "--workspace", workspace]);
+    {
+      using db = new Database(join(workspace, ".botlake/world.db"));
+      const policy = db.query(
+        "INSERT INTO attributes (node_id, key, value) VALUES (?, 'agent/policy', ?)",
+      );
+      policy.run(first.id, JSON.stringify("stop-on-complete"));
+      policy.run(retry.id, JSON.stringify("close-on-complete"));
+      const hash = createHash("sha256")
+        .update(
+          canonical({
+            operation: "start",
+            parent: null,
+            input: { ...request, context: {}, policy: "stop-on-complete" },
+          }),
+        )
+        .digest("hex");
+      db.run("UPDATE attributes SET value = ? WHERE node_id = ? AND key = ?", [
+        JSON.stringify(hash),
+        first.id,
+        agentAttributes.requestHash,
+      ]);
+    }
+    await host.botlake(["lake", "start", "--workspace", workspace]);
+    for (const [id, substatus] of [
+      [first.id, "completed"],
+      [retry.id, "execution"],
+    ] as const)
+      expect(await host.bl("agents", "agent", { command: "show", id })).toMatchObject({
+        id,
+        substatus,
+        settled: true,
+      });
+    const listRuns = () => host.bl("agents", "agent", { command: "list" });
+    const beforeReplay = await listRuns();
+    const refused = await host.cli(
+      [
+        "--workspace",
+        workspace,
+        "--json",
+        "--input",
+        JSON.stringify({ command: "start", ...request }),
+        "agent",
+      ],
+      false,
+    );
+    expect(JSON.parse(z.string().parse(refused))).toMatchObject({ code: "replay" });
+    expect(await listRuns()).toEqual(beforeReplay);
+
+    const resumed = status.parse(
+      await host.bl("agents", "agent", {
+        command: "resume",
+        id: first.id,
+        prompt: "Continue",
+        requestId: "two",
+      }),
+    );
+    const resumedRun = row.parse(
+      await host.bl("agents", "node", { command: "show", id: resumed.id }),
+    );
+    expect(resumedRun.attributes["agent/policy"]).toBeUndefined();
+    expect(resumedRun.attributes[agentAttributes.identity]).toBe(
+      settled.attributes[agentAttributes.identity],
+    );
+    expect(resumedRun.attributes[agentAttributes.sessionId]).toBe(
+      settled.attributes[agentAttributes.sessionId],
+    );
+    expect(
+      await host.bl(
+        "agents",
+        "agent",
+        {
+          command: "native",
+          provider: "codex",
+          cwd: workspace,
+          nativeSessionId: "forged",
+          runId: resumed.id,
+          invocation: "stale",
+        },
+        false,
+      ),
+    ).toContain("Stale");
     const previousActivity = z.string().parse(retry.attributes[agentAttributes.activity]);
     expect(await host.bl("agents", "agent", { command: "acknowledge", id: retry.id })).toEqual({
       id: retry.id,
@@ -207,6 +248,7 @@ if(prompt==="cancel"){setInterval(()=>{},1000);}else{console.log(JSON.stringify(
       }),
     );
     expect(earlier.stream.id).toBe(previousActivity);
+    expect(retry.attributes["agent/policy"]).toBe("close-on-complete");
     expect(retry.attributes[agentAttributes.substatus]).toBe("completed");
     expect(retry.attributes[agentAttributes.integration]).toBe("output");
     expect(retry.attributes[agentAttributes.sessionConfirmed]).toBe(true);

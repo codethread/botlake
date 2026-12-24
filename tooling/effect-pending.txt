@@ -1,7 +1,6 @@
 # extensions/agents
 extensions/agents/src/activity.ts
 extensions/agents/src/agent.ts
-extensions/agents/src/assignment-run.ts
 extensions/agents/src/catalog.ts
 extensions/agents/src/events.ts
 extensions/agents/src/flags.ts

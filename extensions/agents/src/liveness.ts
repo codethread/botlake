@@ -1,4 +1,4 @@
-import { Fault, type Context, type Node } from "@botlake/core";
+import { Fault, type Node } from "@botlake/core";
 import { audienceSchema, type Activity, type Audience } from "@botlake/native-session";
 import { z } from "zod";
 
@@ -12,7 +12,7 @@ import {
 interface SessionEvidence {
   /** Registered native identity, once the session has been observed. */
   identity: string | null;
-  /** Intended recipient; only agent-audience work is eligible for automatic release. */
+  /** Intended audience of the session. */
   audience: Audience;
   /** Whether a native adapter, rather than parsed output, supplied session evidence. */
   native: boolean;
@@ -51,11 +51,6 @@ export const agentLivenessSchema = z.discriminatedUnion("kind", [
   }),
   z.object({ kind: z.literal("external"), ...sessionEvidenceSchema }),
 ]);
-
-/** Read the current liveness projection for a tracked run. */
-export function readAgentLiveness(ctx: Context, id: string): AgentLiveness {
-  return agentLiveness(ctx.graph.show(id));
-}
 
 /** Interpret a current or committed run snapshot without losing the attempt's custody evidence. */
 export function agentLiveness(run: Node): AgentLiveness {
