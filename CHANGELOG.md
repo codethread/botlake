@@ -6,7 +6,11 @@ This history covers the npm runtime packages. The [CLI changelog](cli/CHANGELOG.
 
 ### Breaking
 
-Removed Work, Work Agents, Work Auto Bot and Workflow, including the `work`, `gate`, `work-agent` and `workflow` operations and the corresponding ct-config exports. Remove those extensions from your lake selection before upgrading, or stay on 0.21.0 if you still need them. Existing records are left in place. Agents reads repository attribution only from the run context.
+Removed Work, Work Agents, Work Auto Bot and Workflow, including the `work`, `gate`, `work-agent` and `workflow` operations and the corresponding ct-config exports. Remove those extensions from your lake selection before upgrading, or stay on 0.21.0 if you still need them. Existing records are left in place.
+
+**An existing lake may refuse to start** with `Unknown persisted wake handler: work/gate-evaluate` or `work-agents/check`. An open gate, or a task claimed by a native agent session that is still open, leaves a timer that only the removed extensions can handle. Either start with a new database, or prepare on 0.21.0 first: clear or dismiss every open gate, end those sessions, then stop the lake and upgrade. If you have already upgraded, return to 0.21.0 to do this. Nothing is lost.
+
+Agents reads repository attribution only from the run context.
 
 Agents also removes `--policy` and the `AssignmentRun`, `resolveAssignmentRun` and `readAgentLiveness` exports and the `guardAutomaticContinuation`, `recoverLaunch`, `resumeAutomatically` and `sessionAvailable` methods; call `resume` instead of `resumeAutomatically`. Identity removes `identityRetentionRequested`. Replaying a pre-upgrade `agent start --request-id` fails without launching another run; stored runs remain readable, resumable and retryable under the normal custody rules.
 

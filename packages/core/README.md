@@ -150,7 +150,7 @@ Select `priming({ operation: addition })` once to append consumer guidance to CL
 
 `Node.reference` is null for owned nodes; references carry source identity, routing and observed facts outside attributes. `graph.observeReference(source, snapshot)` imports a read-only core summary; null records confirmed absence of an existing reference. `graph.reference(lakeId, nodeId)` finds one import. `graph.references` filters/pages metadata before hydration; `graph.snapshots(ids)` returns owned core summaries and `graph.summaries(ids)` also includes reference provenance. Generic mutations cannot edit reference facts. Reopening the graph invalidates persisted live observations. The opt-in [References extension](../../extensions/references/README.md) owns subscriptions and domain projections.
 
-`graph.forgetReference(id)` deliberately removes a local import; generic burn and batch deletion reject it. A `depends-on` edge can declare `dependencyAttributes.referenceKinds`, a nonempty list of accepted source projection kinds. Generic readiness then requires the reference to be current, closed and match that constraint. Work supplies its own accepted kinds; Core knows no domain kind names.
+`graph.forgetReference(id)` deliberately removes a local import; generic burn and batch deletion reject it. A `depends-on` edge can declare `dependencyAttributes.referenceKinds`, a nonempty list of accepted source projection kinds. Generic readiness then requires the reference to be current, closed and match that constraint. The extension that writes the edge supplies the accepted kinds; Core knows no domain kind names.
 
 ### Workspace configuration
 
