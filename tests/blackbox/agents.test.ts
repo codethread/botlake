@@ -63,7 +63,24 @@ if(prompt==="cancel"){setInterval(()=>{},1000);}else{console.log(JSON.stringify(
     );
     await Bun.write(
       join(workspace, "providers.ts"),
-      `import {agents,builtinProviders,agentFlags} from "@botlake/extension-agents";const base=builtinProviders.codex({flag:agentFlags.codex});export default agents({providers:[{...base,prepare(run){if(run.prompt==="preparation-failure")throw new Error("fixture preparation failure");return {command:["bun",${JSON.stringify(childPath)}],stdin:"",env:{...(run.resumes?{BL_SESSION_ID:run.sessionId}:{}),TEST_PROMPT:run.prompt}};}}],aliases:{worker:{provider:"codex"}}});`,
+      `import { agents, builtinProviders, agentFlags } from "@botlake/extension-agents";
+let failPreparation = true;
+export default agents({
+  providers: [{
+    ...builtinProviders.codex({ flag: agentFlags.codex }),
+    prepare(run) {
+      if (run.prompt === "preparation-failure" && failPreparation) {
+        failPreparation = false;
+        throw new Error("fixture preparation failure");
+      }
+      return {
+        command: ["bun", ${JSON.stringify(childPath)}], stdin: "",
+        env: { ...(run.resumes ? { BL_SESSION_ID: run.sessionId } : {}), TEST_PROMPT: run.prompt },
+      };
+    },
+  }],
+  aliases: { worker: { provider: "codex" } },
+});`,
     );
     await host.botlake(["lake", "start", "--workspace", workspace]);
     const target = identifier.parse(
@@ -236,6 +253,7 @@ if(prompt==="cancel"){setInterval(()=>{},1000);}else{console.log(JSON.stringify(
       ),
     ).toContain("Stale");
     const previousActivity = z.string().parse(retry.attributes[agentAttributes.activity]);
+    const previousInvocation = z.string().parse(retry.attributes[agentAttributes.invocation]);
     expect(await host.bl("agents", "agent", { command: "acknowledge", id: retry.id })).toEqual({
       id: retry.id,
       acknowledged: true,
@@ -244,6 +262,9 @@ if(prompt==="cancel"){setInterval(()=>{},1000);}else{console.log(JSON.stringify(
     retry = await settle(retry.id);
     expect(retry.attributes[agentAttributes.acknowledged]).toBe(false);
     expect(retry.attributes[agentAttributes.activity]).not.toBe(previousActivity);
+    expect(z.string().parse(retry.attributes[agentAttributes.invocation])).not.toBe(
+      previousInvocation,
+    );
     const earlier = z.object({ stream: z.object({ id: z.string(), endedAt: z.number() }) }).parse(
       await host.bl("agents", "agent", {
         command: "activity",
@@ -422,6 +443,17 @@ if(prompt==="cancel"){setInterval(()=>{},1000);}else{console.log(JSON.stringify(
     expect(
       await host.bl("agents", "agent", { command: "acknowledge", id: preparationFailure.id }),
     ).toEqual({ id: preparationFailure.id, acknowledged: true });
+    expect(
+      await host.bl("agents", "agent", { command: "retry", id: preparationFailure.id }),
+    ).toEqual({
+      id: preparationFailure.id,
+      state: "running",
+      substatus: "pending",
+      settled: false,
+    });
+    expect((await settle(preparationFailure.id)).attributes[agentAttributes.substatus]).toBe(
+      "completed",
+    );
     expect(
       row.parse(await host.bl("agents", "node", { command: "show", id: waiting.id })).state,
     ).toBe("active");
