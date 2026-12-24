@@ -20,9 +20,7 @@ bl identity list
 
 Observed `session-end` closes the identity node. `session-start` and `agent-start` reactivate the same identity when a session resumes. Metadata and turn-end (`agent-end`) observations leave node state unchanged; a finished turn is not a finished session. Plain `identity startup` only registers or recovers an identity and does not reactivate it. State reflects received observations, not verified process liveness; missing end hooks leave state unchanged.
 
-[Agents](../agents/README.md#run-activity) discards an isolated external session at close if it only reported session boundaries. A later startup for the same native session returns the same identity name but a new node ID.
-
-Extensions that store references by name can emit `identityRetentionRequested` with `{ holder }` inside their write transaction. Identity remembers the name without creating a node. Agents keeps the matching session at close even if the request preceded registration. Repeated requests have no additional effect.
+[Agents](../agents/README.md#run-activity) discards an isolated external session at close if it only reported session boundaries. A later startup for the same native session returns the same identity name but a new node ID. A link to another record, such as a Mail message, preserves the session and identity.
 
 Extensions can subscribe to `identitySessionEnded` (`identity.session-ended`) with `lake.onEmit`. The event supplies `{ holder }`, the identity name, and runs in the transaction that closes the session.
 
@@ -42,4 +40,4 @@ classDiagram
   Identity --> GraphNode : attribution
 ```
 
-Native client adapters are the separate `@botlake/identity` package. Observation never grants process ownership or implies task completion.
+Native client adapters are the separate `@botlake/identity` package. Observation never grants process ownership.

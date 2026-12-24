@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { Runtime, defineEvent, isStream, type Context } from "@botlake/core";
 import { agentsChanged } from "@botlake/extension-agents";
-import { identityRetentionRequested, identitySessionEnded } from "@botlake/extension-identity";
+import { identitySessionEnded } from "@botlake/extension-identity";
 import { z } from "zod";
 
 import { rejected } from "./assert.ts";
@@ -187,12 +187,7 @@ test("public CLI streams filtered committed changes after a quiet ready handshak
       .array(z.object({ name: z.string(), phase: z.string() }))
       .parse(await host.cli(["--workspace", workspace, "events", "list"]));
     expect(definitions.map((event) => event.name).toSorted()).toEqual(
-      [
-        "nodes.changed",
-        agentsChanged.name,
-        identitySessionEnded.name,
-        identityRetentionRequested.name,
-      ].toSorted(),
+      ["nodes.changed", agentsChanged.name, identitySessionEnded.name].toSorted(),
     );
     expect(definitions.find((event) => event.name === identitySessionEnded.name)?.phase).toBe(
       "transactional",

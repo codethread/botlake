@@ -5,7 +5,6 @@ import {
   defineEvent,
   defineOp,
   q,
-  sql,
   type Attributes,
   type Graph,
   type Node,
@@ -36,12 +35,6 @@ const identityKeys = new Set<string>(Object.values(identityAttributes));
 
 export const identitySessionEnded = defineEvent({
   name: "identity.session-ended",
-  phase: "transactional",
-  schema: Schema.Struct({ holder: Schema.String }),
-});
-
-export const identityRetentionRequested = defineEvent({
-  name: "identity.retention-requested",
   phase: "transactional",
   schema: Schema.Struct({ holder: Schema.String }),
 });
@@ -208,7 +201,6 @@ export function isUnretainedExternalParticipant(
 ): boolean {
   const record = graph.show(nodeId);
   const attributes = record.attributes;
-  const holder = attributes[identityAttributes.id];
   const edge = graph.edge(nodeId, runId, identityRelations.performed);
   return (
     record.state === "closed" &&
@@ -219,9 +211,7 @@ export function isUnretainedExternalParticipant(
     attributes[identityAttributes.byIdentity] === undefined &&
     Object.keys(attributes).every((key) => identityKeys.has(key)) &&
     edge?.attributes["invocation"] === "external" &&
-    Object.keys(edge.attributes).length === 1 &&
-    typeof holder === "string" &&
-    graph.db.query(sql`SELECT 1 FROM identity_retained_names WHERE holder = ?`).get(holder) === null
+    Object.keys(edge.attributes).length === 1
   );
 }
 
@@ -242,18 +232,7 @@ export function identity(): Extension {
     name: "identity",
     source: import.meta.url,
     activate(ctx) {
-      ctx.graph.db.run(sql`
-        CREATE TABLE IF NOT EXISTS identity_retained_names (
-          holder TEXT PRIMARY KEY
-        ) WITHOUT ROWID
-      `);
       ctx.registerEvent(identitySessionEnded);
-      ctx.registerEvent(identityRetentionRequested);
-      ctx.on(identityRetentionRequested, ({ holder }) => {
-        ctx.graph.db
-          .query(sql`INSERT OR IGNORE INTO identity_retained_names (holder) VALUES (?)`)
-          .run(holder);
-      });
       ctx.graph.protect((changes, token) => {
         if (token === authority) return;
 

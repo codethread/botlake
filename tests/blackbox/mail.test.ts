@@ -112,6 +112,74 @@ export const lake=createLake({name:"ct-mail", extensions:[identity, batteries, a
   }
 }, 60_000);
 
+test("closing an empty external session keeps it only when Mail links to it", async () => {
+  const host = await system();
+  try {
+    const workspace = await host.workspace("mail-retains-identity", [
+      "@botlake/extension-batteries",
+      "@botlake/extension-identity",
+      "@botlake/extension-agents",
+      "@botlake/extension-mail",
+      "@botlake/extension-mail-identity",
+    ]);
+    await host.botlake(["lake", "start", "--workspace", workspace]);
+    const native = (nativeSessionId: string, event: "session-start" | "session-end") =>
+      host.bl(workspace, "agent", {
+        command: "native",
+        provider: "pi",
+        cwd: workspace,
+        nativeSessionId,
+        event,
+      });
+    const binding = z.object({ identity: z.string(), nodeId: z.string(), runId: z.string() });
+    const linked = binding.parse(await native("linked", "session-start"));
+    const message = z.object({ id: z.string(), status: z.literal("sent") }).parse(
+      await host.bl(workspace, "mail", {
+        command: "send",
+        to: linked.identity,
+        subject: "Reference the session",
+        body: "Fixture mail",
+      }),
+    );
+    const awaitLink = () =>
+      host.bl(workspace, "await", {
+        query: "mail-received-by-node",
+        params: { identityNode: linked.nodeId },
+        minCount: 1,
+        timeoutSecs: 5,
+      });
+    expect(await awaitLink()).toMatchObject({ reason: "satisfied" });
+
+    const isolated = binding.parse(await native("isolated", "session-start"));
+    expect(await native("isolated", "session-end")).toMatchObject(isolated);
+    expect(
+      await host.bl(workspace, "node", { command: "show", id: isolated.nodeId }, false),
+    ).toContain("not-found");
+    expect(
+      await host.bl(workspace, "node", { command: "show", id: isolated.runId }, false),
+    ).toContain("not-found");
+
+    expect(await native("linked", "session-end")).toMatchObject(linked);
+    expect(
+      await host.bl(workspace, "identity", { command: "show", identity: linked.identity }),
+    ).toMatchObject({ id: linked.nodeId, state: "closed" });
+    expect(
+      await host.bl(workspace, "agent", {
+        command: "activity",
+        operation: "list",
+        id: linked.runId,
+      }),
+    ).toMatchObject({ events: [{ kind: "session-started" }, { kind: "session-ended" }] });
+    expect(await awaitLink()).toMatchObject({ reason: "satisfied" });
+    expect(await host.bl(workspace, "mail", { command: "read", id: message.id })).toMatchObject({
+      id: message.id,
+      to: linked.identity,
+    });
+  } finally {
+    await host.close();
+  }
+}, 60_000);
+
 for (const failure of ["missing", "not-directory"] as const)
   test(`packed Mail startup rejects ${failure} resume cwd without failing lake activation`, async () => {
     const host = await system();
