@@ -26,7 +26,7 @@ import {
   type Services,
   type RegistrationLake,
 } from "./runtime/extension-definition.ts";
-import { workAccess, type Callback, type Host } from "./runtime/extension-work.ts";
+import { workAccess, type Callback, type Host } from "./runtime/extension-lifetime.ts";
 import {
   awaitForeign,
   foreignFailure,
@@ -60,7 +60,7 @@ import { makeWake, type WakeDefinition } from "./wakes/definition.ts";
 export { withLegacyContext } from "./compat-r1.ts";
 export { Fault, isFault } from "./core/json.ts";
 export { optional } from "./runtime/extension-definition.ts";
-export type { Host, Outcome } from "./runtime/extension-work.ts";
+export type { Host, Outcome } from "./runtime/extension-lifetime.ts";
 export type { ReadTx, Tx } from "./runtime/transaction.ts";
 export { SleptThrough, SuspensionUnsupported };
 

@@ -9,7 +9,7 @@ import type { Mutation } from "../core/store.ts";
 import type { WakeDefinition } from "../wakes/definition.ts";
 import type { Context, Extension, RuntimeExtension } from "./context.ts";
 import type { EventData, EventHandle, EventInput } from "./event-delivery.ts";
-import type { workAccess, Callback, Host, WorkAccess } from "./extension-work.ts";
+import type { workAccess, Callback, Host, WorkAccess } from "./extension-lifetime.ts";
 import type { LostWork, OperationLake, OperationRegistrar } from "./operations.ts";
 import type { Peers, Processes } from "./peer-custody.ts";
 import type { NativeProjection, PromiseProjection } from "./service-projection.ts";
