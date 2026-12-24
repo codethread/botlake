@@ -866,6 +866,50 @@ export default {name:"payloads",activate(ctx){
   }
 }, 60000);
 
+test("bl prints extension text verbatim and forwards --json even in a terminal", async () => {
+  const host = await system();
+  try {
+    const workspace = await host.workspace("render", ["./report.ts"]);
+    await Bun.write(
+      join(workspace, "report.ts"),
+      `import { defineOp } from "@botlake/core";
+import { z } from "zod";
+export default {
+  name: "report",
+  activate(ctx) {
+    ctx.register(defineOp({
+      name: "report",
+      input: z.compile(z.object({ text: z.boolean().optional() })),
+      output: z.compile(z.json()),
+      cli: { description: "Report item count", flags: { text: { type: "boolean" } } },
+      handler({ text }, _ctx, invocation) {
+        if (invocation.output.format !== "json" && (text || invocation.terminal.isTTY))
+          return invocation.output.text("Ready\\n2 items");
+        return { count: 2 };
+      },
+    }));
+  },
+};`,
+    );
+    await host.botlake(["lake", "start", "--workspace", workspace]);
+    const prefix = ["--workspace", workspace];
+    const output = "Ready\n2 items\n";
+    expect(await runTerminal(host, [...prefix, "report"])).toEqual({ code: 0, output });
+    const json = await runTerminal(host, [...prefix, "--json", "report"]);
+    expect(json.code).toBe(0);
+    expect(JSON.parse(json.output)).toEqual({ count: 2 });
+    // A terminal also prints ordinary strings unquoted. A pipe distinguishes marked text.
+    expect(await runCli(host, [...prefix, "report", "--text"])).toEqual({
+      code: 0,
+      stdout: output,
+      stderr: "",
+    });
+    expect(await host.cli([...prefix, "report"])).toEqual({ count: 2 });
+  } finally {
+    await host.close();
+  }
+}, 60_000);
+
 test("nested discovery renders for real terminals and stays machine-readable when piped or explicitly requested", async () => {
   const host = await system();
   try {
