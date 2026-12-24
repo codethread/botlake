@@ -36,7 +36,7 @@ Logs are JSON lines on stderr. The three most recent crashed-lake logs are kept 
 
 These are deliberate gaps, not defects:
 
-- **Data:** Core supports only the current database generation, without migrations or a compatibility layer. An extension migrates its own records when it activates, as [Work](../../extensions/work/src/migration.ts) does.
+- **Data:** Core supports only the current database generation, without migrations or a compatibility layer. An extension migrates its own records when it activates.
 - **Setup:** `botlake init` selects Batteries and installs its dependencies, unless a root `bun.lock` exists. Durable auto-start registration is not implemented.
 - **Deadlines:** operation deadlines signal cancellation cooperatively. Evaluation runs in a separate caller-side process with an enforced deadline; it is trusted code, not a sandbox, and completed mutations stay committed when a script fails.
 - **Delivery:** wakes and crash-recovered Cron actions are at least once. Deduplicate external effects using occurrence IDs.

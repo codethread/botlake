@@ -4,7 +4,7 @@
 
 Three labels keep content apart. **Design direction** is the accepted architecture. It is neither built nor tested. **Trial settings** are experimental values, each subject to measurement. **Proposed interfaces** do not exist in this checkout.
 
-**What a reviewer must be able to do.** Start from a pattern of failed calls and open one incident. Read the result that proves a run asked for help, then follow its receipt IDs into Mail and Work. If a day's text is missing, counts still work and searches report the gap.
+**What a reviewer must be able to do.** Start from a pattern of failed calls and open one incident. Read the result that proves a run asked for help, then follow its receipt IDs into Mail and related nodes. If a day's text is missing, counts still work and searches report the gap.
 
 ## Requirements
 
@@ -12,7 +12,7 @@ Each demonstration is a test on a disposable lake with a simulated clock. [Failu
 
 ### AC1 · Scope
 
-**Demonstrate.** Only Activity capture can store these texts, through an internal interface with no other producer enabled. Inputs, successful results, failures, cancellations and messages from Claude, Codex and Pi are captured where supplied, before shortening for display. No public upload or arbitrary storage operation exists. Dialogue, Mail, Work, native transcripts and backups keep their own policies.
+**Demonstrate.** Only Activity capture can store these texts, through an internal interface with no other producer enabled. Inputs, successful results, failures, cancellations and messages from Claude, Codex and Pi are captured where supplied, before shortening for display. No public upload or arbitrary storage operation exists. Dialogue, Mail, native transcripts and backups keep their own policies.
 
 **Design.** An internal Agents store with a namespace per producer. Plugins send what is offered, up to the capture cap.
 
@@ -28,7 +28,7 @@ Each demonstration is a test on a disposable lake with a simulated clock. [Failu
 
 ### AC3 · Inspect one incident
 
-**Demonstrate.** From a failed call, page nearby events with `bl`, pair input with result or error by stream and call, and follow the retry. Include concurrent calls and an unmatched start or end. Identify the run and related Work when known, with stable references for citation. Fetch a bounded excerpt, then request the rest without fetching unrelated texts. Distinguish empty, clipped at source, never captured, pending, unavailable, redacted and expired.
+**Demonstrate.** From a failed call, page nearby events with `bl`, pair input with result or error by stream and call, and follow the retry. Include concurrent calls and an unmatched start or end. Identify the run and related records when known, with stable references for citation. Fetch a bounded excerpt, then request the rest without fetching unrelated texts. Distinguish empty, clipped at source, never captured, pending, unavailable, redacted and expired.
 
 **Design.** `show EVENT` and the [text states](#ids-scopes-and-text-states).
 
@@ -46,13 +46,13 @@ Each demonstration is a test on a disposable lake with a simulated clock. [Failu
 
 **Demonstrate.** Replay three fixtures through `bl`, without opening SQLite or a transcript.
 
-1. A command over 2,048 characters whose excerpt hid a failed Work update, then a retry whose result returned a mail ID.
+1. A command over 2,048 characters whose excerpt hid a failed node update, then a retry whose result returned a mail ID.
 2. Two failed launches, then results that identify and remove a shared server process.
 3. A release-age error, then a result linking an objection to mail answered 46 seconds later.
 
-Distinguish draft from receipt, acknowledgement from decision, and decision from verified delivery, linking to Mail and Work. Show what stays unknown if a result is gone.
+Distinguish draft from receipt, acknowledgement from decision, and decision from verified delivery, linking to Mail and related nodes. Show what stays unknown if a result is gone.
 
-**Design.** Receipt IDs are found in result text and followed into Mail and Work.
+**Design.** Receipt IDs are found in result text and followed into Mail and related nodes.
 
 **Limit.** Activity does not interpret acknowledgement or decision.
 
@@ -74,7 +74,7 @@ Distinguish draft from receipt, acknowledgement from decision, and decision from
 
 ### AC8 · Protect normal work
 
-**Demonstrate.** With the writer busy, capture interrupted or storage down, Work, Mail and the dashboard keep working and show a gap or pending state. Recovery duplicates no call, cost or content. Compare typical and slow reads and writes against the same workload without capture, including large results and cleanup. Report latency, growth, losses and time to recovery.
+**Demonstrate.** With the writer busy, capture interrupted or storage down, Batteries and Mail keep working and show a gap or pending state. Recovery duplicates no call, cost or content. Compare typical and slow reads and writes against the same workload without capture, including large results and cleanup. Report latency, growth, losses and time to recovery.
 
 **Design.** The worker and the bounded queue.
 
@@ -82,7 +82,7 @@ Distinguish draft from receipt, acknowledgement from decision, and decision from
 
 ### AC9 · Physical isolation
 
-**Demonstrate.** One operational database and one logical text store backed by daily SQLite files. The main database holds no captured Activity inputs, outputs, errors or message bodies and no index of them. Dialogue and other domains keep their own text. Dashboard and Work reads and writes never depend on text I/O. Yesterday's file normally stays untouched. Late arrivals and redaction by ID are supported. No caller chooses a file.
+**Demonstrate.** One operational database and one logical text store backed by daily SQLite files. The main database holds no captured Activity inputs, outputs, errors or message bodies and no index of them. Dialogue and other domains keep their own text. Node reads and writes never depend on text I/O. Yesterday's file normally stays untouched. Late arrivals and redaction by ID are supported. No caller chooses a file.
 
 **Design.** The row's time picks the file, and the worker owns it.
 
@@ -116,14 +116,14 @@ Distinguish draft from receipt, acknowledgement from decision, and decision from
 
 These stay out of scope.
 
-- Dialogue, Mail, Work, native transcripts and manual database copies keep their own policies and are untouched.
+- Dialogue, Mail, native transcripts and manual database copies keep their own policies and are untouched.
 - Scheduler history. This design does not shrink the main database much. In one read of one lake, Activity tables and indexes were 58.8 MiB of a 667 MB `world.db`, and scheduler history was most of the rest.
 - Importing or replaying historical transcripts.
 - Subagent events.
 - Automated secret detection and rewriting original logs.
 - A public upload or storage operation, and archival tiers.
 
-Past the detail limit, consequential decisions are recorded in Work.
+Record consequential decisions outside Activity if they need to outlast the detail limit.
 
 ## What the code does today
 
@@ -293,7 +293,7 @@ None exists in this checkout.
 
 | Failure | Observable result |
 | --- | --- |
-| Queue full or worker busy past the bound | `gap` with reason. Work and Mail unaffected |
+| Queue full or worker busy past the bound | `gap` with reason. Batteries and Mail unaffected |
 | Worker failed | The main thread reports the store unavailable and restarts it. Queued text becomes gaps after the bound |
 | Lake stops before the row commits | Retry without text. If that fails, no evidence |
 | Lake stops after row or write | On start, a matching entry makes it `stored`, else `gap` `interrupted` |
@@ -341,7 +341,7 @@ Every [Failure modes](#failure-modes) row is also a required fixture. Beyond tho
 1. **Build spike.** The worker under the pinned Bun, a 10 MiB multi-entry observation and each harness's real hook payload.
 2. **Randomised totals.** Removal races each measure change, and the totals invariant holds throughout.
 3. **Round trips.** Unicode, empty, incompressible and capped texts.
-4. **Cost benchmark** with and without capture, with the Work and Mail latency bound and five-run noise written down beforehand.
+4. **Cost benchmark** with and without capture, with the Batteries and Mail latency bound and five-run noise written down beforehand.
 
 ## Cutover gates
 
