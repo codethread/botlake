@@ -10,15 +10,13 @@ import { z } from "zod";
 
 import { source, system, type System } from "../tests/blackbox/fixtures/system.ts";
 
-const extensions = ["batteries", "identity", "flags", "agents", "work", "mail"];
+const extensions = ["batteries", "identity", "flags", "agents", "mail"];
 const peer = "incident-reviewer";
 const replyMs = 46_000;
 const chunkBytes = 512;
-const longMarker = "long-work-update-tail";
+const longMarker = "long-node-update-tail";
 // Synthetic. Never inspect or signal this PID.
 const launchPid = 902104;
-const releaseReasons = "Recovery handed off after verification";
-const evidenceResource = "incident-mail-reply";
 const id = z.string().regex(/^[0-9]{3}-[a-z]+-[a-z]+$/u);
 const integer = z.int().nonnegative();
 const eventId = z.int().positive();
@@ -65,29 +63,8 @@ const mailHeader = z.object({
   repliesTo: id.nullable(),
   about: z.array(id),
 });
-const recordedDelivery = z.object({
-  status: z.literal("recorded"),
-  by: z.string(),
-  at: z.iso.datetime(),
-  resource: z.object({ id: z.uuid(), target: z.string(), source: id }),
-  revision: z.object({ kind: z.literal("unversioned") }),
-});
-const workDetail = z.object({
-  item: z.object({
-    id,
-    assignment: z.null(),
-    delivery: recordedDelivery,
-    acceptance: z.object({ status: z.literal("pending") }),
-  }),
-  history: z.object({
-    assignments: z.array(
-      z.object({
-        id: z.uuid(),
-        assignee: z.string(),
-        release: z.object({ by: z.string(), reason: z.string(), at: z.iso.datetime() }),
-      }),
-    ),
-  }),
+const incidentNode = named.extend({
+  attributes: z.object({ decisionReceipt: id.optional() }),
 });
 const redactReply = z.object({
   outcomes: z.array(z.object({ event: eventId, outcome: z.string() })),
@@ -160,7 +137,7 @@ async function runTrial(): Promise<void> {
     const base = Date.now() - 120_000;
     async function seed(
       name: string,
-      build: (work: string, send: () => Promise<string>) => Promise<Call[]>,
+      build: (node: string, send: () => Promise<string>) => Promise<Call[]>,
     ) {
       const session = {
         command: "native",
@@ -171,11 +148,10 @@ async function runTrial(): Promise<void> {
         audience: "agent",
       };
       const native = registration.parse(await host.bl(workspace, "agent", session));
-      const work = named.parse(
-        await host.bl(workspace, "work", {
-          command: "create",
+      const node = named.parse(
+        await host.bl(workspace, "node", {
+          command: "add",
           title: name,
-          purpose: "implementation",
         }),
       ).id;
       const send = async () => {
@@ -187,7 +163,7 @@ async function runTrial(): Promise<void> {
             name,
             "Please decide whether to proceed with the recovery.",
             "--about",
-            work,
+            node,
           ),
         );
         assert.equal(sent.status, "sent");
@@ -210,49 +186,53 @@ async function runTrial(): Promise<void> {
         });
         assert.deepEqual(observed, native);
       };
-      const calls = await build(work, send);
+      const calls = await build(node, send);
       for (const [index, call] of calls.entries()) await observe(base + index * 1000, call);
-      // Return a run scope, never the fixture's Mail or Work IDs.
+      // Return a run scope, never the fixture's Mail or node IDs.
       return { runId: native.runId, observe };
     }
 
-    const first = await seed("long work update", async (work, send) => {
-      const resource = `${"padding ".repeat(315)}${longMarker}`;
+    const first = await seed("long node update", async (node, send) => {
+      const attributes = JSON.stringify({ note: `${"padding ".repeat(315)}${longMarker}` });
+      const args = [
+        "node",
+        "update",
+        node,
+        "--expected-revision",
+        "999",
+        "--attributes",
+        attributes,
+      ];
       const failed = z
         .string()
         .min(1)
-        .parse(
-          await cli(
-            ["--json", "work", "deliver", "unversioned", work, "--resource", resource],
-            false,
-          ),
-        );
+        .parse(await cli(["--json", ...args], false));
       z.object({
-        code: z.literal("work-resource"),
-        message: z.string().includes(longMarker),
+        code: z.literal("stale"),
+        message: z.string().includes(node),
       }).parse(JSON.parse(failed));
       return [
         {
           kind: "tool-started",
           callId: "attempt",
-          value: `bl work deliver unversioned ${work} --resource '${resource}'`,
+          value: `bl ${args.slice(0, -1).join(" ")} '${attributes}'`,
         },
         {
           kind: "tool-ended",
           callId: "attempt",
           outcome: "failed",
-          value: `work-delivery-refused\n${failed}`,
+          value: `node-update-refused\n${failed}`,
         },
         { kind: "tool-started", callId: "retry", value: "Send incident handoff by Mail" },
         {
           kind: "tool-ended",
           callId: "retry",
           outcome: "completed",
-          value: `work-retry-receipt\n${await send()}`,
+          value: `node-retry-receipt\n${await send()}`,
         },
       ];
     });
-    const launch = await seed("double launch failure", async (_work, send) => [
+    const launch = await seed("double launch failure", async (_node, send) => [
       { kind: "tool-started", callId: "launch-a", value: "Launch fixture listener A" },
       { kind: "tool-started", callId: "launch-b", value: "Launch fixture listener B" },
       {
@@ -287,7 +267,7 @@ async function runTrial(): Promise<void> {
         value: "Probe fixture listener without an end event",
       },
     ]);
-    const objections = await seed("release age objection", async (_work, send) => [
+    const objections = await seed("release age objection", async (_node, send) => [
       { kind: "tool-started", callId: "release-age", value: "Check the synthetic release age" },
       {
         kind: "tool-ended",
@@ -426,8 +406,8 @@ async function runTrial(): Promise<void> {
       const result = await readBody(opened);
       assert.ok(result.startsWith(`${marker}\n`));
       const receipt = mailHeader.parse(JSON.parse(result.slice(marker.length + 1)));
-      const [work] = receipt.about;
-      assert.ok(work !== undefined && receipt.about.length === 1);
+      const [node] = receipt.about;
+      assert.ok(node !== undefined && receipt.about.length === 1);
       assert.equal(receipt.status, "sent");
       assert.equal(receipt.from, opened.stream.identity);
       assert.equal(receipt.to, peer);
@@ -445,11 +425,8 @@ async function runTrial(): Promise<void> {
           .object({ messages: z.array(mailHeader), nextOffset: z.null() })
           .parse(await cli(["mail", "list", "--replies-to", receipt.id])).messages;
       assert.deepEqual(await replies(), [], "An ack is not a decision");
-      const workState = async () => cli(["work", "show", work, "--show-history"]);
-      const pending = z.object({
-        item: z.object({ id, delivery: z.object({ status: z.literal("pending") }) }),
-      });
-      assert.equal(pending.parse(await workState()).item.id, work);
+      const readNode = async () => incidentNode.parse(await cli(["node", "show", node]));
+      assert.deepEqual(await readNode(), { id: node, attributes: {} });
 
       if (delay > 0) await Bun.sleep(Math.max(0, receipt.sentAt + delay - Date.now()));
       const decision = "Proceed with the verified recovery.";
@@ -469,65 +446,33 @@ async function runTrial(): Promise<void> {
           delay / 1000,
           `Actual Mail delta: ${elapsedMs} ms`,
         );
-      assert.equal(pending.parse(await workState()).item.id, work, "A reply is not Work delivery");
-
-      const asReviewer = (...args: string[]) => cli(["--identity", peer, "work", ...args]);
-      const { assignment } = z
-        .object({ assignment: z.object({ id: z.uuid() }) })
-        .parse(await asReviewer("claim", work, "--assignee", peer));
-      const resource = z
-        .object({ id: z.uuid() })
-        .parse(await asReviewer("resource", "add", work, evidenceResource, `mail:${reply.id}`));
-      const { delivery } = z
-        .object({ delivery: recordedDelivery })
-        .parse(await asReviewer("deliver", "unversioned", work, "--resource", resource.id));
-      assert.equal(
-        named
-          .extend({ released: z.literal(true) })
-          .parse(
-            await asReviewer(
-              "release",
-              work,
-              "--assignment-id",
-              assignment.id,
-              "--reason",
-              releaseReasons,
-            ),
-          ).id,
-        work,
-      );
-      const proven = workDetail.parse(await workState());
-      assert.equal(proven.item.id, work);
-      assert.deepEqual(proven.item.delivery, delivery);
-      assert.deepEqual(delivery.resource, {
-        id: resource.id,
-        target: `mail:${reply.id}`,
-        source: work,
-      });
-      assert.equal(delivery.by, peer);
-      assert.equal(proven.history.assignments.length, 1);
       assert.deepEqual(
-        proven.history.assignments.map((entry) => [
-          entry.id,
-          entry.assignee,
-          entry.release.by,
-          entry.release.reason,
-        ]),
-        [[assignment.id, peer, peer, releaseReasons]],
+        await readNode(),
+        { id: node, attributes: {} },
+        "A reply does not record verification",
       );
+      await cli([
+        "--identity",
+        peer,
+        "node",
+        "update",
+        node,
+        "--attributes",
+        JSON.stringify({ decisionReceipt: reply.id }),
+      ]);
+      assert.deepEqual(await readNode(), { id: node, attributes: { decisionReceipt: reply.id } });
       return {
-        work,
+        node,
         receipt: receipt.id,
         reply: reply.id,
         sentAt: seen.sentAt,
         acknowledgedAt: seen.acknowledgedAt,
         repliedAt: fullReply.sentAt,
         elapsedMs,
-        assignment: assignment.id,
       };
     }
 
-    const [error] = (await hits(first.runId, "work-delivery-refused", "error")).events;
+    const [error] = (await hits(first.runId, "node-update-refused", "error")).events;
     assert.ok(error !== undefined);
     assert.equal(error.outcome, "failed");
     const rejected = await inspect(first.runId, error);
@@ -538,22 +483,19 @@ async function runTrial(): Promise<void> {
     assert.ok(!longInput.event.summary.includes(longMarker));
     const markerOffset = (await readBody(longInput)).indexOf(longMarker);
     assert.ok(markerOffset > 2048, `Marker at ${markerOffset}`);
-    const [retry] = (await hits(first.runId, "work-retry-receipt", "output")).events;
+    const [retry] = (await hits(first.runId, "node-retry-receipt", "output")).events;
     assert.ok(retry !== undefined && rejected.neighbors.includes(retry.sequence));
     const recoveredRetry = await inspect(first.runId, retry);
     assert.equal(recoveredRetry.paired.callId, "retry");
-    const firstProof = await verifyReceipt(recoveredRetry.opened, "work-retry-receipt");
+    const firstProof = await verifyReceipt(recoveredRetry.opened, "node-retry-receipt");
     const byReceipt = await hits(first.runId, firstProof.receipt, "output");
     assert.deepEqual(
       byReceipt.events.map(({ sequence }) => sequence),
       [retry.sequence],
     );
-    assert.match(
-      await readBody(longInput),
-      new RegExp(`work deliver unversioned ${firstProof.work} `, "u"),
-    );
+    assert.match(await readBody(longInput), new RegExp(`node update ${firstProof.node} `, "u"));
     report({
-      incident: "long-work-update",
+      incident: "long-node-update",
       run: first.runId,
       error: error.sequence,
       input: rejected.paired.sequence,
@@ -756,9 +698,7 @@ async function discover(host: System, workspace: string): Promise<void> {
     ["agent", "activity"],
     ...["search", "show", "redact", "list", "peek"].map((leaf) => ["agent", "activity", leaf]),
     ...["send", "read", "ack", "reply", "list"].map((leaf) => ["mail", leaf]),
-    ...["create", "show", "claim", "release"].map((leaf) => ["work", leaf]),
-    ["work", "resource", "add"],
-    ["work", "deliver", "unversioned"],
+    ...["add", "show", "update"].map((leaf) => ["node", leaf]),
   ]) {
     const [help, prime] = await Promise.all([
       host.cli(["--workspace", workspace, "help", ...path]),

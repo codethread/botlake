@@ -47,13 +47,7 @@ export type { ActivityListPage } from "./activity-inspection.ts";
 
 export { agentsChanged } from "./events.ts";
 export { agentReferenceProjections } from "./references.ts";
-export { resolveAssignmentRun, type AssignmentRun } from "./assignment-run.ts";
-export {
-  agentLiveness,
-  agentLivenessSchema,
-  readAgentLiveness,
-  type AgentLiveness,
-} from "./liveness.ts";
+export { agentLiveness, agentLivenessSchema, type AgentLiveness } from "./liveness.ts";
 
 export type { Seat, Alias, Condition, AgentConfig } from "./catalog.ts";
 

@@ -80,7 +80,6 @@ export function registerNode(ctx: Context): void {
         "Nodes are graph records with hot and archived attributes; archived values do not participate in selection.",
         "Read-only references expose source metadata separately from attributes; change their facts in the owning lake.",
         "Domain extensions own their protocols and guard protected data.",
-        "Changing a generic node state does not submit a workflow outcome.",
         "Pages are not snapshots. Ad hoc predicates use --input or botlake lake eval.",
       ].join(" "),
       primer: [

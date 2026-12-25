@@ -16,6 +16,9 @@ import { nodeHttpTransport } from "../../../src/adapters/node-http-transport.ts"
 import { type Lakes, startLakes, steer } from "./support.ts";
 
 const quietMs = 310_000;
+// The lake's timer follows clock corrections and the client's stopwatch does not, so an NTP
+// adjustment mid-test can make the wait measure a few milliseconds short.
+const measuredMs = quietMs - 1_000;
 const enabled = process.env["BOTLAKE_QUIET_CONTRACT"] === "1";
 
 let lakes: Lakes | undefined;
@@ -43,8 +46,8 @@ test.skipIf(!enabled)(
     );
     expect(headers).toBe(`{"kind":"result"}\n`);
     expect(gap).toBe(`{"kind":"stream"}\n{"kind":"end"}\n`);
-    expect(Duration.toMillis(headersMs)).toBeGreaterThanOrEqual(quietMs);
-    expect(Duration.toMillis(gapMs)).toBeGreaterThanOrEqual(quietMs);
+    expect(Duration.toMillis(headersMs)).toBeGreaterThanOrEqual(measuredMs);
+    expect(Duration.toMillis(gapMs)).toBeGreaterThanOrEqual(measuredMs);
   },
   quietMs + 20_000,
 );

@@ -46,7 +46,6 @@ import type { Provider, ProviderName, ProviderRun } from "./providers/contract.t
 import { builtinProviders } from "./providers/index.ts";
 
 const text = z.compile(z.string().min(1));
-const policy = z.compile(z.enum(["stop-on-complete", "close-on-complete"]));
 const number = z.compile(z.number());
 const failureNoticeWake = "agents/failure-notice";
 const failureNoticePrefix = `${failureNoticeWake}/`;
@@ -66,7 +65,6 @@ export const startSchema = z.compile(
     ...seatOverridesSchema.shape,
     requestId: text.optional(),
     target: text.optional(),
-    policy: policy.default("stop-on-complete"),
     context: attributesSchema.default({}),
   }),
 );
@@ -90,7 +88,6 @@ export class Agents {
   private readonly references: References | undefined;
   private reconcileTask: Promise<void> | undefined;
   private notifyFailure: ((notice: FailureNotice) => undefined) | undefined;
-  private readonly automaticContinuationGuards = new Set<(parent: Node) => void>();
 
   constructor(
     private readonly ctx: Context,
@@ -237,10 +234,7 @@ export class Agents {
         run.attributes[agentAttributes.requestId] !== undefined ||
         this.ctx.graph.edges(id, agentRelations.serves).some((edge) => edge.from_id === id)
       )
-        throw new Fault(
-          "retry",
-          "Retry requires a settled unassigned failure without request binding",
-        );
+        throw new Fault("retry", "Retry requires a settled failure without a target or request ID");
 
       const resumes = run.attributes[agentAttributes.resumes] === true;
       if (resumes) this.requireSessionAvailable(run);
@@ -279,47 +273,17 @@ export class Agents {
     this.notifyFailure = notify;
   }
 
-  /** Domain policies run synchronously inside continuation admission, never on manual resume. */
-  guardAutomaticContinuation(guard: (parent: Node) => void): void {
-    this.automaticContinuationGuards.add(guard);
-  }
-
   resume(id: string, prompt: string, requestId?: string, starter: string | null = null): Node {
-    return this.continueRun(id, prompt, requestId, "manual", starter);
-  }
-
-  resumeAutomatically(id: string, prompt: string, requestId: string): Node {
-    return this.continueRun(id, prompt, requestId, "automatic");
-  }
-
-  /** Fresh continuation only when custody proves no native worker ever started. */
-  recoverLaunch(id: string, prompt: string, requestId: string): Node {
-    return this.continueRun(id, prompt, requestId, "recover-launch");
-  }
-
-  private continueRun(
-    id: string,
-    prompt: string,
-    requestId: string | undefined,
-    mode: "manual" | "automatic" | "recover-launch",
-    starter: string | null = null,
-  ): Node {
     return this.ctx.graph.atomic(() => {
       const parent = this.run(id);
       if (
         parent.attributes[agentAttributes.external] === true ||
         !runLifecycle(parent).hasTag("settled") ||
-        (mode === "recover-launch"
-          ? (parent.attributes[agentAttributes.lifecycle] !== "preparationFailed" &&
-              parent.attributes[agentAttributes.lifecycle] !== "launchFailed") ||
-            parent.attributes[agentAttributes.sessionId] !== undefined
-          : parent.attributes[agentAttributes.sessionConfirmed] !== true)
+        parent.attributes[agentAttributes.sessionConfirmed] !== true
       )
         throw new Fault(
           "resume",
-          mode === "recover-launch"
-            ? "Launch recovery requires a settled preparation/launch failure without a native session"
-            : "Resume requires a settled managed run with verified native session",
+          "Resume requires a settled managed run with verified native session",
         );
 
       const existing = this.ctx.graph
@@ -336,8 +300,7 @@ export class Agents {
 
         throw new Fault("resume", "Run already has an accepted continuation");
       }
-      if (mode !== "manual") for (const guard of this.automaticContinuationGuards) guard(parent);
-      if (mode !== "recover-launch") this.requireSessionAvailable(parent);
+      this.requireSessionAvailable(parent);
 
       const target = this.ctx.graph
         .edges(id, agentRelations.serves)
@@ -349,12 +312,10 @@ export class Agents {
           prompt,
           ...(requestId === undefined ? {} : { requestId }),
           ...(target === undefined ? {} : { target }),
-          policy: policy.parse(parent.attributes[agentAttributes.policy]),
           context: attributesSchema.parse(parent.attributes[agentAttributes.context]),
         },
         starter,
         parent,
-        mode !== "recover-launch",
       );
       this.ctx.graph.connect(child.id, id, agentRelations.continues);
 
@@ -408,7 +369,7 @@ export class Agents {
 
   // -- Private helpers --
 
-  private create(raw: StartRun, starter: string | null, parent?: Node, resumeSession = true): Node {
+  private create(raw: StartRun, starter: string | null, parent?: Node): Node {
     const input = startSchema.parse(raw);
     const cwd = admissionDirectory(input.cwd);
     const request = Object.fromEntries(
@@ -416,7 +377,7 @@ export class Agents {
     );
 
     const hash = fingerprint({
-      operation: parent === undefined ? "start" : resumeSession ? "resume" : "recover-launch",
+      operation: parent === undefined ? "start" : "resume",
       parent: parent?.id ?? null,
       input: request,
     });
@@ -433,15 +394,14 @@ export class Agents {
         }
       }
 
-      if (input.target !== undefined) {
-        const target = this.ctx.graph.show(input.target);
-        if (target.reference !== null)
-          throw new Fault("reference-target", "Start the agent in the task's owning lake", {
-            id: input.target,
-            lakeId: target.reference.lakeId,
-            workspace: target.reference.workspace,
-            nodeId: target.reference.nodeId,
-          });
+      const target = input.target === undefined ? undefined : this.ctx.graph.show(input.target);
+      if (target !== undefined && target.reference !== null) {
+        throw new Fault("reference-target", "Start the agent in the target node's owning lake", {
+          id: target.id,
+          lakeId: target.reference.lakeId,
+          workspace: target.reference.workspace,
+          nodeId: target.reference.nodeId,
+        });
       }
 
       const seat =
@@ -459,17 +419,16 @@ export class Agents {
       if (!this.providers.has(seat.provider))
         throw new Fault("provider", `Provider unavailable: ${seat.provider}`);
 
-      if (input.target !== undefined) {
-        if (this.ctx.graph.show(input.target).state !== "active")
-          throw new Fault("assignment", "Assignment target must be active");
+      if (target !== undefined) {
+        if (target.state !== "active") throw new Fault("target", "Target node must be active");
         if (
           this.runs().some(
             (run) =>
               this.active(run) &&
-              this.ctx.graph.edge(run.id, input.target ?? "", agentRelations.serves) !== null,
+              this.ctx.graph.edge(run.id, target.id, agentRelations.serves) !== null,
           )
         )
-          throw new Fault("assignment", "Target already has an active writer");
+          throw new Fault("target", "Target node already has an active writer");
       }
 
       const attrs: Attributes = {
@@ -482,16 +441,15 @@ export class Agents {
         [agentAttributes.seat]: input.seat,
         [agentAttributes.cwd]: cwd,
         [agentAttributes.prompt]: input.prompt,
-        [agentAttributes.policy]: input.policy,
         [agentAttributes.context]: input.context,
         ...(starter === null ? {} : { [agentAttributes.starter]: starter }),
-        ...(parent === undefined || !resumeSession
+        ...(parent === undefined
           ? {}
           : {
               [agentAttributes.sessionId]: text.parse(parent.attributes[agentAttributes.sessionId]),
               [agentAttributes.identity]: text.parse(parent.attributes[agentAttributes.identity]),
             }),
-        [agentAttributes.resumes]: parent !== undefined && resumeSession,
+        [agentAttributes.resumes]: parent !== undefined,
         [agentAttributes.sessionConfirmed]: false,
         [agentAttributes.integration]: "unobserved",
         [agentAttributes.settings]: jsonSchema.parse(
@@ -500,15 +458,7 @@ export class Agents {
                 ...seat,
                 systemPrompt: [
                   seat.systemPrompt,
-                  ...(input.target === undefined
-                    ? []
-                    : [
-                        `You serve task ${input.target}. ${
-                          input.policy === "close-on-complete"
-                            ? "Close the task yourself only when its intended outcome is satisfied."
-                            : "Stop after reporting results; completing the process does not close the task."
-                        }`,
-                      ]),
+                  ...(target === undefined ? [] : [`This run serves node ${target.id}.`]),
                 ]
                   .filter((part) => part.length > 0)
                   .join("\n\n"),
@@ -524,8 +474,7 @@ export class Agents {
 
       const run = this.ctx.graph.add({ title: `Agent ${input.seat}`, attributes: attrs });
 
-      if (input.target !== undefined)
-        this.ctx.graph.connect(run.id, input.target, agentRelations.serves);
+      if (target !== undefined) this.ctx.graph.connect(run.id, target.id, agentRelations.serves);
 
       return run;
     }, this.authority);
@@ -641,11 +590,10 @@ export class Agents {
     );
   }
 
-  /** Whether a verified session has no other tracked writer; silence never releases custody. */
-  sessionAvailable(id: string): boolean {
-    const candidate = this.run(id);
+  /** A verified session can only have one tracked writer; silence never releases custody. */
+  private requireSessionAvailable(candidate: Node): void {
     const sessionId = text.parse(candidate.attributes[agentAttributes.sessionId]);
-    return !this.runs().some((run) => {
+    const occupied = this.runs().some((run) => {
       if (
         run.id === candidate.id ||
         run.attributes[agentAttributes.provider] !==
@@ -659,11 +607,7 @@ export class Agents {
         ? liveness.observation?.activity !== "ended"
         : !liveness.settled;
     });
-  }
-
-  private requireSessionAvailable(candidate: Node): void {
-    if (!this.sessionAvailable(candidate.id))
-      throw new Fault("resume", "Native session already has an active writer");
+    if (occupied) throw new Fault("resume", "Native session already has an active writer");
   }
 
   private begin(run: Node): Node {

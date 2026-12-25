@@ -200,9 +200,6 @@ try {
     "@botlake/extension-agents": "agents",
     "@botlake/extension-mail-agents": "mailAgents",
     "@botlake/extension-mail": "mail",
-    "@botlake/extension-work": "work",
-    "@botlake/extension-work-agents": "workAgents",
-    "@botlake/extension-work-auto-bot": "workAutoBot",
   };
   await writeFile(
     join(config, "bindings.ts"),
@@ -210,18 +207,12 @@ try {
 export { priming as ctPriming, ui as ctUi } from "@botlake/extension-ct-config";
 import { references as createReferences } from "@botlake/extension-references";
 import { agents as createAgents, agentReferenceProjections } from "@botlake/extension-agents";
-import { work as createWork, workReferenceProjections } from "@botlake/extension-work";
-import { workAgents as createWorkAgents } from "@botlake/extension-work-agents";
-import { workAutoBot as createWorkAutoBot } from "@botlake/extension-work-auto-bot";
 import { mail as createMail } from "@botlake/extension-mail";
 import { mailAgents as createMailAgents } from "@botlake/extension-mail-agents";
-export const references = createReferences({projections: [...workReferenceProjections, ...agentReferenceProjections]});
+export const references = createReferences({projections: agentReferenceProjections});
 export const agents = createAgents({references});
 export const mail = createMail();
 export const mailAgents = createMailAgents({agents, mail});
-export const work = createWork({references});
-export const workAgents = createWorkAgents({checkIntervalMs: 60000});
-export const workAutoBot = createWorkAutoBot({agents, work});
 `,
   );
   for (const binding of Object.values(configuredExtensions))

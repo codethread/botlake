@@ -17,8 +17,8 @@ import {
   type Offer,
   type StoreLake,
 } from "./extension-definition.ts";
+import { checkWork, makeExtensionWork, workAccess } from "./extension-lifetime.ts";
 import { makeExtensionStop, type Admission, type ExtensionStop } from "./extension-stop.ts";
-import { checkWork, makeExtensionWork, workAccess } from "./extension-work.ts";
 import { operationRegistrars, type NativeOperation } from "./operations.ts";
 import { guardPeerCustody, type PeerCustody } from "./peer-custody-construction.ts";
 import { enterProjectedPromise, type ServiceProjection } from "./service-projection.ts";

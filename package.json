@@ -20,7 +20,9 @@
     "lint-staged": "lint-staged",
     "prepare": "husky",
     "build:cli": "bun scripts/build-cli.ts",
-    "test": "bun test tests/blackbox --parallel --randomize",
+    "test": "bun run test:deadlines && bun run test:parallel",
+    "test:deadlines": "bun test tests/blackbox/native-activity-capture.test.ts tests/blackbox/mail-plugin.test.ts --randomize",
+    "test:parallel": "bun test tests/blackbox --parallel --randomize --path-ignore-patterns='**/native-activity-capture.test.ts' --path-ignore-patterns='**/mail-plugin.test.ts'",
     "test:compat": "bun scripts/test-compat.ts"
   },
   "devDependencies": {
@@ -35,10 +37,6 @@
     "@botlake/extension-mail": "workspace:*",
     "@botlake/extension-mail-agents": "workspace:*",
     "@botlake/extension-references": "workspace:*",
-    "@botlake/extension-work": "workspace:*",
-    "@botlake/extension-work-agents": "workspace:*",
-    "@botlake/extension-work-auto-bot": "workspace:*",
-    "@botlake/extension-workflow": "workspace:*",
     "@botlake/native-session": "workspace:*",
     "@codethread/cli-changelog": "github:codethread/cli-changelog#c457e0a28686ce6349ce0956b1375635d53148d8",
     "@codethread/skillbox": "0.8.0",
@@ -54,7 +52,6 @@
     "oxlint-tsgolint": "7.0.2009",
     "typescript": "^7.0.2",
     "valibot": "^1.5.0",
-    "xstate": "5.33.3",
     "zod": "^4.6.7"
   },
   "overrides": {

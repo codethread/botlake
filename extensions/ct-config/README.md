@@ -1,6 +1,6 @@
 # @botlake/extension-ct-config
 
-Shared lake configuration: agent roster and prompts, provider flags, reference projections, priming, Chat, UI, Work, Work–Agents, Work Auto Bot and Mail settings. Imports construct extension descriptors; nothing activates until the lake explicitly selects it.
+Shared lake configuration: agent roster and prompts, provider flags, reference projections, priming, Chat, UI and Mail settings. Imports construct extension descriptors; nothing activates until the lake explicitly selects it.
 
 Install this package and its public Botlake prerequisites from npm:
 
@@ -14,7 +14,7 @@ Keep each selected lake module as an import of the configured descriptor:
 export { agents as default } from "@botlake/extension-ct-config";
 ```
 
-The configured exports are `agents`, `flags`, `references`, `priming`, `chat`, `ui`, `work`, `workAgents`, `workAutoBot`, `mail`, `mailIdentity` and `mailAgents`. The `agents` and `work` exports retain their typed runtime bindings through the configuration helpers. Select their descriptors in your `.botlake/lake.ts` extension array, alongside Identity and any other desired extensions. Work requires Identity. Agents and Work share the same references descriptor. Work–Agents uses a 60-second check interval.
+The configured exports are `agents`, `flags`, `references`, `priming`, `chat`, `ui`, `mail`, `mailIdentity` and `mailAgents`. Select their descriptors in your `.botlake/lake.ts` extension array, alongside Identity and any other desired extensions.
 
 To select the UI explicitly, add its descriptor to the lake extension array:
 
@@ -23,10 +23,6 @@ import { ui } from "@botlake/extension-ct-config";
 ```
 
 Installing or importing `@botlake/extension-ct-config` does not select the UI, start the dashboard, or start a server.
-
-To enable [Work Auto Bot](../work-auto-bot/README.md), select `workAutoBot` alongside the exact `agents` and `work` exports and their prerequisites (`flags`, `references` and Identity). Select `workAgents` as well for assignment release on settlement. Installing or importing the preset does not activate auto-run, and selecting it only admits tasks explicitly opted in with `work-auto-bot/auto-run: true` and a configured seat.
-
-If you replace either binding with `configureAgents(...)` or `configureWork(...)`, select a single `workAutoBot({ agents, work })` from `@botlake/extension-work-auto-bot` bound to the objects your lake actually selects, not the preset's `workAutoBot`.
 
 The exported `mail` sets the [idle wake window](../mail/README.md#idle-wake-windows) after a completed turn to 12 hours for Codex and 1 hour for Claude. Pi and unlisted providers use Mail’s 5-minute default.
 
@@ -50,16 +46,6 @@ export const lake = createLake({
 ```
 
 If you use `configureAgents(...)` to replace the exported Agents binding, compose `mailAgents({ agents: yourAgents, mail, graceSecs: 300 })` from `@botlake/extension-mail-agents` instead of selecting the preset's `mailAgents` descriptor. See [Mail](../mail/README.md) and [Mail–Agents](../mail-agents/README.md) for operations and delivery semantics.
-
-The `work` descriptor includes the `delay` probe for [gates](../work/README.md#gates) of up to five minutes and doesn't require [repositories](../work/README.md#repositories). `configureWork` accepts the other Work options, such as `probes` and `repos`, and keeps the shared references binding. Include the exported `delayProbe` in `probes` if you want to keep it. To require repositories, select your own Work in place of the preset's `work`:
-
-```ts
-import { configureWork, delayProbe } from "@botlake/extension-ct-config";
-
-export default configureWork({ repos: ["botlake", "hub"], probes: [delayProbe] });
-```
-
-Bind Work Auto Bot to that object if you use it, as described above. Before you start the lake with it, follow the [steps for turning repositories on](../work/README.md#repositories).
 
 Override or add lake-local aliases without repeating the shared wiring:
 

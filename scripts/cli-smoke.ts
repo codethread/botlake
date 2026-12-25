@@ -7,7 +7,6 @@ import { z } from "zod";
 
 import { fixtureEnv } from "../cli/botlake/test/fixtures/home.ts";
 import { install, system } from "../tests/blackbox/fixtures/system.ts";
-import { writeWorkflowExtension } from "../tests/blackbox/fixtures/workflows.ts";
 
 const commandSchema: z.ZodType<Command> = z.lazy(() =>
   z.object({
@@ -50,13 +49,9 @@ const expected = [
   "edge",
   "events",
   "flag",
-  "gate",
   "identity",
   "node",
   "query",
-  "work",
-  "work-agent",
-  "workflow",
 ].toSorted();
 if (Bun.argv.length !== 2)
   throw new Error("Usage: bun scripts/cli-smoke.ts (disposable data only)");
@@ -74,21 +69,16 @@ try {
   const clone = await smokeWorkspace("cli-clone");
   await host.botlake(["lake", "start", "--workspace", seed]);
   await call("cli-seed", "node", { command: "add", title: "Sample project" });
-  const task = identifier.parse(
-    await call("cli-seed", "work", {
-      command: "create",
-      title: "Seed finished work",
-      purpose: "exploration",
-    }),
+  const artifact = identifier.parse(
+    await call("cli-seed", "node", { command: "add", title: "Seed report", state: "closed" }),
   );
-  await call("cli-seed", "work", { command: "close", id: task.id });
   const message = identifier.parse(
     await call("cli-seed", "mail", {
       command: "send",
       to: "smoke-recipient",
       subject: "Seed completion notice",
-      body: "This synthetic task is finished.",
-      about: task.id,
+      body: "The synthetic report is ready.",
+      about: artifact.id,
     }),
   );
   const listNodes = { command: "list", limit: 3 };
@@ -110,7 +100,7 @@ try {
   const mail = z.object({ about: z.array(z.string()) });
   assert.deepEqual(
     mail.parse(await call("cli-clone", "mail", { command: "read", id: message.id })).about,
-    [task.id],
+    [artifact.id],
   );
   measurements["cloneNodes"] = cloned.total;
   await exercise("cli-clone", clone);
@@ -122,20 +112,17 @@ try {
 async function smokeWorkspace(name: "cli-smoke" | "cli-seed" | "cli-clone"): Promise<string> {
   const workspace = join(host.dir, name);
   const config = join(workspace, ".botlake");
-  // The seed only selects data extensions: no agent reconciliation or workflow wakes to copy.
+  // The seed only selects data extensions: no agent reconciliation or time-based work to copy.
   const exerciseLake = name !== "cli-seed";
-  const defaults = ["batteries", "identity", "work"];
+  const defaults = ["batteries", "identity"];
   if (name !== "cli-smoke") defaults.push("mail");
   if (exerciseLake) defaults.push("cron", "diary", "flags");
   const packages = [
     "@botlake/core",
     "@botlake/native-session",
-    ...[
-      ...defaults,
-      // Package dependency of Work, not selected in this fixture.
-      "references",
-      ...(exerciseLake ? ["agents", "work-agents", "workflow"] : []),
-    ].map((extension) => `@botlake/extension-${extension}`),
+    ...[...defaults, ...(exerciseLake ? ["agents", "references"] : [])].map(
+      (extension) => `@botlake/extension-${extension}`,
+    ),
   ];
   const dependencies = Object.fromEntries(
     packages.map((pkg) => {
@@ -153,17 +140,8 @@ async function smokeWorkspace(name: "cli-smoke" | "cli-seed" | "cli-clone"): Pro
   );
   const extensions = [...defaults];
   if (exerciseLake) {
-    await writeWorkflowExtension(config, ["@botlake/extension-workflow/examples/parallel"]);
-    imports.push(
-      'import { agents } from "@botlake/extension-agents";',
-      'import { workAgents } from "@botlake/extension-work-agents";',
-      'import workflow from "./workflow-extension.ts";',
-    );
-    extensions.push(
-      "agents({ providers: [] })",
-      "workAgents({ checkIntervalMs: 60_000 })",
-      "workflow",
-    );
+    imports.push('import { agents } from "@botlake/extension-agents";');
+    extensions.push("agents({ providers: [] })");
   }
   await Bun.write(
     join(config, "lake.ts"),
@@ -253,13 +231,6 @@ async function audit(workspace: string, expectedOperations = expected): Promise<
           );
           assert.equal(z.fromJSONSchema(contract.jsonSchema.output).safeParse(true).success, false);
         }
-        if (name === "work-agent")
-          assert.equal(
-            z
-              .object({ type: z.literal("object"), required: z.array(z.string()).length(5) })
-              .parse(contract.jsonSchema.output).type,
-            "object",
-          );
         if (name === "diary") {
           const input = z.fromJSONSchema(contract.jsonSchema.input);
           assert.equal(input.safeParse({ command: "add", text: " \t\n" }).success, false);
@@ -434,57 +405,6 @@ async function exercise(workspace: string, cwd: string): Promise<void> {
       JSON.stringify(long).slice(1, -1),
     ),
   );
-  const task = identifier.parse(
-    await call(workspace, "work", {
-      command: "create",
-      purpose: "implementation",
-      title: marker,
-      description: long,
-      assignee: native.identity,
-      by: native.identity,
-    }),
-  );
-  const work = await call(workspace, "work", { command: "list", limit: 3 });
-  assert.ok(!JSON.stringify(work).includes(JSON.stringify(long).slice(1, -1)));
-  assert.ok(
-    JSON.stringify(
-      await call(workspace, "work", { command: "show", id: task.id, showDescription: true }),
-    ).includes(JSON.stringify(long).slice(1, -1)),
-  );
-  const assignment = z.object({ assignment: z.object({ id: z.string() }) }).parse(
-    await call(workspace, "work", {
-      command: "claim",
-      id: task.id,
-      assignee: native.identity,
-      by: native.identity,
-    }),
-  ).assignment.id;
-  await call(workspace, "work-agent", {
-    command: "bind",
-    task: task.id,
-    run: native.runId,
-    assignment,
-  });
-  await call(workspace, "work-agent", {
-    command: "heartbeat",
-    task: task.id,
-    run: native.runId,
-    assignment,
-    byIdentity: native.identity,
-  });
-  await call(workspace, "workflow", { command: "catalog" });
-  await call(workspace, "workflow", { command: "catalog", name: "parallel" });
-  const workflow = z
-    .object({ run: identifier, tasks: z.array(identifier) })
-    .parse(await call(workspace, "workflow", { command: "start", name: "parallel", input: {} }));
-  await call(workspace, "workflow", { command: "show", id: workflow.run.id });
-  await call(workspace, "workflow", { command: "show", id: workflow.tasks[0]?.id });
-  await call(workspace, "workflow", {
-    command: "complete",
-    id: workflow.tasks[0]?.id,
-    choice: "next",
-    data: {},
-  });
   await call(workspace, "agent", { command: "list", limit: 2 });
   await call(workspace, "agent", { command: "show", id: native.runId });
   await call(workspace, "agent", {

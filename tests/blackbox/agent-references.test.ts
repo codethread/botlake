@@ -121,21 +121,13 @@ test("Agents follows source-verified remote runs through its injected library wi
         .total,
     ).toBe(1);
 
-    const task = identifier.parse(
-      await host.bl(owner, "work", {
-        command: "create",
-        purpose: "implementation",
-        title: "Source task",
-      }),
-    );
     const artifact = identifier.parse(
       await host.bl(owner, "node", { command: "add", title: "Source artifact" }),
     );
     const before = nodes.parse(await host.bl(consumer, "node", { command: "list" }));
-    for (const id of [task.id, artifact.id])
-      expect(
-        await failure(host, consumer, { command: "follow", id, fromWorkspace: owner }),
-      ).toMatchObject({ code: "reference-kind" });
+    expect(
+      await failure(host, consumer, { command: "follow", id: artifact.id, fromWorkspace: owner }),
+    ).toMatchObject({ code: "reference-kind" });
     expect(nodes.parse(await host.bl(consumer, "node", { command: "list" })).total).toBe(
       before.total,
     );
@@ -167,7 +159,6 @@ async function board(host: Host, name: string, withReferences: boolean): Promise
   const workspace = await host.workspace(name, [
     "@botlake/extension-batteries",
     "@botlake/extension-identity",
-    "@botlake/extension-work",
     "./flags.ts",
     ...(withReferences ? ["./references.ts"] : []),
     "./agents.ts",
@@ -183,8 +174,7 @@ export default configureFlags([[agentFlags.codex, true]]);`,
       join(workspace, "references.ts"),
       `import { references } from "@botlake/extension-references";
 import { agentReferenceProjections } from "@botlake/extension-agents";
-import { workReferenceProjections } from "@botlake/extension-work";
-export default references({projections:[...agentReferenceProjections,...workReferenceProjections]});`,
+export default references({projections:agentReferenceProjections});`,
     );
   await Bun.write(
     join(workspace, "agents.ts"),

@@ -3,7 +3,6 @@ import {
   isUnretainedExternalParticipant,
   retireExternalIdentity,
 } from "@botlake/extension-identity";
-import { workAttributes } from "@botlake/extension-work";
 import {
   agentMetadataSchema,
   providerSchema,
@@ -746,14 +745,7 @@ export class RunActivity {
       typeof metadata["repo"] === "string"
     )
       return metadata["repo"];
-    const repos = new Set(
-      this.tasks(run.id).flatMap((task) => {
-        const keys = this.ctx.graph.show(task).attributes[workAttributes.repos];
-        return keys === undefined ? [] : z.array(z.string()).parse(keys);
-      }),
-    );
-    if (repos.size !== 1) return null;
-    return [...repos][0] ?? null;
+    return null;
   }
 }
 

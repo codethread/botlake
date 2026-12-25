@@ -5,12 +5,10 @@ import {
   type AgentConfig,
 } from "@botlake/extension-agents";
 import { flags } from "@botlake/extension-flags";
-import { brief as workBrief } from "@botlake/extension-work";
 
 const botlakePrompt = [
   "## Botlake",
   coreBrief,
-  workBrief,
   "Outside a worktree, write scratch to `/tmp/agents/<your Botlake identity>/`.",
 ].join("\n");
 

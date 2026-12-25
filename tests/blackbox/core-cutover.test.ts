@@ -164,8 +164,8 @@ test("real lake copies survive a refused source replacement and offline target-o
         expect(await call(workspace, "bins", { command: "plan", name: "ui" })).toMatchObject({
           bin: "ui",
         });
-        expect(loaded.extensions.find((ext) => ext.name === "work")?.source).toStartWith(
-          join(repo, "extensions/work/"),
+        expect(loaded.extensions.find((ext) => ext.name === "batteries")?.source).toStartWith(
+          join(repo, "extensions/batteries/"),
         );
         if (workspace === consumer)
           expect(loaded.extensions.find((ext) => ext.name === "lease")?.source).toBe(
@@ -192,26 +192,18 @@ test("real lake copies survive a refused source replacement and offline target-o
       const backupPath = join(dir, "before.db");
       backupDatabase(consumer, backupPath);
       const later = id.parse(
-        await call(consumer, "work", {
-          command: "create",
-          purpose: "implementation",
+        await call(consumer, "node", {
+          command: "add",
           title: "Committed after backup",
-          audience: "HITL",
+          attributes: { by: "fixture" },
         }),
       ).id;
       {
         using backup = new Database(backupPath, { readonly: true });
         expect(backup.query("SELECT id FROM nodes WHERE id = ?").get(later)).toBeNull();
       }
-      const gate = id.parse(
-        await call(consumer, "gate", {
-          command: "create",
-          title: "Harmless cutover wake",
-          probe: "delay",
-          param: ["duration=5m"],
-        }),
-      ).id;
-      const wake = gateWake(consumer, gate);
+      await call(consumer, "cutover-wake", {});
+      const wake = readWake(consumer);
 
       await breakActivation(repo);
       // The bad lock no longer owns this direct workspace link.
@@ -242,7 +234,7 @@ test("real lake copies survive a refused source replacement and offline target-o
       // The installed tree is still from the bad lock. The good source requires the direct link.
       await assert.rejects(preflight(repo), missingCore);
       expect(databaseId(consumer)).toEqual({ lake_id: saved["linked-consumer"].id });
-      const pending = gateWake(consumer, gate);
+      const pending = readWake(consumer);
       expect(wasRecorded(consumer, wake)).toBe(true);
 
       await install(repo, "--frozen-lockfile");
@@ -257,13 +249,10 @@ test("real lake copies survive a refused source replacement and offline target-o
       expect(wasRecorded(consumer, pending)).toBe(true);
       await proveSentinels(repo, "botlake");
       await proveSentinels(consumer, "linked-consumer");
-      expect(await call(consumer, "work", { command: "show", id: later })).toMatchObject({
-        item: {
-          id: later,
-          title: "Committed after backup",
-          purpose: "implementation",
-          created: { status: "recorded", by: "fixture" },
-        },
+      expect(await call(consumer, "node", { command: "show", id: later })).toMatchObject({
+        id: later,
+        title: "Committed after backup",
+        attributes: { by: "fixture" },
       });
       expect(await call(consumer, "lease", { command: "list" })).toEqual({
         holders: [claim],
@@ -300,8 +289,11 @@ test("real lake copies survive a refused source replacement and offline target-o
 
   async function proveSentinels(workspace: string, name: keyof typeof saved) {
     const { task, mail, name: label } = saved[name];
-    expect(await call(workspace, "work", { command: "show", id: task })).toMatchObject({
-      item: { id: task, title: `${label} copied task`, state: "closed" },
+    expect(await call(workspace, "node", { command: "show", id: task })).toMatchObject({
+      id: task,
+      title: `${label} copied task`,
+      state: "closed",
+      attributes: { "work/item": true },
     });
     expect(await call(workspace, "mail", { command: "read", id: mail })).toMatchObject({
       id: mail,
@@ -360,12 +352,10 @@ function databaseId(workspace: string): unknown {
 
 const wakeToken = z.object({ key: z.string(), generation: z.string() });
 
-function gateWake(workspace: string, gate: string) {
+function readWake(workspace: string) {
   using db = new Database(dbPath(workspace), { readonly: true });
   return wakeToken.parse(
-    db
-      .query("SELECT key, generation FROM wakes WHERE key GLOB ? ORDER BY at DESC LIMIT 1")
-      .get(`gate/${gate}/*`),
+    db.query("SELECT key, generation FROM wakes WHERE key = ?").get("cutover/wake"),
   );
 }
 

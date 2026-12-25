@@ -157,6 +157,77 @@ export default {name:"caller",activate(ctx){ctx.register(defineOp({name:"caller"
   }
 }, 60000);
 
+test("bl node set-attributes replaces whole values, preserves nulls and rejects stale writes", async () => {
+  const host = await system();
+  try {
+    const workspace = await host.workspace("attributes", ["@botlake/extension-batteries"]);
+    await host.botlake(["lake", "start", "--workspace", workspace]);
+    const node = ["--workspace", workspace, "--json", "node"];
+    const { id } = idResult.parse(
+      await host.bl(workspace, "node", {
+        command: "add",
+        title: "Document",
+        attributes: { document: { obsolete: true, nested: { old: true } }, unrelated: "retained" },
+      }),
+    );
+    const values = {
+      document: { nested: { answer: null }, array: [null, { value: null }] },
+      nullable: null,
+    };
+    const set = [...node, "set-attributes", id, "--expected-revision", "1", "--attributes"];
+    await host.cli([...set, JSON.stringify(values)]);
+    const stale = await host.cli([...set, '{"unrelated":"overwritten"}'], false);
+    expect(JSON.parse(z.string().parse(stale))).toMatchObject({ code: "stale" });
+
+    const attributes = async () =>
+      z.object({ attributes: z.json() }).parse(await host.cli([...node, "show", id])).attributes;
+    expect(await attributes()).toEqual({ ...values, unrelated: "retained" });
+    await host.cli([
+      ...node,
+      "update",
+      id,
+      "--attributes",
+      '{"document":{"nested":{"answer":null,"added":true}}}',
+    ]);
+    await host.botlake(["lake", "restart", "--workspace", workspace]);
+    expect(await attributes()).toEqual({
+      document: { nested: { added: true }, array: [null, { value: null }] },
+      nullable: null,
+      unrelated: "retained",
+    });
+  } finally {
+    await host.close();
+  }
+}, 60_000);
+
+test("bl await node-closed matches only the requested node", async () => {
+  const host = await system();
+  try {
+    const workspace = await host.workspace("closure", ["@botlake/extension-batteries"]);
+    await host.botlake(["lake", "start", "--workspace", workspace]);
+    const cli = (...args: string[]) => host.cli(["--workspace", workspace, ...args]);
+    const { id } = idResult.parse(await cli("node", "add", "Watched"));
+    await cli("node", "add", "Other", "--state", "closed");
+    const probe = () =>
+      cli(
+        "await",
+        "--query",
+        "node-closed",
+        "--params",
+        JSON.stringify({ id }),
+        "--min-count",
+        "1",
+        "--timeout-secs",
+        "0",
+      );
+    expect(await probe()).toMatchObject({ reason: "timeout", count: 0 });
+    await cli("node", "update", id, "--state", "closed");
+    expect(await probe()).toMatchObject({ reason: "satisfied", count: 1 });
+  } finally {
+    await host.close();
+  }
+}, 60_000);
+
 test("bl preserves payloads, caller-relative files and literal arguments", async () => {
   const host = await system();
   try {
@@ -794,6 +865,50 @@ export default {name:"payloads",activate(ctx){
     await host.close();
   }
 }, 60000);
+
+test("bl prints extension text verbatim and forwards --json even in a terminal", async () => {
+  const host = await system();
+  try {
+    const workspace = await host.workspace("render", ["./report.ts"]);
+    await Bun.write(
+      join(workspace, "report.ts"),
+      `import { defineOp } from "@botlake/core";
+import { z } from "zod";
+export default {
+  name: "report",
+  activate(ctx) {
+    ctx.register(defineOp({
+      name: "report",
+      input: z.compile(z.object({ text: z.boolean().optional() })),
+      output: z.compile(z.json()),
+      cli: { description: "Report item count", flags: { text: { type: "boolean" } } },
+      handler({ text }, _ctx, invocation) {
+        if (invocation.output.format !== "json" && (text || invocation.terminal.isTTY))
+          return invocation.output.text("Ready\\n2 items");
+        return { count: 2 };
+      },
+    }));
+  },
+};`,
+    );
+    await host.botlake(["lake", "start", "--workspace", workspace]);
+    const prefix = ["--workspace", workspace];
+    const output = "Ready\n2 items\n";
+    expect(await runTerminal(host, [...prefix, "report"])).toEqual({ code: 0, output });
+    const json = await runTerminal(host, [...prefix, "--json", "report"]);
+    expect(json.code).toBe(0);
+    expect(JSON.parse(json.output)).toEqual({ count: 2 });
+    // A terminal also prints ordinary strings unquoted. A pipe distinguishes marked text.
+    expect(await runCli(host, [...prefix, "report", "--text"])).toEqual({
+      code: 0,
+      stdout: output,
+      stderr: "",
+    });
+    expect(await host.cli([...prefix, "report"])).toEqual({ count: 2 });
+  } finally {
+    await host.close();
+  }
+}, 60_000);
 
 test("nested discovery renders for real terminals and stays machine-readable when piped or explicitly requested", async () => {
   const host = await system();

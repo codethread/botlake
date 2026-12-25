@@ -25,7 +25,7 @@ import { z } from "zod";
 import { source, startFixtureSupervisor, system } from "../tests/blackbox/fixtures/system.ts";
 
 const baseline = "8482e28484c10ef55e60d138ae5af7dbc6e2ca88";
-const extensions = ["identity", "flags", "agents", "work", "mail"];
+const extensions = ["batteries", "identity", "flags", "agents", "mail"];
 const actor = "restore-trial";
 const inputText = "legacy synthetic input ☃";
 const errorText = "legacy synthetic error 🧪";
@@ -93,7 +93,7 @@ const inspect = z
     custody: z.object({ activeProcesses: z.literal(0), faultedWorkspaces: z.literal(0) }).loose(),
   })
   .loose();
-const workReply = z.object({ item: z.object({ id, title: z.string() }) });
+const nodeReply = z.object({ id, title: z.string() });
 const mailReply = z.object({
   id,
   subject: z.string(),
@@ -170,7 +170,7 @@ async function runTrial() {
       .map((name) => `import ${name} from "@botlake/extension-${name}";`)
       .join("\n");
     const lakeConfig = (agents: string, selected: string) =>
-      `${imports}\n${agents}\nimport { createLake } from "@botlake/core";\nexport const lake = createLake({name:"restore",extensions:[identity,flags,${selected},work,mail]});\n`;
+      `${imports}\n${agents}\nimport { createLake } from "@botlake/core";\nexport const lake = createLake({name:"restore",extensions:[batteries,identity,flags,${selected},mail]});\n`;
     const packedConfig = lakeConfig(
       'import { agents } from "@botlake/extension-agents";',
       "agents({activity:{removal:false}})",
@@ -313,8 +313,8 @@ async function runTrial() {
       });
       await discover(
         legacyCli,
-        ["work", "create"],
-        ["work", "show"],
+        ["node", "add"],
+        ["node", "show"],
         ["mail", "send"],
         ["mail", "read"],
         ["agent", "native"],
@@ -603,7 +603,7 @@ async function runTrial() {
         footprint,
         ids: originalList.map(({ sequence }) => sequence),
         totals: sumTotals(originalTotals),
-        sentinels: [before.work, before.mail, after.work, after.mail],
+        sentinels: [before.node, before.mail, after.node, after.mail],
       });
       await stopPacked();
 
@@ -661,7 +661,7 @@ async function runTrial() {
       assert.deepEqual(await oldEvents(), excerpts);
       const fault = z.object({ code: z.literal("not-found"), message: z.string() });
       for (const [lostId, operation, sub] of [
-        [after.work, "work", "show"],
+        [after.node, "node", "show"],
         [after.mail, "mail", "read"],
       ] as const) {
         const missing = fault.parse(legacyBl(["--json", operation, sub, lostId], false));
@@ -671,7 +671,7 @@ async function runTrial() {
         ms: performance.now() - rollbackStarted,
         bytes: statSync(backup).size,
         restoredIds: excerpts.map(({ sequence }) => sequence),
-        lost: { work: after.work, mail: after.mail, activity: [original.event.sequence] },
+        lost: { node: after.node, mail: after.mail, activity: [original.event.sequence] },
       });
       await legacy.assertTarget(await admin(["status"]));
       assert.equal(member.parse(await legacyLake("stop")).path, workspace);
@@ -721,25 +721,25 @@ async function verifyPackages(
 }
 
 async function seedSentinels(cli: Cli, title: string) {
-  const work = created.parse(await cli("work", "create", title, "--purpose", "implementation")).id;
+  const node = created.parse(await cli("node", "add", title)).id;
   const mail = created
     .extend({ status: z.literal("sent") })
     .parse(
-      await cli("mail", "send", actor, title, "Synthetic restore sentinel", "--about", work),
+      await cli("mail", "send", actor, title, "Synthetic restore sentinel", "--about", node),
     ).id;
-  return { work, mail, title };
+  return { node, mail, title };
 }
 
 async function proveSentinels(cli: Cli, ref: Awaited<ReturnType<typeof seedSentinels>>) {
-  assert.deepEqual(workReply.parse(await cli("work", "show", ref.work)).item, {
-    id: ref.work,
+  assert.deepEqual(nodeReply.parse(await cli("node", "show", ref.node)), {
+    id: ref.node,
     title: ref.title,
   });
   assert.deepEqual(mailReply.parse(await cli("mail", "read", ref.mail)), {
     id: ref.mail,
     subject: ref.title,
     body: "Synthetic restore sentinel",
-    about: [ref.work],
+    about: [ref.node],
     status: "sent",
   });
 }

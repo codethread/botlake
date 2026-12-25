@@ -4,6 +4,7 @@
   "type": "module",
   "dependencies": {
     "@botlake/core": "workspace:*",
+    "@botlake/extension-batteries": "workspace:*",
     "@botlake/extension-ct-config": "workspace:*",
     "@botlake/extension-identity": "workspace:*"
   }

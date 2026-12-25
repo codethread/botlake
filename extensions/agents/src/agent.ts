@@ -128,7 +128,7 @@ export function registerAgent(ctx: Context, service: Agents): void {
     defineOp({
       name: "agent",
       about: [
-        "Managed runs own process custody; settlement is independent of task completion.",
+        "Managed runs own process custody; settlement is independent of execution success.",
         "Native sessions and activity are observations, not custody or proof of liveness.",
         "Retries and resumes retain accepted provider settings.",
         "Global --workspace selects the owner and its seats, while start's --cwd sets only the execution directory.",
@@ -140,7 +140,7 @@ export function registerAgent(ctx: Context, service: Agents): void {
         "Choose a seat with bl agent catalog, then bl agent start --seat SEAT --cwd DIR --prompt TEXT and keep the id.",
         `With Batteries, wait with bl await --query agent-run-settled --params '{"runId":"RUN_ID"}' --min-count 1.`,
         "Check reason=satisfied, then read the outcome with bl agent show RUN_ID --show-result.",
-        "A wait timeout does not stop the run, and settlement does not close a served task.",
+        "A wait timeout does not stop the run, and settlement does not close a target node.",
         "Use activity peek for recent observations; the native transcript is the full record.",
         "Search phrases with activity search; continue with nextCursor as --after. Use show --max-bytes and nextOffset for body chunks.",
       ].join(" "),
@@ -553,17 +553,12 @@ export function registerAgent(ctx: Context, service: Agents): void {
               target: {
                 type: "string",
                 description:
-                  "Optional owned task or node ID in the selected lake; references cannot be served",
+                  "Optional owned node ID in the selected lake; references cannot be targets",
               },
               "request-id": {
                 key: "requestId",
                 type: "string",
                 description: "Optional idempotency key for admission",
-              },
-              policy: {
-                type: "string",
-                description:
-                  "For a target: stop-on-complete (default; report only) or close-on-complete (close once outcome is met)",
               },
               context: {
                 type: "json",

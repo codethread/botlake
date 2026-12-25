@@ -19,7 +19,6 @@ try {
   const workspace = await mailLake(fixture, "mail-ui", "linked", [
     "@botlake/extension-flags",
     "@botlake/extension-agents",
-    "@botlake/extension-work",
   ]);
   const identitySchema = z.object({ identity: z.string(), nodeId: z.string() });
   const alice = identitySchema.parse(
@@ -36,13 +35,6 @@ try {
       nativeSessionId: "ui-bob",
     }),
   );
-  const task = await call(fixture, workspace, "seed", "work", {
-    command: "create",
-    purpose: "implementation",
-    title: "Inspect mail consumer",
-    description: "Disposable UI consumer test",
-    assignee: bob.identity,
-  });
   const ids: string[] = [];
   for (let i = 0; i < 25; i++) {
     const message = z.object({ id: z.string() }).parse(
@@ -110,7 +102,6 @@ try {
     bob,
     parent,
     reply,
-    task,
     base,
     url: `${base}/?source=${source}&agent=${bob.nodeId}`,
     blBin: fixture.blBin,

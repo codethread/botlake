@@ -20,7 +20,7 @@ import { attemptFault, failureValue } from "./effect-bridge.ts";
 import { Events, type EventData, type EventHandle, type EventInput } from "./event-delivery.ts";
 import type { Bins } from "./executables.ts";
 import { storeAccess, type StoreLake } from "./extension-definition.ts";
-import { checkWork } from "./extension-work.ts";
+import { checkWork } from "./extension-lifetime.ts";
 import { legacyObserver } from "./invocation-interop.ts";
 import { primingRegistration } from "./operation-primers.ts";
 import type { RegisteredOperation } from "./operations.ts";
